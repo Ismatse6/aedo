@@ -1,0 +1,14 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "buildCommand": null,
+  "installCommand": null,
+  "outputDirectory": "public",
+  "redirects": [
+    { "source": "/", "destination": "https://aedo.fyi/", "permanent": true },
+    { "source": "/(es|guide|es/guia)/", "destination": "https://aedo.fyi/$1/", "permanent": true },
+    { "source": "/(es|guide|es/guia)", "destination": "https://aedo.fyi/$1/", "permanent": true },
+    { "source": "/(en|string|en/guide|guia|es/cuerda)/:rest*", "destination": "https://aedo.fyi/", "permanent": true }
+  ],
+  "rewrites": [{ "source": "/(.*)", "destination": "https://aedo.fyi/$1" }]
+}

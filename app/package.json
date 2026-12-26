@@ -1,0 +1,45 @@
+{
+  "name": "aedo-app",
+  "private": true,
+  "license": "AGPL-3.0-or-later",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "e2e": "node ../scripts/home.mjs && node ../scripts/guide.mjs && playwright test"
+  },
+  "dependencies": {
+    "@capacitor/android": "^9.2.1",
+    "@capacitor/core": "^9.2.1",
+    "@fontsource-variable/commissioner": "^5.3.1",
+    "@fontsource-variable/literata": "^5.3.1",
+    "@mozilla/readability": "^0.6.0",
+    "@noble/hashes": "2.4.0",
+    "dompurify": "^3.5.2",
+    "idb": "^8.0.4",
+    "jsqr": "^1.4.0",
+    "jszip": "^3.10.2",
+    "mammoth": "^1.13.1",
+    "marked": "^18.4.4",
+    "pdfjs-dist": "^6.5.438",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^9.2.1",
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "fake-indexeddb": "^6.2.9",
+    "happy-dom": "^21.0.4",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Aedo</string>
+    <string name="title_activity_main">Aedo</string>
+    <string name="package_name">app.aedo.voz</string>
+    <string name="custom_url_scheme">app.aedo.voz</string>
+    <string name="channel">Playback</string>
+    <string name="previous">Previous paragraph</string>
+    <string name="play">Play</string>
+    <string name="pause">Pause</string>
+    <string name="next">Next paragraph</string>
+    <string name="downloads">Downloads</string>
+    <string name="versions">New versions</string>
+    <string name="newer">There is a new version: Aedo %s</string>
+    <string name="newer_text">Tap to update</string>
+    <string name="updated">Aedo has been updated to %s</string>
+    <string name="updated_text">Tap to open it</string>
+</resources>

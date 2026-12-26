@@ -1,0 +1,178 @@
+import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
+import { Store } from './store';
+import type { DocContent, DocMeta, Note } from './types';
+
+export interface AudioClip {
+  key: string;
+  doc: string;
+  /** Raw bytes: older versions of Safari lose Blobs stored in IndexedDB. */
+  data: ArrayBuffer;
+  mime: string;
+  duration: number;
+  /** Silence added at the end, in seconds. */
+  pause?: number;
+  size: number;
+  usedAt: number;
+  /** Prepared on purpose for listening offline: the automatic clean-up leaves it alone. */
+  keep: 0 | 1;
+}
+
+interface Schema extends DBSchema {
+  docs: { key: string; value: DocMeta };
+  content: { key: string; value: DocContent };
+  files: { key: string; value: { id: string; data: ArrayBuffer; mime: string } };
+  covers: { key: string; value: { id: string; data: ArrayBuffer; mime: string } };
+  audio: { key: string; value: AudioClip; indexes: { doc: string; usedAt: number; use: [number, number, number] } };
+  notes: { key: string; value: Note };
+}
+
+let db: Promise<IDBPDatabase<Schema>> | undefined;
+const open = () =>
+  (db ??= openDB<Schema>('aedo', 3, {
+    upgrade(d, from, _to, tx) {
+      if (from < 1) {
+        d.createObjectStore('docs', { keyPath: 'id' });
+        d.createObjectStore('content', { keyPath: 'id' });
+        d.createObjectStore('files', { keyPath: 'id' });
+        d.createObjectStore('covers', { keyPath: 'id' });
+        const a = d.createObjectStore('audio', { keyPath: 'key' });
+        a.createIndex('doc', 'doc');
+        a.createIndex('usedAt', 'usedAt');
+      }
+      // Holds what the clean-up needs, so that it does not have to read hundreds of megabytes of audio.
+      if (from < 2) tx.objectStore('audio').createIndex('use', ['keep', 'usedAt', 'size']);
+      if (from < 3) d.createObjectStore('notes', { keyPath: 'id' });
+    },
+    // A newer version in another tab needs this one to let go.
+    blocking() {
+      void db?.then((d) => d.close());
+      db = undefined;
+    },
+  }));
+
+export const allNotes = async () => (await open()).getAll('notes');
+export async function putNotes(list: Note[]) {
+  const tx = (await open()).transaction('notes', 'readwrite');
+  await Promise.all([...list.map((n) => tx.store.put(n)), tx.done]);
+}
+export async function deleteNotes(ids: string[]) {
+  const tx = (await open()).transaction('notes', 'readwrite');
+  await Promise.all([...ids.map((id) => tx.store.delete(id)), tx.done]);
+}
+
+export const allDocs = async () => (await open()).getAll('docs');
+export const getContent = async (id: string) => (await open()).get('content', id);
+export const getFile = async (id: string) => (await open()).get('files', id);
+export const getCover = async (id: string) => (await open()).get('covers', id);
+export const coverStored = new Store<{ id: string }>({ id: '' });
+export async function putCover(id: string, b: Blob) {
+  const data = await b.arrayBuffer();
+  await (await open()).put('covers', { id, data, mime: b.type });
+  coverStored.set({ id });
+}
+export const putDoc = async (d: DocMeta) => void (await (await open()).put('docs', d));
+
+export async function addDoc(meta: DocMeta, content: DocContent, file?: Blob, cover?: Blob) {
+  // Read the blobs first: a transaction closes itself while waiting for anything else.
+  const f = file && { id: meta.id, data: await file.arrayBuffer(), mime: file.type };
+  const c = cover && { id: meta.id, data: await cover.arrayBuffer(), mime: cover.type };
+  const tx = (await open()).transaction(['docs', 'content', 'files', 'covers'], 'readwrite');
+  await Promise.all([
+    tx.objectStore('docs').put(meta),
+    tx.objectStore('content').put(content),
+    f && tx.objectStore('files').put(f),
+    c && tx.objectStore('covers').put(c),
+    tx.done,
+  ]);
+  if (c) coverStored.set({ id: meta.id });
+}
+
+/** A document that is not read yet: only its card, and the file when there is no other way back to it. */
+export async function addWaiting(list: { meta: DocMeta; cover?: Blob; file?: Blob }[]) {
+  const rows = await Promise.all(list.map(async (x) => ({ ...x, cover: x.cover && { id: x.meta.id, data: await x.cover.arrayBuffer(), mime: x.cover.type }, file: x.file && { id: x.meta.id, data: await x.file.arrayBuffer(), mime: x.file.type } })));
+  const tx = (await open()).transaction(['docs', 'files', 'covers'], 'readwrite');
+  await Promise.all([
+    ...rows.flatMap((r) => [tx.objectStore('docs').put(r.meta), r.cover && tx.objectStore('covers').put(r.cover), r.file && tx.objectStore('files').put(r.file)]),
+    tx.done,
+  ]);
+}
+export async function putFile(id: string, b: Blob) {
+  const data = await b.arrayBuffer();
+  await (await open()).put('files', { id, data, mime: b.type });
+  return data;
+}
+export const dropFile = async (id: string) => (await open()).delete('files', id);
+
+export async function deleteDoc(id: string) {
+  const d = await open();
+  const tx = d.transaction(['docs', 'content', 'files', 'covers', 'audio'], 'readwrite');
+  const keys = await tx.objectStore('audio').index('doc').getAllKeys(id);
+  await Promise.all([
+    tx.objectStore('docs').delete(id),
+    tx.objectStore('content').delete(id),
+    tx.objectStore('files').delete(id),
+    tx.objectStore('covers').delete(id),
+    ...keys.map((k) => tx.objectStore('audio').delete(k)),
+    tx.done,
+  ]);
+}
+
+export const getClip = async (key: string) => (await open()).get('audio', key);
+export const hasClip = async (key: string) => (await (await open()).getKey('audio', key)) !== undefined;
+export async function putClip(c: AudioClip) {
+  const tx = (await open()).transaction('audio', 'readwrite');
+  // It may have been downloaded on purpose while it was being asked for to be heard.
+  const old = c.keep ? undefined : await tx.store.get(c.key);
+  await Promise.all([tx.store.put(old?.keep ? { ...c, keep: 1 } : c), tx.done]);
+}
+
+export async function putClips(list: AudioClip[]) {
+  const tx = (await open()).transaction('audio', 'readwrite');
+  await Promise.all([...list.map((c) => tx.store.put(c)), tx.done]);
+}
+export const dropClips = async (keys: string[]) => {
+  const tx = (await open()).transaction('audio', 'readwrite');
+  await Promise.all([...keys.map((k) => tx.store.delete(k)), tx.done]);
+};
+/** The sentences of a document that are here, and which of them were downloaded on purpose. */
+export async function clipKeys(doc: string): Promise<{ all: Set<string>; kept: Set<string> }> {
+  const s = (await open()).transaction('audio').store;
+  const [all, kept] = await Promise.all([s.index('doc').getAllKeys(doc), s.index('use').getAllKeys(IDBKeyRange.bound([1], [2]))]);
+  return { all: new Set(all), kept: new Set(kept.filter((k) => k.startsWith(`${doc}:`))) };
+}
+
+/** Bytes of audio on this device, without what was downloaded on purpose. */
+export async function audioUsage(): Promise<number> {
+  let total = 0;
+  for (let c = await (await open()).transaction('audio').store.index('use').openKeyCursor(IDBKeyRange.bound([0], [1], false, true)); c; c = await c.continue()) total += c.key[2];
+  return total;
+}
+
+/** Of one document, all of it. Of every document, only what was not downloaded on purpose. */
+export async function clearAudio(doc?: string) {
+  const tx = (await open()).transaction('audio', 'readwrite');
+  const keys = doc ? await tx.store.index('doc').getAllKeys(doc) : await tx.store.index('use').getAllKeys(IDBKeyRange.bound([0], [1], false, true));
+  for (const k of keys) void tx.store.delete(k);
+  await tx.done;
+}
+
+/** Keeps the automatic cache below a limit, dropping what has not been heard for longest. */
+export async function trimAudio(maxBytes: number) {
+  const d = await open();
+  const clips: { key: string; size: number }[] = [];
+  let total = 0;
+  // Only what was not saved on purpose, oldest first.
+  const loose = IDBKeyRange.bound([0], [1], false, true);
+  for (let c = await d.transaction('audio').store.index('use').openKeyCursor(loose); c; c = await c.continue()) {
+    total += c.key[2];
+    clips.push({ key: c.primaryKey, size: c.key[2] });
+  }
+  if (total <= maxBytes) return;
+  const tx = d.transaction('audio', 'readwrite');
+  for (const c of clips) {
+    if (total <= maxBytes * 0.8) break;
+    void tx.store.delete(c.key);
+    total -= c.size;
+  }
+  await tx.done;
+}

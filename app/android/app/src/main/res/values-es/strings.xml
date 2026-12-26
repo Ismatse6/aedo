@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="channel">Lectura</string>
+    <string name="previous">Párrafo anterior</string>
+    <string name="play">Escuchar</string>
+    <string name="pause">Pausar</string>
+    <string name="next">Párrafo siguiente</string>
+    <string name="downloads">Descargas</string>
+    <string name="versions">Versiones nuevas</string>
+    <string name="newer">Hay una versión nueva: Aedo %s</string>
+    <string name="newer_text">Toca para actualizar</string>
+    <string name="updated">Aedo se ha actualizado a la %s</string>
+    <string name="updated_text">Toca para abrirla</string>
+</resources>

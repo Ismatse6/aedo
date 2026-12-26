@@ -1,0 +1,15 @@
+{
+  "version": "1.0.0",
+  "es": [
+    "Es la primera versión estable de Aedo.",
+    "Aedo es ahora software libre. En Acerca de Aedo tienes el código, las licencias y la privacidad.",
+    "La web se muda a aedo.fyi. Tus libros y tus ajustes siguen en este dispositivo.",
+    "Cuando puedas, actualiza también el servidor de casa. Mientras tanto, seguirá funcionando."
+  ],
+  "en": [
+    "This is the first stable version of Aedo.",
+    "Aedo is now free software. You will find the code, the licences and the privacy details in About Aedo.",
+    "The website is moving to aedo.fyi. Your books and settings stay on this device.",
+    "Update the server at home too when you can. It will keep working in the meantime."
+  ]
+}

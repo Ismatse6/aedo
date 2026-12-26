@@ -1,0 +1,79 @@
+# Instala Aedo desde cero en Windows y macOS, como lo haría cualquiera, y le pide una frase.
+name: Instaladores
+on:
+  workflow_dispatch: # solo a mano: Windows gasta el doble de minutos y macOS, diez veces más
+permissions:
+  contents: read
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 24, cache: npm, cache-dependency-path: app/package-lock.json }
+      - uses: astral-sh/setup-uv@v7
+      - run: ./scripts/site.sh
+      - uses: actions/upload-artifact@v5
+        with: { name: web, path: site/public, retention-days: 1 }
+  instalar:
+    needs: web
+    strategy:
+      fail-fast: false
+      matrix: { os: [windows-latest, macos-latest] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    env: { AEDO_SITE: 'http://127.0.0.1:8088', AEDO_YES: '1', AEDO_LANG: es, NO_COLOR: '1', PYTHONUTF8: '1' }
+    steps:
+      - uses: actions/download-artifact@v5
+        with: { name: web, path: site/public }
+      # Con Windows PowerShell 5, el que trae el sistema.
+      - name: Instalar en Windows
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          Start-Process python -ArgumentList '-m','http.server','8088','--directory','site/public' -WindowStyle Hidden
+          Start-Sleep 2
+          irm "$env:AEDO_SITE/install.ps1" | iex
+      - name: Instalar en macOS
+        if: runner.os == 'macOS'
+        run: |
+          (cd site/public && nohup python3 -m http.server 8088 >/dev/null 2>&1 &)
+          sleep 2
+          curl -fsSL "$AEDO_SITE/install.sh" | sh -s -- --yes
+      - name: Pedir una frase
+        shell: bash
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          curl -sf http://127.0.0.1:7333/api/health; echo
+          token=$(aedo-server token pruebas | tr -d '\r')
+          for i in $(seq 40); do
+            code=$(curl -s -o voz.mp3 -w '%{http_code}' http://127.0.0.1:7333/v1/audio/speech -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{"input":"Tell me, Muse.","lang":"en"}')
+            [ "$code" = 200 ] && break; sleep 1
+          done
+          ls -l voz.mp3; [ "$code" = 200 ]; [ "$(wc -c < voz.mp3)" -gt 3000 ]
+          curl -sf http://127.0.0.1:7333/ | grep -q '<title>Aedo'
+          aedo-server doctor
+      - name: El equipo no se duerme mientras lee
+        shell: bash
+        run: |
+          sleep 6
+          if [ "$RUNNER_OS" = Windows ]; then MSYS_NO_PATHCONV=1 powercfg /requests | tee dormir.txt; grep -qi python dormir.txt
+          else pmset -g assertions | tee dormir.txt; grep -qi caffeinate dormir.txt; fi
+      - name: Reconocer el texto de una imagen
+        shell: bash
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          token=$(aedo-server token lector | tr -d '\r')
+          aedo-server install ocr
+          curl -sf http://127.0.0.1:7333/api/ocr -H "Authorization: Bearer $token" -H 'Content-Type: image/png' --data-binary @site/public/img/card-en.png | tee texto.json; echo
+          grep -qi aedo texto.json
+      - name: Actualizar con el servidor en marcha y desinstalar
+        shell: bash
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          if [ "$RUNNER_OS" = Windows ]; then powershell -NoProfile -Command "irm $AEDO_SITE/install.ps1 | iex"; else curl -fsSL "$AEDO_SITE/install.sh" | sh -s -- --yes; fi
+          curl -sf http://127.0.0.1:7333/api/health; echo
+          aedo-server uninstall --yes
+          sleep 3
+          ! curl -sf -m 3 http://127.0.0.1:7333/api/health

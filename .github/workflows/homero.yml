@@ -1,0 +1,29 @@
+# Instala el motor grande en un Windows y un Mac limpios y le hace decir unas frases.
+# Esos equipos no tienen una tarjeta dedicada: en Windows habla el procesador y en el Mac, su chip gráfico.
+name: Homero en Windows y Mac
+on:
+  workflow_dispatch: # solo a mano: Windows gasta el doble de minutos y macOS, diez veces más
+permissions:
+  contents: read
+jobs:
+  homero:
+    strategy:
+      fail-fast: false
+      matrix: { os: [windows-latest, macos-latest] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env: { AEDO_LANG: es, NO_COLOR: '1', PYTHONUTF8: '1' }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+      # Las tarjetas traen este archivo con su controlador. Aquí no hay ninguna.
+      - name: Cargador de Vulkan
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          curl -fsSL -o rt.zip https://sdk.lunarg.com/sdk/download/1.4.370.0/windows/vulkan-runtime-components.zip
+          7z e -y rt.zip -r '*x64/vulkan-1.dll' -oC:/Windows/System32 | tail -3
+      - shell: bash
+        run: |
+          export AEDO_HOME="$RUNNER_TEMP/aedo José"
+          uv run --project server python scripts/homero-prueba.py

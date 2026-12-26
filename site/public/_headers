@@ -1,0 +1,23 @@
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+  Content-Security-Policy: frame-ancestors 'none'
+/install.sh
+  Content-Type: text/plain; charset=utf-8
+/install.ps1
+  Content-Type: text/plain; charset=utf-8
+/dl/latest.txt
+  Content-Type: text/plain; charset=utf-8
+/dl/aedo.apk
+  Content-Type: application/vnd.android.package-archive
+/dl/app.json
+  Access-Control-Allow-Origin: *
+/fonts/*
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+/voces/*
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+/app/assets/*
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable

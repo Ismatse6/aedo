@@ -1,0 +1,122 @@
+[
+ {
+  "id": "demodoco",
+  "name": "Demódoco",
+  "lang": "es-ES",
+  "gender": "m",
+  "audio": "demodoco.flac",
+  "text": "Mucho antes de que alguien las escribiera, las historias vivían en la voz. Cada noche, el relato era el mismo, y también era distinto.",
+  "description": "Profundo y reposado. España.",
+  "description_en": "Low and unhurried. Spain."
+ },
+ {
+  "id": "anselmo",
+  "name": "Anselmo",
+  "lang": "es-ES",
+  "gender": "m",
+  "audio": "anselmo.flac",
+  "text": "Mucho antes de que alguien las escribiera, las historias vivían en la voz. Cada noche, el relato era el mismo, y también era distinto.",
+  "description": "Gastado y solemne. España.",
+  "description_en": "Weathered and solemn. Spain."
+ },
+ {
+  "id": "tomas",
+  "name": "Tomás",
+  "lang": "es-ES",
+  "gender": "m",
+  "audio": "tomas.flac",
+  "text": "Mucho antes de que alguien las escribiera, las historias vivían en la voz. Cada noche, el relato era el mismo, y también era distinto.",
+  "description": "Muy grave y suave. España.",
+  "description_en": "Very deep and soft. Spain."
+ },
+ {
+  "id": "gaspar",
+  "name": "Gaspar",
+  "lang": "es-ES",
+  "gender": "m",
+  "audio": "gaspar.flac",
+  "text": "Mucho antes de que alguien las escribiera, las historias vivían en la voz. Cada noche, el relato era el mismo, y también era distinto.",
+  "description": "Grave y cercano. España.",
+  "description_en": "Deep and close. Spain."
+ },
+ {
+  "id": "leandro",
+  "name": "Leandro",
+  "lang": "es-ES",
+  "gender": "m",
+  "audio": "leandro.flac",
+  "text": "Mucho antes de que alguien las escribiera, las historias vivían en la voz. Cada noche, el relato era el mismo, y también era distinto.",
+  "description": "Sereno e íntimo. España.",
+  "description_en": "Serene and intimate. Spain."
+ },
+ {
+  "id": "clio",
+  "name": "Clío",
+  "lang": "es-419",
+  "gender": "f",
+  "audio": "clio.flac",
+  "text": "Mucho antes de que alguien las escribiera, las historias vivían en la voz. Cada noche, el relato era el mismo, y también era distinto.",
+  "description": "Clara y luminosa. Latinoamérica.",
+  "description_en": "Clear and bright. Latin America."
+ },
+ {
+  "id": "talia",
+  "name": "Thalia",
+  "lang": "en-US",
+  "gender": "f",
+  "audio": "talia.flac",
+  "text": "Long before anyone wrote them down, stories lived in the voice. Every night the tale was the same, and every night it was different.",
+  "description": "Cercana y tranquila. Estados Unidos.",
+  "description_en": "Close and relaxed. United States."
+ },
+ {
+  "id": "orfeo",
+  "name": "Orpheus",
+  "lang": "en-GB",
+  "gender": "m",
+  "audio": "orfeo.flac",
+  "text": "Long before anyone wrote them down, stories lived in the voice. Every night the tale was the same, and every night it was different.",
+  "description": "Suave y elegante. Reino Unido.",
+  "description_en": "Smooth and composed. United Kingdom."
+ },
+ {
+  "id": "marie",
+  "name": "Marie",
+  "lang": "fr-FR",
+  "gender": "f",
+  "audio": "marie.flac",
+  "text": "Bien avant que quelqu’un ne les écrive, les histoires vivaient dans la voix. Chaque nuit, le récit était le même, et chaque nuit il était différent.",
+  "description": "Pausada y cálida. Francia.",
+  "description_en": "Measured and warm. France."
+ },
+ {
+  "id": "beatrice",
+  "name": "Beatrice",
+  "lang": "it-IT",
+  "gender": "f",
+  "audio": "beatrice.flac",
+  "text": "Molto prima che qualcuno le scrivesse, le storie vivevano nella voce. Ogni notte il racconto era lo stesso, e ogni notte era diverso.",
+  "description": "Calmada y próxima. Italia.",
+  "description_en": "Calm and close. Italy."
+ },
+ {
+  "id": "ines",
+  "name": "Inês",
+  "lang": "pt-BR",
+  "gender": "f",
+  "audio": "ines.flac",
+  "text": "Muito antes de alguém as escrever, as histórias viviam na voz. Todas as noites o conto era o mesmo, e todas as noites era diferente.",
+  "description": "Cálida y natural. Brasil.",
+  "description_en": "Warm and natural. Brazil."
+ },
+ {
+  "id": "walther",
+  "name": "Walther",
+  "lang": "de-DE",
+  "gender": "m",
+  "audio": "walther.flac",
+  "text": "Lange bevor jemand sie aufschrieb, lebten die Geschichten in der Stimme. Jede Nacht war die Erzählung dieselbe, und jede Nacht war sie anders.",
+  "description": "Grave y sereno. Alemania.",
+  "description_en": "Deep and steady. Germany."
+ }
+]

@@ -1,0 +1,7 @@
+{
+  "appId": "app.aedo.voz",
+  "appName": "Aedo",
+  "webDir": "dist",
+  "android": { "allowMixedContent": true, "backgroundColor": "#171418" },
+  "server": { "androidScheme": "http", "cleartext": true }
+}

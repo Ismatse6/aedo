@@ -1,0 +1,42 @@
+# Compila el motor de voz en C++ (scripts/voz.sh) para cada sistema. scripts/voz-descargar.sh trae el resultado.
+name: Motor de voz
+on:
+  workflow_dispatch: # solo a mano: Windows gasta el doble de minutos y macOS, diez veces más
+permissions:
+  contents: read
+env: { SDK: 1.4.370.0 }
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          curl -fsSL -o sdk.tar.xz https://sdk.lunarg.com/sdk/download/$SDK/linux/vulkansdk-linux-x86_64-$SDK.tar.xz
+          tar xf sdk.tar.xz
+          export VULKAN_SDK=$PWD/$SDK/x86_64
+          PATH=$VULKAN_SDK/bin:$PATH CMAKE_PREFIX_PATH=$VULKAN_SDK:$VULKAN_SDK/lib/VulkanLoader ./scripts/voz.sh salida
+      - uses: actions/upload-artifact@v5
+        with: { name: voz-linux, path: salida }
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - shell: bash
+        run: |
+          curl -fsSL -o sdk.exe https://sdk.lunarg.com/sdk/download/$SDK/windows/vulkansdk-windows-X64-$SDK.exe
+          ./sdk.exe --root 'C:\VulkanSDK' --accept-licenses --default-answer --confirm-command install
+          export VULKAN_SDK='C:\VulkanSDK' PATH="/c/VulkanSDK/Bin:$PATH" CMAKE_PREFIX_PATH='C:\VulkanSDK' VOZ_WORK=/d/v
+          mkdir -p $VOZ_WORK
+          ./scripts/voz.sh salida
+      - uses: actions/upload-artifact@v5
+        with: { name: voz-windows, path: salida }
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - run: ./scripts/voz.sh salida
+      - uses: actions/upload-artifact@v5
+        with: { name: voz-macos, path: salida }

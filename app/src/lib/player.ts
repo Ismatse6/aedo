@@ -1,0 +1,951 @@
+import { clip, isSaved } from './clips';
+import { getContent, putDoc, type AudioClip } from './db';
+import { loadDeviceVoices } from './device';
+import { t } from './i18n';
+import { baseLang } from './lang';
+import { library, newId, toast } from './library';
+import { base64, isNative, native } from './native';
+import { rest, segmentAt, segmentBlocks, spoken, wordTimeline } from './segment';
+import { ServerError, type ServerProblem } from './server';
+import { activeServer, settings } from './settings';
+import { PAGE, pageAt, pagesOf } from './pages';
+import { refreshServer, resolveVoice, sameVoice, serverOf, standInVoice, status, voiceOf, wake } from './speech';
+import { Store } from './store';
+import type { DocContent, DocMeta, Mark, Place, Segment, VoiceRef } from './types';
+
+export interface PlayerState {
+  doc: DocMeta | null;
+  content: DocContent | null;
+  chapter: number;
+  segments: Segment[];
+  index: number;
+  playing: boolean;
+  /** Playback was requested and the audio is still on its way. */
+  waiting: boolean;
+  problem: ServerProblem | 'no-voice' | 'device' | null;
+  voice: VoiceRef | null;
+  /** The server does not answer and a voice of this device is reading in its place. */
+  standIn: boolean;
+  /** When the timer runs out (ms), or `chapter`. */
+  sleep: number | 'chapter' | null;
+  ended: boolean;
+  /** Grows each time the person goes somewhere else, so that the text goes there with them. */
+  jumps: number;
+}
+
+export const player = new Store<PlayerState>({
+  doc: null, content: null, chapter: 0, segments: [], index: 0, playing: false, waiting: false, problem: null, voice: null, standIn: false, sleep: null, ended: false, jumps: 0,
+});
+
+const AHEAD = 5;
+/** About how many characters are spoken per second at normal speed. */
+export const CPS = 15.5;
+
+/** How long to wait for a server that stops answering: less when another voice can take over. */
+const PATIENCE = 60000;
+const PATIENCE_WITH_STAND_IN = 5000;
+const SILENCE = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=';
+
+let audio: HTMLAudioElement | null = null;
+let url = '';
+/** The next sentence, waiting in a second player so that it starts with no gap. */
+let ready: { key: string; text: string; pause: number; clip: AudioClip; a: HTMLAudioElement | null; url: string } | null = null;
+let idle: HTMLAudioElement | null = null;
+/** Safari only trusts the player that was tapped: there one does it all. */
+const ONE = typeof navigator !== 'undefined' && /AppleWebKit/.test(navigator.userAgent) && !/Chrome\//.test(navigator.userAgent);
+/** What this device takes from the order to play until it sounds, in seconds. Measured as it goes. */
+let lag = 0.08;
+let turn: ReturnType<typeof setTimeout> | undefined;
+/** Changes with every jump, so that late answers from the previous position are ignored. */
+let run = 0;
+let ahead = new AbortController();
+/** The sentence being prepared while nothing plays. */
+let soon = new AbortController();
+/** Something has sounded since the last time play was pressed. */
+let heard = false;
+/** The previous sentence could not be generated and was left out. */
+let skipped = false;
+let loaded: { key: string; words: ReturnType<typeof wordTimeline>; spoken: string; pause: number; /** Silence at the end of the audio, besides the pause. */ tail?: number } | null = null;
+/** When it is worth trying the server again. */
+let tryAgainAt = 0;
+let askAgainAt = 0;
+/** Times in a row that the server's voice could not go on. */
+let misses = 0;
+/** When the voice of the browser was last cut in the middle of something. */
+let silenced = 0;
+let utter: { started: number; rate: number; char: number } | null = null;
+
+const segsCache = new Map<string, Segment[]>();
+function segmentsOf(d: DocMeta, c: DocContent, chapter: number): Segment[] {
+  const k = `${d.id}:${chapter}:${d.lang}`;
+  let s = segsCache.get(k);
+  if (!s) {
+    s = segmentBlocks(c.chapters[chapter]?.blocks ?? [], d.lang);
+    if (segsCache.size > 12) segsCache.delete(segsCache.keys().next().value!);
+    segsCache.set(k, s);
+  }
+  return s;
+}
+
+const opts = () => {
+  const { skipCitations, skipUrls, skipParens } = settings.get();
+  return { skipCitations, skipUrls, skipParens };
+};
+
+function element(): HTMLAudioElement {
+  return (audio ??= newElement());
+}
+
+function newElement(): HTMLAudioElement {
+  const a = new Audio();
+  a.preload = 'auto';
+  a.addEventListener('ended', () => {
+    // The silence that claims the speaker also "ends": only a finished sentence moves the reading on.
+    if (a === audio && loaded && a.src === url && player.get().playing) void step(1, true);
+  });
+  // Another app took the speaker, or the headphones were unplugged.
+  a.addEventListener('pause', () => {
+    if (a === audio && !a.ended && player.get().playing && !player.get().waiting && a.src === url) pause();
+  });
+  a.addEventListener('error', () => {
+    if (a === audio && player.get().playing && a.src === url && url) fail('failed');
+  });
+  for (const e of ['playing', 'ratechange', 'seeked']) a.addEventListener(e, () => a === audio && link());
+  return a;
+}
+
+/**
+ * How long before the end of this sentence the next one starts, in seconds.
+ * The audio of the server ends in silence, and there they may overlap. In the middle of a sentence the voice barely stops.
+ */
+function overlap(): number {
+  if (!loaded?.tail) return 0;
+  const inside = loaded.pause <= 0.02 ? (/[\p{L}\p{N}]$/u.test(loaded.spoken) ? 0.17 : 0.09) : 0;
+  return Math.min((ONE ? 0 : lag) + inside / settings.get().rate, (loaded.pause + loaded.tail) / settings.get().rate);
+}
+
+/** Leaves the change to the next sentence set for its moment. If it is not ready by then, it waits for the end of this one. */
+function link() {
+  clearTimeout(turn);
+  const a = audio;
+  if (!a || a.src !== url || a.paused || !loaded || !ready || !Number.isFinite(a.duration)) return;
+  const wait = (a.duration - a.currentTime) / a.playbackRate - overlap();
+  // A timer may come early or late: it looks again when little is left.
+  if (wait > 0.012) turn = setTimeout(link, wait > 0.3 ? (wait - 0.2) * 1000 : wait * 1000);
+  else if (!a.ended && player.get().playing) void step(1, true);
+}
+
+function forget() {
+  clearTimeout(turn);
+  if (ready?.url) URL.revokeObjectURL(ready.url);
+  if (ready?.a) idle = ready.a;
+  ready = null;
+}
+
+/** Puts the next sentence in the other player. */
+function hold(key: string, text: string, pause: number, clip: AudioClip) {
+  if (ready?.key === key && ready.text === text && ready.pause === pause) return link();
+  forget();
+  ready = { key, text, pause, clip, a: null, url: '' };
+  if (!ONE) {
+    const a = idle ?? newElement();
+    idle = null;
+    a.src = URL.createObjectURL(new Blob([clip.data], { type: clip.mime }));
+    ready = { ...ready, a, url: a.src };
+    a.defaultPlaybackRate = a.playbackRate = settings.get().rate;
+  }
+  link();
+}
+
+/** The browser speaks by itself, without giving us the audio. */
+const isLive = (v: VoiceRef) => v.source === 'device' && !isNative;
+
+function fail(problem: PlayerState['problem']) {
+  player.set({ playing: false, waiting: false, problem });
+  session();
+}
+
+export async function openDoc(id: string): Promise<boolean> {
+  const cur = player.get();
+  if (cur.doc?.id === id && cur.content) return true;
+  const doc = library.get().docs.find((d) => d.id === id);
+  const content = await getContent(id);
+  if (!doc || !content) return false;
+  if (player.get().doc?.id !== id) stop();
+  const chapter = Math.min(doc.position.chapter, content.chapters.length - 1);
+  const segments = segmentsOf(doc, content, chapter);
+  player.set({
+    doc, content, chapter, segments, index: Math.min(doc.position.segment, Math.max(0, segments.length - 1)), problem: null,
+    voice: voiceOf(doc) ?? standInVoice(doc.lang), standIn: false, ended: false,
+  });
+  if (doc.progress > 0.003) moveLast();
+  void savePosition(true);
+  session();
+  void wake(() => player.get().voice).then(() => prepare(0));
+  return true;
+}
+
+export function closeDoc() {
+  stop();
+  player.set({ doc: null, content: null, segments: [], index: 0, chapter: 0, problem: null, ended: false, sleep: null });
+}
+
+let saveTimer: ReturnType<typeof setTimeout> | undefined;
+
+async function savePosition(now = false) {
+  clearTimeout(saveTimer);
+  const write = () => {
+    const { doc, content, chapter, index, segments, ended } = player.get();
+    if (!doc || !content) return;
+    const latest = library.get().docs.find((d) => d.id === doc.id);
+    if (!latest) return;
+    const next: DocMeta = { ...latest, position: { chapter, segment: index }, progress: ended ? 1 : progressAt(latest, content, chapter, segments[index]), openedAt: Date.now(), page: pageAt(latest, content, chapter, segments[index]) };
+    // PDFs added before their pages were counted.
+    if (!next.pages && content.chapters.some((c) => c.blocks.some((b) => b.lines))) next.pages = pagesOf(latest, content);
+    if (ended) next.finishedAt = Date.now();
+    else if (next.progress < 0.98) delete next.finishedAt;
+    library.set((l) => ({ docs: l.docs.map((d) => (d.id === next.id ? next : d)) }));
+    void putDoc(next).catch(() => {});
+  };
+  if (now) write();
+  else saveTimer = setTimeout(write, 600);
+}
+
+/** Characters from the beginning of the document. */
+function offset(d: DocMeta, c: DocContent, chapter: number, s?: Omit<Place, 'chapter'>): number {
+  let n = d.chapterOffsets[chapter] ?? 0;
+  const blocks = c.chapters[chapter]?.blocks ?? [];
+  if (s) {
+    for (let i = 0; i < s.block; i++) n += blocks[i]?.text.length ?? 0;
+    n += s.from;
+  }
+  return n;
+}
+export const progressAt = (d: DocMeta, c: DocContent, chapter: number, s?: Segment): number => (d.chars ? Math.min(1, offset(d, c, chapter, s) / d.chars) : 0);
+
+// Where one was, and the bookmarks
+
+/** After going to another part of the book, how many characters are heard there before that is the place: some 45 seconds. */
+const SETTLED = 700;
+let listened = 0;
+
+/** Whether a place is far from the sentence where the reading is. */
+export function away(s: PlayerState, p: Place | undefined): boolean {
+  const { doc, content, chapter, segments, index } = s;
+  if (!doc || !content || !p) return false;
+  return Math.abs(offset(doc, content, p.chapter, p) - offset(doc, content, chapter, segments[index])) > PAGE;
+}
+
+const setLast = (id: string, last: DocMeta['last']) => {
+  library.set((l) => ({ docs: l.docs.map((d) => (d.id === id ? { ...d, last } : d)) }));
+  player.set((p) => (p.doc?.id === id ? { doc: { ...p.doc, last } } : {}));
+};
+
+/** It goes with the reading. While only looking around, it waits where the voice was. */
+function moveLast() {
+  const { doc, chapter, segments, index } = player.get();
+  const s = segments[index];
+  if (!doc || !s || (listened < SETTLED && away(player.get(), doc.last))) return;
+  setLast(doc.id, { chapter, block: s.block, from: s.from, at: Date.now() });
+}
+
+/** From here on, this is where the reading is. */
+export function stayHere() {
+  const { doc, chapter, segments, index } = player.get();
+  const s = segments[index];
+  if (!doc || !s) return;
+  setLast(doc.id, { chapter, block: s.block, from: s.from, at: Date.now() });
+  void savePosition(true);
+}
+
+const marksNow = (id: string) => library.get().docs.find((d) => d.id === id)?.marks ?? [];
+export const addMark = (id: string, { chapter, block, from }: Place) => patchDoc(id, { marks: [...marksNow(id), { id: newId(), chapter, block, from, at: Date.now() }] });
+export const dropMark = (id: string, mark: string) => patchDoc(id, { marks: marksNow(id).filter((m) => m.id !== mark) });
+export const restoreMark = (id: string, m: Mark) => patchDoc(id, { marks: [...marksNow(id).filter((x) => x.id !== m.id), m] });
+
+/** Goes to a place that was kept: a bookmark, a note or where one was. */
+export function goPlace(p: Place, autoplay?: boolean) {
+  const { doc, content } = player.get();
+  if (!doc || !content?.chapters[p.chapter]) return;
+  goTo(p.chapter, segmentAt(segmentsOf(doc, content, p.chapter), p), autoplay);
+}
+
+/** Position for a fraction of the whole document, used by the progress bar. */
+export function locate(d: DocMeta, c: DocContent, f: number): { chapter: number; segment: number } {
+  let n = Math.max(0, Math.min(1, f)) * d.chars;
+  let chapter = 0;
+  while (chapter + 1 < c.chapters.length && d.chapterOffsets[chapter + 1] <= n) chapter++;
+  n -= d.chapterOffsets[chapter] ?? 0;
+  const segs = segmentsOf(d, c, chapter);
+  const starts: number[] = [];
+  let acc = 0;
+  for (const b of c.chapters[chapter].blocks) {
+    starts.push(acc);
+    acc += b.text.length;
+  }
+  let segment = 0;
+  while (segment + 1 < segs.length && starts[segs[segment + 1].block] + segs[segment + 1].from <= n) segment++;
+  return { chapter, segment };
+}
+
+/** `quiet`: it is not the person who goes there, so the text stays where they have it. */
+export function goTo(chapter: number, segment: number, autoplay?: boolean, quiet = false) {
+  const { doc, content, playing, jumps } = player.get();
+  const from = { chapter: player.get().chapter, ...(player.get().segments[player.get().index] ?? { block: 0, from: 0 }) };
+  if (!doc || !content || !content.chapters[chapter]) return;
+  const segments = segmentsOf(doc, content, chapter);
+  halt();
+  player.set({ chapter, segments, index: Math.max(0, Math.min(segment, segments.length - 1)), ended: false, problem: null, jumps: quiet ? jumps : jumps + 1 });
+  if (away(player.get(), from)) listened = 0;
+  moveLast();
+  void savePosition();
+  if (autoplay ?? playing) void play();
+  else {
+    session();
+    prepare();
+  }
+}
+
+function neighbour(chapter: number, index: number, dir: 1 | -1): { chapter: number; index: number } | null {
+  const { doc, content } = player.get();
+  if (!doc || !content) return null;
+  let c = chapter;
+  let i = index + dir;
+  let segs = segmentsOf(doc, content, c);
+  while (i < 0 || i >= segs.length) {
+    c += dir;
+    if (c < 0 || c >= content.chapters.length) return null;
+    segs = segmentsOf(doc, content, c);
+    i = dir > 0 ? 0 : segs.length - 1;
+  }
+  return { chapter: c, index: i };
+}
+
+/** Moves one sentence. When the voice gets there by itself, the timers apply. */
+export async function step(dir: 1 | -1, natural = false) {
+  const { chapter, index, sleep } = player.get();
+  const next = neighbour(chapter, index, dir);
+  if (!next) {
+    if (dir > 0) {
+      halt();
+      player.set({ playing: false, waiting: false, ended: true, sleep: null });
+      const { doc } = player.get();
+      if (doc?.last) setLast(doc.id, undefined);
+      void savePosition(true);
+      session();
+    } else goTo(chapter, 0);
+    return;
+  }
+  if (natural) listened += player.get().segments[index].text.length;
+  if (natural && ((typeof sleep === 'number' && Date.now() >= sleep) || (sleep === 'chapter' && next.chapter !== chapter))) {
+    halt();
+    const { doc, content } = player.get();
+    player.set({ playing: false, waiting: false, sleep: null, chapter: next.chapter, index: next.index, segments: segmentsOf(doc!, content!, next.chapter) });
+    moveLast();
+    void savePosition(true);
+    session();
+    return;
+  }
+  if (natural) {
+    const { doc, content } = player.get();
+    if (next.chapter !== chapter) player.set({ chapter: next.chapter, segments: segmentsOf(doc!, content!, next.chapter), index: next.index });
+    else player.set({ index: next.index });
+    moveLast();
+    void savePosition();
+    await speak();
+  } else goTo(next.chapter, next.index);
+}
+
+export function stepBlock(dir: 1 | -1) {
+  const { segments, index, chapter } = player.get();
+  const block = segments[index]?.block;
+  if (block === undefined) return;
+  if (dir > 0) {
+    const i = segments.findIndex((s) => s.block > block);
+    if (i >= 0) goTo(chapter, i);
+    else {
+      const n = neighbour(chapter, segments.length - 1, 1);
+      if (n) goTo(n.chapter, n.index);
+    }
+    return;
+  }
+  const first = segments.findIndex((s) => s.block === block);
+  if (index > first) return goTo(chapter, first);
+  const prev = neighbour(chapter, first, -1);
+  if (!prev) return goTo(chapter, 0);
+  const { doc, content } = player.get();
+  const segs = segmentsOf(doc!, content!, prev.chapter);
+  goTo(prev.chapter, segs.findIndex((s) => s.block === segs[prev.index].block));
+}
+
+export async function play() {
+  const { doc, ended, segments } = player.get();
+  if (!doc) return;
+  if (ended) {
+    player.set({ ended: false });
+    goTo(0, 0, false);
+  }
+  if (!segments.length) return;
+  const a = element();
+  let voice = voiceOf(doc);
+  let standIn = false;
+  const server = activeServer(settings.get());
+  if (!voice) {
+    // Pressed so soon that nobody has answered yet.
+    claim(a);
+    const mine = ++run;
+    player.set({ playing: true, waiting: true, problem: null });
+    await Promise.all([loadDeviceVoices(), server && status.get().state !== 'offline' ? refreshServer() : null]);
+    if (mine !== run || !player.get().playing) return;
+    voice = voiceOf(doc);
+  }
+  if (server && voice?.source !== 'device' && (!voice || (player.get().standIn && status.get().state !== 'online'))) {
+    voice = standInVoice(doc.lang) ?? voice;
+    standIn = voice?.source === 'device';
+  }
+  if (!voice) return player.set({ problem: 'no-voice', voice: null, playing: false, waiting: false });
+  if (voice.source === server?.id && settings.get().lastVoices[baseLang(doc.lang)]?.id !== voice.id)
+    settings.set((s) => ({ lastVoices: { ...s.lastVoices, [baseLang(doc.lang)]: voice } }));
+  const changed = player.get().voice?.id !== voice.id || player.get().voice?.source !== voice.source;
+  const resume = !changed && !isLive(voice) && loaded && loaded.key === currentKey(voice) && a.src === url && !a.ended && url;
+  player.set({ playing: true, waiting: false, problem: null, voice, standIn });
+  heard = false;
+  skipped = false;
+  // Before the audio arrives: on Android this keeps the app alive if the phone is locked while the engine loads.
+  session();
+  if (resume) {
+    a.playbackRate = settings.get().rate;
+    try {
+      await a.play();
+      prefetch(run);
+    } catch {
+      pause();
+    }
+    return session();
+  }
+  if (!isLive(voice)) claim(a);
+  await speak();
+}
+
+/** Phones only allow sound that starts from a tap: claim the element now, while the tap still counts. */
+function claim(a: HTMLAudioElement) {
+  if (a.src && a.src !== url) return;
+  a.src = SILENCE;
+  void a.play().catch(() => {});
+}
+
+const keyOf = (doc: string, chapter: number, index: number, v: VoiceRef) => `${doc}:${chapter}:${index}:${v.source}:${v.id}`;
+const currentKey = (v: VoiceRef) => {
+  const { doc, chapter, index } = player.get();
+  return keyOf(doc?.id ?? '', chapter, index, v);
+};
+
+export function pause() {
+  player.set({ playing: false, waiting: false });
+  if (utter) {
+    run++;
+    utter = null;
+    speechSynthesis.cancel();
+  }
+  clearTimeout(turn);
+  audio?.pause();
+  idle?.pause();
+  ahead.abort();
+  void savePosition(true);
+  session();
+}
+
+export const toggle = () => (player.get().playing ? pause() : void play());
+
+function halt() {
+  run++;
+  soon.abort();
+  ahead.abort();
+  forget();
+  loaded = null;
+  utter = null;
+  audio?.pause();
+  idle?.pause();
+  if (typeof speechSynthesis !== 'undefined') {
+    if (speechSynthesis.speaking) silenced = Date.now();
+    speechSynthesis.cancel();
+  }
+}
+
+function stop() {
+  if (player.get().doc) void savePosition(true);
+  halt();
+  player.set({ playing: false, waiting: false });
+  if (url) URL.revokeObjectURL(url);
+  url = '';
+  audio?.removeAttribute('src');
+}
+
+/** The server is gone: a voice of this device goes on from the same sentence. */
+function takeOver(problem: ServerProblem): boolean {
+  const { doc, voice } = player.get();
+  const spare = doc && voice?.source !== 'device' ? standInVoice(doc.lang) : null;
+  if (!spare) return false;
+  // Gone for a moment, it may be back with the next paragraph. One that keeps failing gets longer and longer breaks.
+  tryAgainAt = Date.now() + (problem === 'unreachable' && !misses ? 0 : Math.min(300000, 15000 * 2 ** misses));
+  misses++;
+  askAgainAt = Date.now() + 10000;
+  if (problem === 'unreachable' && status.get().state === 'online') {
+    status.set({ state: 'offline', problem });
+    void refreshServer();
+  }
+  player.set({ voice: spare, standIn: true, waiting: false });
+  toast(t('standInOn'));
+  void speak();
+  return true;
+}
+
+/** At each new paragraph, the stand-in looks whether the server's voice can go on. */
+async function handBack(text: string, pause: number): Promise<VoiceRef | null> {
+  const { doc } = player.get();
+  const main = doc && voiceOf(doc);
+  if (!main || main.source === 'device') return null;
+  if (await isSaved(doc.id, main, text, pause)) return main;
+  // Its server no longer has it: it can only repeat what was downloaded.
+  if (!sameVoice(resolveVoice(doc.lang, doc.voice), main)) return null;
+  if (status.get().state === 'online') return Date.now() < tryAgainAt ? null : main;
+  if (Date.now() > askAgainAt) {
+    askAgainAt = Date.now() + 10000;
+    void refreshServer();
+  }
+  return null;
+}
+
+/** The voice with this sentence downloaded, when it has to be that one and not the current one. */
+async function downloaded(doc: DocMeta, voice: VoiceRef, standIn: boolean, text: string, pause: number): Promise<VoiceRef | null> {
+  const s = doc.saved!;
+  const here = await isSaved(doc.id, s.voice, text, pause);
+  if (sameVoice(voice, s.voice)) {
+    if (here) return null;
+    // The download ends here, and perhaps its server is another one now.
+    const now = resolveVoice(doc.lang, doc.voice);
+    return now && now.source !== 'device' && !sameVoice(now, voice) ? now : null;
+  }
+  const chosen = sameVoice(doc.voice, s.voice);
+  return here && (chosen || standIn || (voice.source !== 'device' && status.get().state !== 'online')) ? s.voice : null;
+}
+
+async function speak() {
+  const { doc, content, chapter, segments, index, standIn } = player.get();
+  const seg = segments[index];
+  if (!doc || !seg || !player.get().voice) return;
+  const mine = ++run;
+  const text = spoken(seg, opts());
+  if (!text) return void step(1, true);
+  loaded = null;
+  const pause = rest(segments, index, content!.chapters[chapter].blocks);
+  const hot = ready;
+  ready = null;
+  clearTimeout(turn);
+  if (hot && (hot.key !== currentKey(player.get().voice!) || hot.text !== text || hot.pause !== pause)) {
+    ready = hot;
+    forget();
+  } else if (hot) {
+    try {
+      await sound(hot.clip, text, mine, hot).catch((e) => {
+        // A player that nobody has tapped may be refused.
+        if (mine === run && hot.a && (e as Error).name === 'NotAllowedError') return sound(hot.clip, text, mine);
+        throw e;
+      });
+      if (mine === run) player.set({ waiting: false });
+    } catch (e) {
+      if (mine !== run) return;
+      if ((e as Error).name !== 'AbortError') fail('failed');
+      else if (player.get().playing) again();
+    }
+    return;
+  }
+  const other = doc.saved && (await downloaded(doc, player.get().voice!, standIn, text, pause));
+  if (mine !== run) return;
+  if (other) player.set({ voice: other, standIn: false });
+  else if (standIn && segments[index - 1]?.block !== seg.block) {
+    const main = await handBack(text, pause);
+    if (mine !== run) return;
+    if (main) player.set({ voice: main, standIn: false });
+  }
+  const voice = player.get().voice!;
+  if (isLive(voice)) return speakDevice(text, voice, mine);
+  const spare = voice.source !== 'device' && standInVoice(doc.lang);
+  // Known to be off: without this, a phone away from home would wait minutes for an answer.
+  if (spare && status.get().state === 'offline' && !(await isSaved(doc.id, voice, text, pause))) return void (mine === run && takeOver(status.get().problem ?? 'unreachable'));
+  if (mine !== run) return;
+
+  ahead.abort();
+  ahead = new AbortController();
+  // Only say "waiting" when it takes long enough to be noticed.
+  const slow = setTimeout(() => mine === run && player.set({ waiting: true }), 180);
+  // No answer yet. It may be loading its engine, or it may be gone.
+  const doubt = setTimeout(async () => {
+    if (!spare) return;
+    await refreshServer();
+    if (mine === run && !loaded && status.get().state === 'offline') takeOver(status.get().problem ?? 'unreachable');
+  }, 5000);
+  try {
+    let c;
+    const since = Date.now();
+    for (let attempt = 0; ; attempt++) {
+      try {
+        c = await clip({ doc: doc.id, voice, text, pause, lang: doc.lang, priority: 0, signal: ahead.signal });
+        break;
+      } catch (e) {
+        if (mine !== run) return;
+        // The next sentence may have been cancelled by a jump: that is not a failure of this one.
+        const aborted = (e as Error).name === 'AbortError';
+        const soft = aborted || (e instanceof ServerError && ['busy', 'unreachable', 'failed'].includes(e.problem));
+        // Leaving home, the phone takes a while to go from the wifi to mobile data: in the middle of a reading, wait for it.
+        const moving = heard && e instanceof ServerError && e.problem === 'unreachable' && Date.now() - since < (spare ? PATIENCE_WITH_STAND_IN : PATIENCE);
+        if (!soft || (attempt >= 2 && !moving)) throw e;
+        await new Promise((r) => setTimeout(r, aborted ? 0 : 700 * Math.min(4, attempt + 1)));
+        if (mine !== run) return;
+        if (ahead.signal.aborted) ahead = new AbortController();
+      }
+    }
+    if (mine !== run || !player.get().playing) return;
+    await sound(c, text, mine);
+    if (mine !== run) return;
+    clearTimeout(slow);
+    player.set({ waiting: false });
+  } catch (e) {
+    if (mine !== run) return;
+    // Something interrupted it, and it is still wanted.
+    if ((e as Error).name === 'AbortError') return void (player.get().playing && again());
+    // One sentence the voice cannot say should not silence a book with the phone in a pocket. Two in a row are a real problem.
+    if (heard && !skipped && e instanceof ServerError && e.problem === 'failed') {
+      skipped = true;
+      return void step(1, true);
+    }
+    const problem = e instanceof ServerError ? e.problem : 'failed';
+    if (voice.source === 'device') fail('device');
+    else if (!takeOver(problem)) fail(problem);
+  } finally {
+    clearTimeout(slow);
+    clearTimeout(doubt);
+  }
+}
+
+/** The same sentence from its beginning. If it keeps being cut, it says so instead of staying mute. */
+let cuts = { key: '', n: 0, at: 0 };
+function again() {
+  const { doc, chapter, index } = player.get();
+  const key = `${doc?.id}:${chapter}:${index}`;
+  cuts = cuts.key === key && Date.now() - cuts.at < 20000 ? { key, n: cuts.n + 1, at: Date.now() } : { key, n: 1, at: Date.now() };
+  if (cuts.n > 3) return fail('failed');
+  void speak();
+}
+
+/** Looks now and then whether the voice that should be sounding really is. */
+let seen = { src: '', at: -1, times: 0 };
+function watch() {
+  const { playing, waiting } = player.get();
+  const a = audio;
+  if (!playing || waiting || utter || !a || !loaded || a.src !== url || (seen.src === a.src && seen.at !== a.currentTime)) {
+    seen = { src: a?.src ?? '', at: a?.currentTime ?? -1, times: 0 };
+    return;
+  }
+  seen = { src: a.src, at: a.currentTime, times: seen.src === a.src ? seen.times + 1 : 0 };
+  if (seen.times < 3) return;
+  seen.times = 0;
+  again();
+}
+if (typeof window !== 'undefined') setInterval(watch, 1000);
+
+/** Plays the current sentence: in the player where it was waiting, or in the one that has just finished. */
+async function sound(c: AudioClip, text: string, mine: number, hot?: NonNullable<typeof ready>) {
+  const voice = player.get().voice!;
+  const { segments, index } = player.get();
+  const before = audio;
+  const old = url;
+  const a = hot?.a ?? element();
+  audio = a;
+  url = hot?.url || URL.createObjectURL(new Blob([c.data], { type: c.mime }));
+  if (!hot?.a) a.src = url;
+  a.defaultPlaybackRate = a.playbackRate = settings.get().rate;
+  a.volume = settings.get().volume;
+  loaded = { key: currentKey(voice), words: wordTimeline(segments[index].text), spoken: text, pause: c.pause ?? 0, tail: voice.source !== 'device' && c.pause ? 0.15 : 0 };
+  // The other one ends its last silence by itself.
+  if (before && before !== a) idle = before;
+  if (old && old !== url) setTimeout(() => URL.revokeObjectURL(old), hot?.a ? 3000 : 0);
+  const since = performance.now();
+  await a.play();
+  if (mine !== run) return;
+  // The promise is kept before anything sounds. How far it has got a moment later tells the truth.
+  if (hot?.a)
+    setTimeout(() => {
+      if (mine !== run || a.paused || a.seeking || a.currentTime <= 0) return;
+      const late = (performance.now() - since) / 1000 - a.currentTime / a.playbackRate;
+      if (late >= 0 && late < 0.6) lag = Math.min(0.25, lag * 0.5 + late * 0.5);
+    }, 400);
+  if (isNative && !heard) void native.controls().catch(() => {});
+  heard = true;
+  skipped = false;
+  if (voice.source !== 'device') misses = 0;
+  session();
+  prefetch(mine);
+}
+
+/** Makes the sentence where the reading waits, so that it starts the moment play is pressed. */
+function prepare(delay = 500) {
+  const id = player.get().doc?.id;
+  soon.abort();
+  soon = new AbortController();
+  const signal = soon.signal;
+  setTimeout(() => {
+    const { doc, content, chapter, segments, index, playing } = player.get();
+    if (signal.aborted || playing || !doc || doc.id !== id || !segments[index]) return;
+    const voice = voiceOf(doc);
+    if (!voice || isLive(voice)) return;
+    // Only on the user's own server: others may charge for each sentence.
+    if (voice.source !== 'device' && (status.get().state !== 'online' || serverOf(voice)?.kind !== 'aedo')) return;
+    const text = spoken(segments[index], opts());
+    if (text) void clip({ doc: doc.id, voice, text, pause: rest(segments, index, content!.chapters[chapter].blocks), lang: doc.lang, priority: 1, signal }).catch(() => {});
+  }, delay);
+}
+
+/** Requests the following sentences so that there are no gaps between them. */
+function prefetch(mine: number) {
+  const { doc, voice, standIn } = player.get();
+  if (!doc || !voice || isLive(voice)) return;
+  let first = true;
+  const from = player.get().segments[player.get().index]?.block;
+  if (ahead.signal.aborted) ahead = new AbortController();
+  const signal = ahead.signal;
+  let { chapter, index } = player.get();
+  void (async () => {
+    for (let n = 1; n <= AHEAD; n++) {
+      const next = neighbour(chapter, index, 1);
+      if (!next || mine !== run || signal.aborted) return;
+      ({ chapter, index } = next);
+      const { content } = player.get();
+      const segs = segmentsOf(doc, content!, chapter);
+      const text = spoken(segs[index], opts());
+      if (!text) continue;
+      const pause = rest(segs, index, content!.chapters[chapter].blocks);
+      try {
+        const c = await clip({ doc: doc.id, voice, text, pause, lang: doc.lang, priority: n, signal });
+        // Where the voice may have to change, that is looked at between one sentence and the next.
+        const same = !(standIn && segs[index].block !== from) && !(doc.saved && !sameVoice(voice, doc.saved.voice));
+        // The other player may still be ending the previous one.
+        const key = keyOf(doc.id, chapter, index, voice);
+        if (first && same) setTimeout(() => mine === run && !signal.aborted && hold(key, text, pause, c), 350);
+        first = false;
+      } catch (e) {
+        // Find out now whether the server is gone: when these sentences run out, the other voice takes over without a silence.
+        if (!signal.aborted && e instanceof ServerError && e.problem === 'unreachable') void refreshServer();
+        return; // It will be requested again, with its retries, when its turn comes.
+      }
+    }
+  })();
+}
+
+function speakDevice(text: string, voice: VoiceRef, mine: number) {
+  const u = new SpeechSynthesisUtterance(text);
+  const v = speechSynthesis.getVoices().find((x) => x.voiceURI === voice.id);
+  if (v) u.voice = v;
+  u.lang = v?.lang ?? player.get().doc?.lang ?? 'en';
+  u.rate = settings.get().rate;
+  u.volume = settings.get().volume;
+  u.onboundary = (e) => {
+    if (mine === run && utter) utter.char = e.charIndex;
+  };
+  // Some browsers accept the sentence and never say it.
+  const mute = setTimeout(() => mine === run && player.get().playing && fail('device'), 8000);
+  u.onstart = () => {
+    clearTimeout(mute);
+    if (mine === run && utter) utter.started = Date.now();
+  };
+  u.onend = () => {
+    clearTimeout(mute);
+    if (mine === run && player.get().playing) void step(1, true);
+  };
+  u.onerror = (e) => {
+    clearTimeout(mute);
+    if (mine === run && e.error !== 'interrupted' && e.error !== 'canceled') fail('device');
+  };
+  utter = { started: Date.now(), rate: u.rate, char: -1 };
+  loaded = { key: '', words: wordTimeline(player.get().segments[player.get().index].text), spoken: text, pause: 0 };
+  speechSynthesis.cancel();
+  // Some browsers lose what they are told right after being silenced.
+  if (Date.now() - silenced < 200) setTimeout(() => mine === run && player.get().playing && speechSynthesis.speak(u), 90);
+  else speechSynthesis.speak(u);
+  player.set({ waiting: false });
+  session();
+}
+
+/** Word being spoken, as a character range inside the current sentence. */
+export function currentWord(): { from: number; to: number } | null {
+  if (!loaded || !player.get().playing) return null;
+  const w = loaded.words;
+  if (!w.length) return null;
+  let f: number;
+  if (utter && utter.char >= 0) {
+    // Most voices say which word they are on.
+    const at = (utter.char / Math.max(1, loaded.spoken.length)) * w[w.length - 1].to;
+    return w.findLast((x) => x.from <= at + 1) ?? w[0];
+  }
+  if (utter) f = Math.min(1, ((Date.now() - utter.started) / 1000) * utter.rate * (CPS / Math.max(1, loaded.spoken.length)));
+  else {
+    const d = (audio?.duration ?? 0) - loaded.pause;
+    if (!(d > 0) || !audio || audio.src !== url) return null;
+    // Clips start and end with a short silence.
+    const lead = Math.min(0.08, d * 0.05);
+    f = (audio.currentTime - lead) / Math.max(0.1, d - lead * 2.2);
+  }
+  if (f < 0) return null;
+  let lo = 0;
+  while (lo + 1 < w.length && w[lo + 1].t0 <= f) lo++;
+  return w[lo];
+}
+
+/** The skips and the sleep timer must not depend on the screen being on. */
+export function setSleep(v: number | 'chapter' | null) {
+  player.set({ sleep: typeof v === 'number' ? Date.now() + v * 60000 : v });
+}
+
+export function setRate(rate: number) {
+  const r = Math.round(Math.max(0.5, Math.min(3, rate)) * 20) / 20;
+  settings.set({ rate: r });
+  if (audio) audio.defaultPlaybackRate = audio.playbackRate = r;
+  if (utter && player.get().playing) void speak();
+  session();
+}
+
+export async function setVoice(v: VoiceRef, onlyDoc: boolean) {
+  const { doc, playing } = player.get();
+  if (doc && onlyDoc) await patchDoc(doc.id, { voice: v });
+  else {
+    settings.set((s) => ({ voices: { ...s.voices, [doc?.lang ?? v.lang.split('-')[0]]: v } }));
+    if (doc?.voice) await patchDoc(doc.id, { voice: undefined });
+  }
+  halt();
+  player.set({ voice: v, standIn: false, problem: null });
+  if (playing) void play();
+}
+
+export async function patchDoc(id: string, patch: Partial<DocMeta>) {
+  const cur = library.get().docs.find((d) => d.id === id);
+  if (!cur) return;
+  const open = player.get().doc?.id === id;
+  if (patch.lang && patch.lang !== cur.lang) {
+    // Each language divides the sentences in its own way. The place is the same one.
+    const s = player.get();
+    const content = open ? s.content : await getContent(id);
+    const chapter = open ? s.chapter : cur.position.chapter;
+    const was = content?.chapters[chapter] && (open ? s.segments[s.index] : segmentsOf(cur, content, chapter)[cur.position.segment]);
+    if (was) patch = { ...patch, position: { chapter, segment: segmentAt(segmentsOf({ ...cur, lang: patch.lang }, content!, chapter), was) } };
+  }
+  const next = { ...(library.get().docs.find((d) => d.id === id) ?? cur), ...patch };
+  library.set((l) => ({ docs: l.docs.map((d) => (d.id === id ? next : d)) }));
+  if (open) {
+    player.set({ doc: next });
+    if (patch.lang && patch.lang !== cur.lang) {
+      const { content, chapter, playing } = player.get();
+      halt();
+      player.set({ segments: segmentsOf(next, content!, chapter), index: patch.position?.segment ?? 0, voice: voiceOf(next), standIn: false, problem: null });
+      if (playing) void play();
+      else prepare();
+    }
+  }
+  await putDoc(next);
+}
+
+let art: { id: string; src: string } | null = null;
+export function setArtwork(id: string, src: string) {
+  art = { id, src };
+  session();
+}
+
+/** From the bar on the lock screen: seconds of the whole document. */
+function seekTo(s = 0) {
+  const { doc, content } = player.get();
+  if (!doc || !content) return;
+  const to = locate(doc, content, Math.min(0.9999, Math.max(0, (s * CPS) / doc.chars)));
+  goTo(to.chapter, to.segment);
+}
+
+const ACTIONS: Record<string, (at?: number) => void> = {
+  seek: seekTo,
+  play: () => void play(),
+  pause,
+  previous: () => stepBlock(-1),
+  next: () => stepBlock(1),
+  back: () => void step(-1),
+  forward: () => void step(1),
+};
+
+let handlers = false;
+let sentArt = '';
+/** Lock screen, headphones and car controls. */
+function session() {
+  if (isNative) return nativeSession();
+  if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+  const ms = navigator.mediaSession;
+  const { doc, content, chapter, playing, index, segments } = player.get();
+  if (!doc || !content) {
+    ms.metadata = null;
+    ms.playbackState = 'none';
+    return;
+  }
+  if (!handlers) {
+    handlers = true;
+    const names: [MediaSessionAction, string][] = [['play', 'play'], ['pause', 'pause'], ['stop', 'pause'], ['previoustrack', 'previous'], ['nexttrack', 'next'], ['seekbackward', 'back'], ['seekforward', 'forward'], ['seekto', 'seek']];
+    for (const [a, f] of names) {
+      try {
+        ms.setActionHandler(a, (e) => ACTIONS[f](e.seekTime));
+      } catch {
+        /* this browser lacks that button */
+      }
+    }
+  }
+  const title = content.chapters[chapter]?.title || doc.title;
+  if (ms.metadata?.title !== title || ms.metadata.album !== doc.title || (art?.id === doc.id && ms.metadata.artwork[0]?.src !== art.src))
+    ms.metadata = new MediaMetadata({
+      title,
+      artist: doc.author ?? 'Aedo',
+      album: doc.title,
+      artwork: art?.id === doc.id ? [{ src: art.src }] : [{ src: new URL('icon-512.png', document.baseURI).href, sizes: '512x512', type: 'image/png' }],
+    });
+  ms.playbackState = playing ? 'playing' : 'paused';
+  try {
+    const rate = settings.get().rate;
+    const duration = doc.chars / CPS;
+    ms.setPositionState({ duration, playbackRate: rate, position: Math.min(duration, progressAt(doc, content, chapter, segments[index]) * duration) });
+  } catch {
+    /* optional */
+  }
+}
+
+/** The same for the Android app, whose web view has no media session of its own. */
+function nativeSession() {
+  const { doc, content, chapter, playing, index, segments } = player.get();
+  if (!doc || !content) {
+    sentArt = '';
+    return void native.clear();
+  }
+  if (!handlers) {
+    handlers = true;
+    void native.addListener('control', (e) => ACTIONS[e.type]?.(e.at));
+  }
+  const duration = doc.chars / CPS;
+  const chapterName = content.chapters[chapter]?.title;
+  const info = {
+    title: chapterName || doc.title,
+    artist: chapterName ? doc.title : (doc.author ?? 'Aedo'),
+    playing,
+    duration,
+    position: Math.min(duration, progressAt(doc, content, chapter, segments[index]) * duration),
+    rate: settings.get().rate,
+  };
+  const cover = art?.id === doc.id ? art.src : '';
+  if (cover === sentArt) return void native.session(info);
+  sentArt = cover;
+  void (cover ? fetch(cover).then((r) => r.blob()).then(base64) : Promise.resolve(''))
+    .catch(() => '')
+    .then((data) => native.session({ ...info, playing: player.get().playing, art: data }));
+}
+
+if (typeof window !== 'undefined') window.addEventListener('pagehide', () => void savePosition(true));
