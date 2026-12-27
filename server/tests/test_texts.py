@@ -7,6 +7,7 @@ import sys
 import tarfile
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 from test_server import FakeWorker, linked, server  # noqa: F401
@@ -285,9 +286,9 @@ def test_with_no_room_for_both_the_small_one_translates(tmp_path, monkeypatch):
     best = registry.recommended(TOWER)
     m.worker = FakeWorker(best)
     monkeypatch.setattr(mind_module, "gpu", lambda: LAPTOP)
-    assert mind.translator() is IRIS and mind.reader() is HERMES
+    assert mind.translator("en") is IRIS and mind.translator("eu") is HERMES and mind.reader() is HERMES
     monkeypatch.setattr(mind_module, "gpu", lambda: TOWER)
-    assert mind.translator() is HERMES
+    assert mind.translator("en") is HERMES
 
 
 @pytest.fixture
@@ -385,6 +386,70 @@ def test_the_most_forgotten_job_makes_room(able):
     for n in range(22):
         assert c.post(f"/api/text/l{n}", json={"lang": "en", "blocks": book(1, 1)}).status_code == 200
     assert c.get("/api/text/l0/0").status_code == 404 and c.get("/api/text/l21/0").status_code == 200
+
+
+def test_changes_of_place_that_arrive_late_are_ignored(able, monkeypatch):
+    c, _ = able
+    made = []
+    add = Chores.add
+    monkeypatch.setattr(Chores, "add", lambda *a, **k: made.append(add(*a, **k)) or made[-1])
+    c.post("/api/text/libro", json={"lang": "en", "blocks": book(), "rev": 5})
+    [chore] = made
+    c.post("/api/text/libro/at", json={"at": [2, 0], "whole": True, "rev": 8})
+    c.post("/api/text/libro/at", json={"at": [1, 0], "whole": False, "rev": 7})
+    assert chore.work.at == (2, 0) and chore.work.whole
+
+
+def test_moving_while_it_decides_to_rest_wakes_it_up(tmp_path):
+    chores = Chores(Mind(Manager(Store(tmp_path))))
+
+    class Slow:
+        total = done = steps = 0
+        far = False
+
+        def over(self):
+            return False
+
+        def urgent(self):
+            return True
+
+        def move(self, at, whole):
+            self.far = True
+
+        def step(self, mind):
+            self.steps += 1
+            if self.steps == 1:
+                chores.move(chore, (9, 9), False)  # justo después de haber mirado dónde se lee
+                return None
+            return None
+
+    work = Slow()
+    chore = SimpleNamespace(
+        work=work, over=False, resting=False, waits=False, seen=time.time(), falls=0, rev=0, moves=0, made=[], taken=0
+    )
+    chores.all["a", "b"] = chore
+    chores.thread = threading.Thread(target=chores._loop, daemon=True)
+    chores.thread.start()
+    until = time.monotonic() + 2
+    while not (chore.resting and work.steps > 1) and time.monotonic() < until:
+        time.sleep(0.01)
+    chores.close()
+    assert work.steps == 2
+
+
+def test_a_model_that_starts_while_closing_is_not_left_behind(shared, monkeypatch):
+    m, mind, _ = shared
+    m.worker = None
+    launch = mind._launch
+
+    def late(*a):
+        mind.stopped = True  # `close` mira justo antes de que haya proceso
+        launch(*a)
+
+    monkeypatch.setattr(mind, "_launch", late)
+    with pytest.raises(Busy):
+        mind.chat(HERMES, "hola")
+    assert mind.proc is None
 
 
 def test_a_note_on_a_translation_keeps_its_place():

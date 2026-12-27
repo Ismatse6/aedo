@@ -74,7 +74,7 @@ function Choose({ d, c }: { d: DocMeta; c: DocContent }) {
 
   const size = (i: number) => (d.chapterOffsets[i + 1] ?? d.chars) - d.chapterOffsets[i];
   const name = (i: number) => c.chapters[i].title || (i === 0 ? t('start') : t('chapter', { n: i + 1 }));
-  const some = useMemo(() => stretch(d, c, hours * 3600 * rate), [d.id, d.position, hours, rate]);
+  const some = useMemo(() => stretch(d, c, hours * 3600 * rate), [d.id, d.position, c, hours, rate]);
   const chars = mode === 'all' ? d.chars : mode === 'chapters' ? picked.reduce((n, i) => n + size(i), 0) : Math.min(hours, left) * 3600 * rate * CPS;
   const perSecond = d.saved && d.saved.seconds > 600 ? d.saved.size / d.saved.seconds : BYTES_PER_SECOND;
   const weight = (chars / CPS) * perSecond;
@@ -84,7 +84,7 @@ function Choose({ d, c }: { d: DocMeta; c: DocContent }) {
   if (!voice) return st.state === 'none' ? <button className="choice" onClick={() => go('/connect')}><Icon name="server" size={24} /><span><b>{t('connect')}</b><small>{t('saveNeeds')}</small></span></button> : <p className="hint">{t('saveNeeds')}</p>;
   const other = d.saved && !(sameVoice(d.saved.voice, voice) && d.saved.to === shownIn(d));
   const start = () => {
-    void download(d.id, mode === 'hours' ? some.parts : chapterParts(mode === 'chapters' ? picked : c.chapters.map((_, i) => i)), voice);
+    void download(d.id, mode === 'hours' ? some.parts : chapterParts(mode === 'chapters' ? picked : c.chapters.map((_, i) => i)), voice, c);
     pick([]);
     // Its printed pages may still be only on the server.
     if (d.hasOriginal) void originalOf(d).catch(() => {});

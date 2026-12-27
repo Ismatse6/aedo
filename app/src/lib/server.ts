@@ -351,9 +351,9 @@ export async function collectBatch(s: ServerConfig, name: string, from: number, 
 /** Chapter, block and text. The title of a chapter is its block -1. */
 export type TextBlock = [number, number, string];
 const textUrl = (name: string, part?: string | number) => `/api/text/${encodeURIComponent(name)}${part === undefined ? '' : `/${part}`}`;
-export const orderText = (s: ServerConfig, name: string, o: { tag: string; lang: string; title: string; author: string; at: [number, number]; whole: boolean; blocks: TextBlock[] }, signal?: AbortSignal) =>
+export const orderText = (s: ServerConfig, name: string, o: { tag: string; lang: string; title: string; author: string; at: [number, number]; whole: boolean; rev: number; blocks: TextBlock[] }, signal?: AbortSignal) =>
   call(s, textUrl(name), { body: o, signal, timeout: 120000 });
-export const moveText = (s: ServerConfig, name: string, o: { at: [number, number]; whole: boolean }, signal?: AbortSignal) => call(s, textUrl(name, 'at'), { body: o, signal });
+export const moveText = (s: ServerConfig, name: string, o: { at: [number, number]; whole: boolean; rev: number }, signal?: AbortSignal) => call(s, textUrl(name, 'at'), { body: o, signal });
 export const dropText = (s: ServerConfig, name: string) => call(s, textUrl(name), { method: 'DELETE' });
 
 export interface TextDelivery<T = TextBlock> {

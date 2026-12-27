@@ -154,7 +154,7 @@ export interface DocMeta {
   /** Where the reading of its translation is: its sentences change as it arrives. */
   spot?: Place;
   /** Its translation: into what language, whether it is the one shown, and the voice chosen for it. */
-  tongue?: { to: string; on: boolean; voice?: VoiceRef };
+  tongue?: { to: string; on: boolean; voice?: VoiceRef; /** All of it was asked for, and not only what is read. */ whole?: boolean };
   form?: DocForm;
   year?: number;
   publisher?: string;

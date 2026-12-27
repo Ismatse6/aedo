@@ -27,8 +27,6 @@ LANGS = {
     "da": "Danish", "no": "Norwegian", "fi": "Finnish", "hu": "Hungarian", "ro": "Romanian", "bg": "Bulgarian",
     "gl": "Galician", "eu": "Basque",
 }  # fmt: skip
-# Lo que Iris ha aprendido a traducir.
-IRIS = {"es", "en", "fr", "it", "de", "pt", "ja", "zh", "ko", "ru", "nl", "pl", "tr", "ar", "uk", "cs", "hi", "id", "vi", "th", "he", "fa"}  # fmt: skip
 HABITS = {
     "es": " Use the long dash (—) for dialogue, as Spanish novels do, and «» for quotations.",
     "fr": " Follow French typographic conventions for dialogue and quotations.",
@@ -88,7 +86,7 @@ class Translation:
         first, far = self._next()
         if first is None:
             return None
-        spec = mind.translator()
+        spec = mind.translator(self.lang)
         if not spec:
             raise EngineError(tr("No hay ningún modelo para traducir.", "There is no model to translate with."))
         if not (self.whole or self.short) and (far > AHEAD or not self._ahead(first)):

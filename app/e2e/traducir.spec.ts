@@ -162,3 +162,30 @@ test('deshacer el borrado devuelve también la traducción', async ({ page }) =>
   await page.getByText('El aedo ciego').first().click();
   await expect(heading(page)).toHaveText('EN El aedo ciego');
 });
+
+test('si se quita el modelo, una descarga traducida no detiene a las demás', async ({ page }) => {
+  const f = await start(page, { turned: 1, turnDelay: 400, turnAhead: 2, seconds: 0.2, bundle: 200 });
+  await translate(page);
+  await page.getByRole('button', { name: 'Más opciones' }).first().click();
+  await page.getByRole('menuitem', { name: 'Descargar audio' }).click();
+  const d = page.getByRole('dialog', { name: 'Descargar audio' });
+  await d.getByRole('button', { name: 'Descargar', exact: true }).click();
+  await expect(d.getByRole('status')).toContainText('Traduciendo');
+  f.turns = [];
+  f.chores = {};
+  await page.reload();
+  await expect(page.getByText('se ha detenido')).toBeVisible({ timeout: 10000 });
+});
+
+test('«Traducir entero» sigue siendo entero al volver a abrir la app', async ({ page }) => {
+  const f = await start(page, { turned: 1, turnDelay: 250, turnAhead: 2 });
+  await translate(page);
+  await expect(heading(page)).toHaveText('EN El aedo ciego');
+  await page.getByRole('button', { name: 'Más opciones' }).first().click();
+  await page.getByRole('menuitem', { name: 'Traducción' }).click();
+  await sheet(page).getByRole('button', { name: 'Traducir entero' }).click();
+  await expect.poll(() => Object.values(f.chores)[0]?.whole).toBe(true);
+  await page.reload();
+  await expect(page.locator('.sheet .s').last()).toContainText('EN ', { timeout: 15000 });
+  await expect(page.locator('.s.raw')).toHaveCount(0);
+});

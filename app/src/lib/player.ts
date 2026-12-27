@@ -11,7 +11,7 @@ import { activeServer, settings } from './settings';
 import { PAGE, pageAt, pagesOf } from './pages';
 import { refreshServer, resolveVoice, sameVoice, serverOf, standInVoice, status, voiceOf, wake } from './speech';
 import { Store } from './store';
-import { arrived, closest, contentOf, faceOf, follow, into, isTurned, look, seat, shownIn, stamp, translating, turned, unfollow } from './tongue';
+import { arrived, closest, contentOf, faceOf, follow, into, isTurned, isWhole, look, seat, shownIn, stamp, translating, turned, unfollow } from './tongue';
 import type { Chapter, DocContent, DocMeta, Mark, Place, Segment, VoiceRef } from './types';
 
 export interface PlayerState {
@@ -884,10 +884,16 @@ export async function patchDoc(id: string, patch: Partial<DocMeta>) {
 
 /** The one of the open document goes on arriving while it is read. */
 function bring() {
-  const { doc, content, chapter, segments, index } = player.get();
-  const own = library.get().docs.find((d) => d.id === doc?.id);
-  if (!own || !isTurned(doc) || !content?.chapters.some((c) => c.blocks.some((b) => b.raw))) return;
-  void follow(own, doc!.tongue!.to, [chapter, segments[index]?.block ?? 0]).catch(() => {});
+  const { doc } = player.get();
+  const to = doc && shownIn(doc);
+  if (!to) return;
+  void isWhole(doc.id, to).then((all) => {
+    const { doc: now, chapter, segments, index } = player.get();
+    const own = library.get().docs.find((d) => d.id === doc.id);
+    if (all || !own || now?.id !== doc.id || shownIn(now) !== to) return;
+    const at: [number, number] = [chapter, segments[index]?.block ?? 0];
+    for (const why of own.tongue?.whole ? (['read', 'whole'] as const) : (['read'] as const)) void follow(own, to, at, why).catch(() => {});
+  });
 }
 
 /** The voice has got to what is not translated yet. It goes on by itself as soon as it is. */
@@ -945,32 +951,34 @@ translating.subscribe(() => {
   if (doc?.id === id && playing && waiting && state === 'failed' && isRaw(content, chapter, segments[index])) fail(problem ?? 'failed');
 });
 
+let turning = 0;
 /** Shows a document in another language, or in its own with null. The reading stays at the same sentence. */
 export async function turnTo(id: string, to: string | null) {
+  const mine = ++turning;
+  const known = library.get().docs.find((d) => d.id === id);
+  if (!known) return;
+  const [content, shut] = await Promise.all([contentOf(turned(known, to ?? undefined)), player.get().doc?.id === id ? undefined : contentOf(known)]);
+  // The person may have gone on meanwhile: to another sentence, another book or another language.
   const own = library.get().docs.find((d) => d.id === id);
-  if (!own) return;
+  if (!own || !content || mine !== turning) return;
   const s = player.get();
   const open = s.doc?.id === id;
   const { playing } = s;
-  const before = open ? s.content : await contentOf(own);
+  const before = open ? s.content : shut;
   if (!before) return;
   const was = open ? s.doc! : faceOf(own, before);
   const chapter = Math.min(open ? s.chapter : own.position.chapter, before.chapters.length - 1);
   const seg = segmentsOf(was, before, chapter)[open ? s.index : seat(own, before).segment];
   const place = stamp({ chapter, block: seg?.block ?? 0, from: seg?.from ?? 0 }, before, was);
   if (own.tongue) unfollow(id, own.tongue.to, 'read');
-  const content = (await contentOf(turned(own, to ?? undefined)))!;
-  // Something may have changed meanwhile: a bookmark, a download that ends, or another book that has been opened.
-  const latest = library.get().docs.find((d) => d.id === id);
-  if (!latest) return;
-  const next = turned(latest, to ?? undefined);
+  const next = turned(own, to ?? undefined);
   const face = faceOf(next, content);
   const segments = segmentsOf(face, content, chapter);
   const index = Math.max(0, segmentAt(segments, into(place, content, face)));
   const s2 = segments[index];
   const done: DocMeta = { ...next, position: { chapter, segment: index }, spot: to && s2 ? stamp({ chapter, block: s2.block, from: s2.from }, content, face) : undefined };
   library.set((l) => ({ docs: l.docs.map((d) => (d.id === id ? done : d)) }));
-  if (open && player.get().doc?.id === id) {
+  if (open) {
     halt();
     const doc = faceOf(done, content);
     player.set({ doc, content, chapter, segments, index, voice: voiceOf(doc) ?? standInVoice(doc.lang), standIn: false, problem: null });

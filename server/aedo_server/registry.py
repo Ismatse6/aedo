@@ -188,6 +188,8 @@ PROGRAMS = {
         (("darwin", "arm64"), "macos-arm64.tar.gz", 17924296, "eab1f1f48b82703186b7923bdcb185963711d57b358d46d7e3459476492e5fff"),
     ]
 }  # fmt: skip
+# Lo que Iris ha aprendido a traducir.
+IRIS = {"es", "en", "fr", "it", "de", "pt", "ja", "zh", "ko", "ru", "nl", "pl", "tr", "ar", "uk", "cs", "hi", "id", "vi", "th", "he", "fa"}  # fmt: skip
 TEXTS: list[Spec] = [
     Spec(
         id="hermes",
@@ -236,7 +238,7 @@ TEXTS: list[Spec] = [
         license="Apache 2.0",
         languages=[],
         rank=10,
-        extra={"ctx": 4096},
+        extra={"ctx": 4096, "langs": IRIS},
     ),
 ]
 BY_ID = {s.id: s for s in [*SPECS, OCR, *TEXTS]}
@@ -296,6 +298,11 @@ def companions(voice: Spec, gpu: Gpu) -> list[Spec]:
     if not best or together(voice, best, gpu):
         return [best] if best else []
     return [best, *(s for s in TEXTS if s is not best and fits(s, gpu) and together(voice, s, gpu))]
+
+
+def speaks(text: Spec, lang: str) -> bool:
+    """Ese modelo de lenguaje sabe traducir a ese idioma."""
+    return "langs" not in text.extra or lang in text.extra["langs"]
 
 
 def together(voice: Spec | None, text: Spec, gpu: Gpu) -> bool:

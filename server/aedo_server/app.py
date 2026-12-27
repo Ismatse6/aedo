@@ -40,7 +40,7 @@ from .share import Tunnel, addresses
 from .shelf import LIMITS, NAME, PICTURES, VIEWS, BadBook, Full, Shelf, free, number
 from .speech import ask, finish
 from .text import SPANISH, clean, is_spanish, localized, said, tr
-from .translate import IRIS, LANGS, Translation
+from .translate import LANGS, Translation
 
 WEB = Path(__file__).parent / "web"
 MAX_CHARS = 5000
@@ -522,9 +522,12 @@ class Api:
 
     def _texts(self) -> dict:
         """Lo que se puede hacer hoy con el texto de un libro."""
-        spec = self.mind.translator()
-        langs = [x for x in LANGS if spec.extra.get("cast") or x in IRIS] if spec else []
-        return {"translate": langs, "cast": bool(self.mind.reader())}
+        have = self.mind.installed()
+        return {"translate": [x for x in LANGS if any(registry.speaks(s, x) for s in have)], "cast": bool(self.mind.reader())}
+
+    @staticmethod
+    def _rev(x) -> int:
+        return x if type(x) is int else 0
 
     @staticmethod
     def _place(x) -> tuple[int, int]:
@@ -552,7 +555,7 @@ class Api:
             self._place(b.get("at")),
             b.get("whole") is True,
         )
-        self.chores.add(self._owner(req), name, str(b.get("tag") or "")[:80], work)
+        self.chores.add(self._owner(req), name, str(b.get("tag") or "")[:80], work, self._rev(b.get("rev")))
         return Json({"total": work.total})
 
     async def text_job(self, req: Request) -> Response:
@@ -564,7 +567,7 @@ class Api:
         if not chore:
             return fail(404, tr("No existe.", "Not found."))
         b = await self.body(req)
-        self.chores.move(chore, self._place(b.get("at")), b.get("whole") is True)
+        self.chores.move(chore, self._place(b.get("at")), b.get("whole") is True, self._rev(b.get("rev")))
         return Json({"ok": True})
 
     async def text_collect(self, req: Request) -> Response:

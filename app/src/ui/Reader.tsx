@@ -12,7 +12,7 @@ import { shelf } from '../lib/shared';
 import { status } from '../lib/speech';
 import { useStore } from '../lib/store';
 import { mayScan } from '../lib/scan';
-import { into, isTurned } from '../lib/tongue';
+import { into, isTurned, shownIn } from '../lib/tongue';
 import { read, reading } from '../lib/waiting';
 import type { Block, DocContent, DocMeta, Note, Place, Segment, Stretch, TheirNote } from '../lib/types';
 import { Appearance } from './Appearance';
@@ -431,7 +431,11 @@ function Toc({ onPick, audio, marks }: { onPick: () => void; audio?: () => void;
   const rate = useSettings((s) => s.rate);
   const ref = useRef<HTMLElement>(null);
   const [here, setHere] = useState<number[]>([]);
-  useEffect(() => void savedChapters(doc!).then(setHere), [doc!.saved?.done, doc!.saved?.voice.id, !doc!.saved, isTurned(doc)]);
+  useEffect(() => {
+    let old = false;
+    void savedChapters(doc!).then((l) => !old && setHere(l));
+    return () => void (old = true);
+  }, [doc!.id, doc!.saved?.done, doc!.saved?.voice.id, !doc!.saved, shownIn(doc!)]);
   useEffect(() => {
     // Recent browsers return a promise here, and an effect must return nothing.
     void ref.current?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'center' });

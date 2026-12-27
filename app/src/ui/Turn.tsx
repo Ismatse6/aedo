@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { langName, useT, uiLang, type Key } from '../lib/i18n';
 import { baseLang } from '../lib/lang';
-import { turnTo } from '../lib/player';
+import { patchDoc, turnTo } from '../lib/player';
 import { useSettings, activeServer } from '../lib/settings';
 import { runs, speaks, status } from '../lib/speech';
 import { useStore } from '../lib/store';
@@ -59,7 +59,7 @@ export function Turn({ d, own, onClose }: { d: DocMeta; /** The language of the 
             </select>
           </label>
           <div className="row wrap end">
-            {d.tongue && now && !now.bad && <button className="btn" onClick={() => { void follow(d, d.tongue!.to, [d.position.chapter, 0], 'whole').catch(() => {}); onClose(); }}>{t('turnWhole')}</button>}
+            {d.tongue && now && !now.bad && <button className="btn" onClick={() => { void patchDoc(d.id, { tongue: { ...d.tongue!, whole: true } }).then(() => follow(d, d.tongue!.to, [d.position.chapter, 0], 'whole')).catch(() => {}); onClose(); }}>{t('turnWhole')}</button>}
             <button className="btn main" disabled={!langs.some((x) => x.l === to)} onClick={() => { void turnTo(d.id, to); onClose(); }}><Icon name="translate" size={19} />{t('translate')}</button>
           </div>
         </>

@@ -58,9 +58,9 @@ class Mind:
         """No cabe junto a la voz: se turnan."""
         return not registry.together(self._voice(), spec, gpu())
 
-    def translator(self) -> Spec | None:
-        """El mejor de los que caben junto a la voz. Turnarse en cada página dejaría cortes al escuchar."""
-        have = self.installed()
+    def translator(self, lang: str) -> Spec | None:
+        """De los que saben ese idioma, el mejor de los que caben junto a la voz. Turnarse en cada página dejaría cortes al escuchar."""
+        have = [s for s in self.installed() if registry.speaks(s, lang)]
         return next((s for s in have if not self.apart(s)), have[0] if have else None)
 
     def reader(self) -> Spec | None:
@@ -131,6 +131,9 @@ class Mind:
             if not free or self.stopped:
                 raise Busy
             self._launch(self._command(program, home, spec, port), spec, key)
+            if self.stopped:  # `close` ha podido pasar justo antes de que hubiera algo que cerrar
+                self._drop()
+                raise Busy
         self.http = httpx.Client(
             base_url=f"http://127.0.0.1:{port}", headers={"Authorization": f"Bearer {key}"}, timeout=600, trust_env=False
         )

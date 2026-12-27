@@ -6,7 +6,7 @@ import { library, toast } from './library';
 import { frames, index, tag, type Mark } from './mp3';
 import { isNative, native } from './native';
 import { deliver } from './save';
-import { CPS, locate } from './player';
+import { CPS, locate, progressAt } from './player';
 import { rest, segmentBlocks, spoken } from './segment';
 import { collectBatch, dropBatch, orderBatch, ServerError } from './server';
 import { settings } from './settings';
@@ -77,7 +77,8 @@ function lines(d: DocMeta, c: DocContent, voice: VoiceRef, parts?: Saved['parts'
 /** From where the reading is, as many seconds of audio as asked for. */
 export function stretch(d: DocMeta, c: DocContent, seconds: number): { parts: Saved['parts']; last: number } {
   const from = d.finishedAt ? { chapter: 0, segment: 0 } : seat(d, c);
-  const start = d.finishedAt ? 0 : d.progress;
+  // By its place and not by the progress of the card: in a translation the lengths change.
+  const start = d.finishedAt ? 0 : progressAt(d, c, from.chapter, segmentBlocks(c.chapters[from.chapter]?.blocks ?? [], d.lang)[from.segment]);
   const end = start + (seconds * CPS) / Math.max(1, d.chars);
   const to = end >= 1 ? { chapter: c.chapters.length - 1, segment: Infinity } : locate(d, c, end);
   const parts: Saved['parts'] = {};
@@ -138,7 +139,8 @@ export function voiceFor(d: DocMeta): VoiceRef | null {
 
 // Asking for it, and stopping it
 
-export async function download(id: string, parts: Saved['parts'], voice: VoiceRef) {
+/** `seen`: the text on which the parts were chosen, if it was still being translated. */
+export async function download(id: string, parts: Saved['parts'], voice: VoiceRef, seen?: DocContent) {
   const d = docOf(id);
   const to = d && shownIn(d);
   const face = d && (await faceIn(d, to));
@@ -151,8 +153,11 @@ export async function download(id: string, parts: Saved['parts'], voice: VoiceRe
   // Asked for more while it was at it: it starts over, knowing everything it has to bring.
   else if (now?.id === id) now.ctl.abort();
   const settled = !to || (await isWhole(id, to));
-  const blocks = settled ? undefined : join(old?.blocks ?? (old ? toBlocks(old.parts, face.d, face.c) : {}), toBlocks(parts, face.d, face.c));
-  const all = blocks ? toParts(blocks, face.d, face.c) : old ? join(old.parts, parts) : parts;
+  const partial = !!to && !!seen?.chapters.some((x) => x.blocks.some((b) => b.raw));
+  const asked = toBlocks(parts, face.d, partial ? seen! : face.c);
+  const blocks = settled ? undefined : join(old?.blocks ?? (old ? toBlocks(old.parts, face.d, face.c) : {}), asked);
+  const fresh = partial ? toParts(asked, face.d, face.c) : parts;
+  const all = blocks ? toParts(blocks, face.d, face.c) : old ? join(old.parts, fresh) : fresh;
   const total = lines(face.d, face.c, voice, all).length;
   // The document keeps this voice: another one would not find its audio.
   await update(id, (x) => ({ ...(to ? { tongue: { ...x.tongue!, voice } } : { voice }), saved: { to, blocks, voice, parts: all, total, have: old?.have ?? 0, seconds: old?.seconds ?? 0, size: old?.size ?? 0, at: old && !old.done ? old.at : Date.now() } }));
@@ -321,6 +326,7 @@ async function translateFirst(d: DocMeta, to: string, signal: AbortSignal) {
     const { id, done, total, state } = translating.get();
     if (id === d.id) setJob(d.id, { state: state === 'off' ? 'waiting' : 'translating', p: total ? done / total : 0, left: undefined });
   };
+  if (signal.aborted) return;
   const off = translating.subscribe(say);
   setJob(d.id, { state: 'translating', p: 0, left: undefined });
   try {

@@ -48,6 +48,8 @@ class Chore:
     error: str | None = None
     closed: bool = False
     resting: bool = False
+    rev: int = 0  # el último cambio de lectura que ha mandado la app: pueden llegar desordenados
+    moves: int = 0
     falls: int = 0  # tropiezos seguidos
     waits: bool = False  # la voz está usando la tarjeta
 
@@ -64,9 +66,9 @@ class Chores:
         self.stopped = False
         self.thread: threading.Thread | None = None
 
-    def add(self, owner: str, name: str, tag: str, work: Work) -> Chore:
+    def add(self, owner: str, name: str, tag: str, work: Work, rev: int = 0) -> Chore:
         self.drop(owner, name)
-        c = Chore(owner, tag, work)
+        c = Chore(owner, tag, work, rev=rev)
         with self.news:
             # El más olvidado deja su sitio: quien lo quiera lo volverá a pedir.
             while len(mine := [k for k in self.all if k[0] == owner]) >= PER_DEVICE:
@@ -84,8 +86,12 @@ class Chores:
                 c.seen = time.time()
             return c
 
-    def move(self, c: Chore, at: tuple[int, int], whole: bool) -> None:
+    def move(self, c: Chore, at: tuple[int, int], whole: bool, rev: int = 0) -> None:
         with self.news:
+            if rev < c.rev:
+                return
+            c.rev = rev
+            c.moves += 1
             c.work.move(at, whole)
             c.resting = False
             self.news.notify_all()
@@ -149,6 +155,7 @@ class Chores:
                 if not c:
                     self.news.wait(600)
                     continue
+                moves = c.moves
             try:
                 made = c.work.step(self.mind)
             except Busy:
@@ -173,6 +180,7 @@ class Chores:
             with self.news:
                 c.falls = 0
                 c.waits = False
-                c.resting = made is None
+                # Si la lectura se ha movido mientras tanto, hay que volver a mirarlo.
+                c.resting = made is None and c.moves == moves
                 c.made += made or []
                 self.news.notify_all()

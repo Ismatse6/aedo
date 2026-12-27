@@ -1,4 +1,5 @@
 import { getContent, getTexts, putTexts, type Translated } from './db';
+import { t } from './i18n';
 import { baseLang } from './lang';
 import { segmentAt, segmentBlocks } from './segment';
 import { collectText, dropText, moveText, orderText, ServerError, type ServerProblem, type TextBlock } from './server';
@@ -46,7 +47,13 @@ export function merge(c: DocContent, texts: Translated[]): DocContent {
 /** The text of a document as it is shown. */
 export async function contentOf(d: DocMeta): Promise<DocContent | undefined> {
   const c = await getContent(d.id);
-  return c && isTurned(d) ? merge(c, await getTexts(d.id, d.tongue!.to)) : c;
+  if (!c || !isTurned(d)) return c;
+  // What arrives while it is being read from the disk would be missed.
+  for (;;) {
+    const last = arrived.get();
+    const texts = await getTexts(d.id, d.tongue!.to);
+    if (arrived.get() === last) return merge(c, texts);
+  }
 }
 
 const sizes = new WeakMap<DocContent, { chars: number; chapterOffsets: number[] }>();
@@ -134,6 +141,8 @@ export const canTurn = () => (status.get().state === 'online' ? (status.get().in
 /** Who wants it: the reading, only what comes next; a download, or the person, all of it. */
 type Reason = 'read' | 'save' | 'whole';
 interface Follower { ctl: AbortController; why: Set<Reason>; at: [number, number]; /** The server knows the two above. */ told: boolean; done: Promise<void> }
+/** Two changes sent in a row can arrive the other way round: the server keeps the newest. */
+let rev = Date.now();
 const followers = new Map<string, Follower>();
 const chore = (id: string, to: string) => `t.${to}.${id}`;
 
@@ -164,7 +173,8 @@ export function follow(d: DocMeta, to: string, at: [number, number], why: Reason
   if (old) {
     const more = !old.why.has(why);
     old.why.add(why);
-    if (more || why === 'read') tell(key, old, at, more);
+    // A download does not take away the place of whoever is reading.
+    if (more || why === 'read') tell(key, old, why === 'read' ? at : old.at, more);
     return old.done;
   }
   const f: Follower = { ctl: new AbortController(), why: new Set([why]), at, told: false, done: Promise.resolve() };
@@ -180,7 +190,7 @@ function tell(name: string, f: Follower, at: [number, number], anyway = false) {
   f.told = false;
   const s = activeServer(settings.get());
   if (s?.kind !== 'aedo' || status.get().state !== 'online') return;
-  void moveText(s, name, { at, whole: whole(f) }).then(() => (f.told ||= f.at === at), () => {});
+  void moveText(s, name, { at, whole: whole(f), rev: ++rev }).then(() => (f.told ||= f.at === at), () => {});
 }
 
 /** The reading has moved: what comes next there goes first. `now`: it is waiting for it. */
@@ -245,8 +255,14 @@ async function bring(d: DocMeta, to: string, f: Follower) {
     translating.set({ id: d.id, total: all, done: all - left.reduce((n, b) => n + b[2].length, 0), state, problem: undefined, detail: undefined, ...more });
   while (left.length && !signal.aborted) {
     const s = activeServer(settings.get());
-    if (s?.kind !== 'aedo' || status.get().state !== 'online' || !canTurn().includes(to)) {
-      say('off', { problem: s?.kind === 'aedo' && status.get().state === 'online' ? 'failed' : (status.get().problem ?? 'unreachable') });
+    if (s && status.get().state === 'online' && !canTurn().includes(to)) {
+      // Waiting would not help, and other downloads may be behind this one.
+      const why = t(status.get().info?.texts ? 'turnNeeds' : 'turnOld');
+      say('failed', { problem: 'failed', detail: why });
+      throw new ServerError('failed', why);
+    }
+    if (s?.kind !== 'aedo' || status.get().state !== 'online') {
+      say('off', { problem: status.get().problem ?? 'unreachable' });
       await pause(10000, signal);
       if (status.get().state === 'offline') await refreshServer();
       continue;
@@ -257,7 +273,7 @@ async function bring(d: DocMeta, to: string, f: Follower) {
       if (!f.told) {
         const { at } = f;
         const all = whole(f);
-        const known = await moveText(s, name, { at, whole: all }, signal).then(() => true, (e) => { if (e instanceof ServerError && e.status === 404) return false; throw e; });
+        const known = await moveText(s, name, { at, whole: all, rev: ++rev }, signal).then(() => true, (e) => { if (e instanceof ServerError && e.status === 404) return false; throw e; });
         f.told = f.at === at && whole(f) === all;
         if (!known) from = 0;
       }
@@ -268,7 +284,7 @@ async function bring(d: DocMeta, to: string, f: Follower) {
         if (++orders > 4) throw new ServerError('failed');
         const { at } = f;
         const all = whole(f);
-        await orderText(s, name, { tag: to, lang: to, title: d.title, author: d.author ?? '', at, whole: all, blocks: left }, signal);
+        await orderText(s, name, { tag: to, lang: to, title: d.title, author: d.author ?? '', at, whole: all, rev: ++rev, blocks: left }, signal);
         f.told = f.at === at && whole(f) === all;
         from = 0;
         continue;
