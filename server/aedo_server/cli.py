@@ -12,7 +12,7 @@ import time
 import httpx
 
 from . import __version__, registry, service, share, voices
-from .config import SITE, Config, Store
+from .config import BETA, SITE, Config, Store
 from .engines import EngineError, Manager, uv_bin
 from .hardware import gpu
 from .news import newest, rank
@@ -782,6 +782,14 @@ def cmd_update(a: argparse.Namespace, store: Store) -> None:
             tr("Aedo mira una vez al día si hay una versión nueva.", "Aedo looks once a day for a new version.")
             if a.notices == "on"
             else tr("Aedo ya no mira si hay versiones nuevas.", "Aedo no longer looks for new versions.")
+        )
+    if BETA:
+        return ok(
+            tr(
+                f"Es la beta {BETA}. La orden para instalar la siguiente estará en",
+                f"This is beta {BETA}. The command to install the next one will be at",
+            )
+            + " https://github.com/Ismatse6/aedo/releases"
         )
     try:
         r = httpx.get(f"{SITE}/dl/latest.txt", timeout=20)

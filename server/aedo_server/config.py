@@ -15,7 +15,10 @@ from dataclasses import asdict, dataclass, field
 from hashlib import sha256
 from pathlib import Path
 
-PORT = 7333
+# Qué beta es, si lo es. La pone scripts/beta.sh: es otro servidor, que convive en el mismo ordenador con el de siempre.
+BETA = 0
+PORT = 7334 if BETA else 7333
+SUFFIX = " Beta" if BETA else ""
 SITE = os.environ.get("AEDO_SITE", "https://aedo.fyi").rstrip("/")
 # Sigue abierta: quien usa la app en el navegador tiene allí sus libros.
 OLD_SITE = "https://aedo-voz.vercel.app"
@@ -25,14 +28,14 @@ def data_dir() -> Path:
     if custom := os.environ.get("AEDO_HOME"):
         return Path(custom).expanduser()
     if sys.platform == "win32":
-        return Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData/Local")) / "Aedo"
+        return Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData/Local")) / f"Aedo{SUFFIX}"
     if sys.platform == "darwin":
-        return Path.home() / "Library/Application Support/Aedo"
-    return Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "aedo"
+        return Path.home() / "Library/Application Support" / f"Aedo{SUFFIX}"
+    return Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / ("aedo-beta" if BETA else "aedo")
 
 
 def default_name() -> str:
-    return (platform.node() or socket.gethostname() or "Aedo").split(".")[0]
+    return (platform.node() or socket.gethostname() or "Aedo").split(".")[0] + SUFFIX
 
 
 @dataclass

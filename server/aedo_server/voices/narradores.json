@@ -11,7 +11,7 @@
  },
  {
   "id": "anselmo",
-  "name": "Anselmo",
+  "name": "Píndaro",
   "lang": "es-ES",
   "gender": "m",
   "audio": "anselmo.flac",
@@ -21,7 +21,7 @@
  },
  {
   "id": "tomas",
-  "name": "Tomás",
+  "name": "Alceo",
   "lang": "es-ES",
   "gender": "m",
   "audio": "tomas.flac",
@@ -31,7 +31,7 @@
  },
  {
   "id": "gaspar",
-  "name": "Gaspar",
+  "name": "Teócrito",
   "lang": "es-ES",
   "gender": "m",
   "audio": "gaspar.flac",
@@ -41,7 +41,7 @@
  },
  {
   "id": "leandro",
-  "name": "Leandro",
+  "name": "Simónides",
   "lang": "es-ES",
   "gender": "m",
   "audio": "leandro.flac",

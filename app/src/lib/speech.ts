@@ -122,6 +122,12 @@ export const speaks = (v: Voice, lang: string) => !v.lang || v.lang === 'multi' 
 
 export const toRef = (v: Voice, source: string): VoiceRef => ({ source, engine: v.engine, id: v.id, name: v.name, lang: v.lang });
 
+/** Chosen some time ago, a voice may have another name today. */
+function named(r: VoiceRef): VoiceRef {
+  const name = r.source === status.get().id && status.get().voices.find((v) => v.id === r.id && v.engine === r.engine)?.name;
+  return name && name !== r.name ? { ...r, name } : r;
+}
+
 /** Best voice for a language: the one chosen before, then the server's. Without a server, the device's. */
 export function resolveVoice(lang: string, own?: VoiceRef): VoiceRef | null {
   const s = settings.get();
@@ -137,9 +143,9 @@ export function resolveVoice(lang: string, own?: VoiceRef): VoiceRef | null {
   const here = (r?: VoiceRef) =>
     r && srv && r.source !== srv.id && r.source !== 'device' && st.voices.some((v) => v.id === r.id && v.engine === r.engine) ? { ...r, source: srv.id } : r;
   const mine = here(own);
-  if (usable(mine)) return mine!;
+  if (usable(mine)) return named(mine!);
   const saved = here(s.voices[baseLang(lang)]);
-  if (usable(saved)) return saved!;
+  if (usable(saved)) return named(saved!);
   if (srv && st.voices.length) {
     const engine = st.info?.default_engine ?? st.info?.engines.find((e) => e.state === 'ready')?.id;
     const fit = st.voices.filter((v) => speaks(v, lang));

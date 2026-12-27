@@ -446,7 +446,7 @@ public class AedoPlugin extends Plugin {
         }
         List<Uri> uris = new ArrayList<>();
         if (Intent.ACTION_VIEW.equals(action) && intent.getData() != null) {
-            if ("aedo".equals(intent.getScheme())) {
+            if ("pair".equals(intent.getData().getHost()) && !"content".equals(intent.getScheme())) {
                 JSObject o = new JSObject();
                 o.put("link", intent.getDataString());
                 deliver(o);

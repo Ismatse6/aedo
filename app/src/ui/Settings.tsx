@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { Notice } from '../../notices';
-import { privacy, SOURCE, SUPPORT } from '../config';
+import { BETA, privacy, SOURCE, SUPPORT } from '../config';
 import { audioUsage, clearAudio } from '../lib/db';
 import { hideAll } from '../lib/family';
 import { bytes, uiLang, useT, type Key } from '../lib/i18n';
@@ -295,13 +295,13 @@ function About() {
       <section className="about-app">
         <Lyre size={44} />
         <div>
-          <b className="title">Aedo {__APP_VERSION__}</b>
+          <b className="title">{BETA ? 'Aedo Beta' : 'Aedo'} {__APP_VERSION__}</b>
           <p>{t('aboutBody')}</p>
           {release && <button className="btn small main" onClick={show}>{t('updateTo', { v: release.version })}</button>}
           {install && <button className="btn small" onClick={() => void install.prompt()}><Icon name="phone" size={18} />{t('installApp')}</button>}
         </div>
       </section>
-      {isNative && <Switch label={t('updateNotices')} hint={t('updateNoticesHint')} checked={on} onChange={(updateNotices) => { settings.set({ updateNotices }); void native.updateNotices({ on: updateNotices }); }} />}
+      {isNative && !BETA && <Switch label={t('updateNotices')} hint={t('updateNoticesHint')} checked={on} onChange={(updateNotices) => { settings.set({ updateNotices }); void native.updateNotices({ on: updateNotices }); }} />}
       <section className="legal">
         <p>© 2026 ismatse6. {t('freeSoftware')}</p>
         <p>

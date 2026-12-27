@@ -18,7 +18,7 @@ from pathlib import Path
 
 import httpx
 
-from .config import Store
+from .config import BETA, Store
 from .hardware import run
 from .text import tr
 
@@ -31,6 +31,10 @@ PRINTS = {
     "cloudflared-darwin-arm64.tgz": "9a01239dc2fbdb1af4b7ea7230db612069ae2e6a2ca4466ee70e18b04b7156e3",
     "cloudflared-windows-amd64.exe": "6957105acaf646bd45a85f651057bde93738a7124dc41d6324f8abfe530a7264",
 }
+
+
+# En Tailscale todo el ordenador comparte un nombre: la beta va por otra puerta para no quitarle la suya al de siempre.
+DOOR = 8443 if BETA else 443
 
 
 class ShareError(Exception):
@@ -100,7 +104,7 @@ def tailscale_on(port: int) -> str:
             )
         )
     # Si falta activar HTTPS en la cuenta, este comando espera a que se haga: por eso el límite.
-    p = subprocess.Popen([ts, "serve", "--bg", "--yes", str(port)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    p = subprocess.Popen([ts, "serve", "--bg", "--yes", f"--https={DOOR}", str(port)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     try:
         out, _ = p.communicate(timeout=20)
     except subprocess.TimeoutExpired:
@@ -121,7 +125,11 @@ def tailscale_on(port: int) -> str:
                 + "sudo tailscale set --operator=$USER"
             )
         raise ShareError(out.strip()[-400:])
-    return f"https://{name}"
+    return address(name)
+
+
+def address(name: str) -> str:
+    return f"https://{name}" if DOOR == 443 else f"https://{name}:{DOOR}"
 
 
 def funnel_on(port: int) -> bool:
@@ -142,7 +150,7 @@ def funnel_on(port: int) -> bool:
 
 def tailscale_off() -> None:
     if ts := tailscale_bin():
-        run([ts, "serve", "--https=443", "off"], 10)
+        run([ts, "serve", f"--https={DOOR}", "off"], 10)
 
 
 # Túnel de Cloudflare: no necesita cuenta, pero la dirección cambia en cada arranque
@@ -255,7 +263,7 @@ def public_url(store: Store) -> str | None:
         return tunnel_url(store)
     if mode == "tailscale":
         name = tailscale_name()
-        return f"https://{name}" if name else None
+        return address(name) if name else None
     return None
 
 

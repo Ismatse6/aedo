@@ -1,6 +1,6 @@
 import { cpSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { join, relative } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import react from '@vitejs/plugin-react';
 import { defineConfig, type Plugin } from 'vite';
@@ -45,11 +45,15 @@ function licences(): Plugin {
 
 /** Writes the list of files the service worker keeps for offline use. */
 function precache(): Plugin {
+  let out = '';
   return {
     name: 'aedo-precache',
     enforce: 'post',
+    configResolved(c) {
+      out = resolve(c.root, c.build.outDir);
+    },
     closeBundle() {
-      const dir = fileURLToPath(new URL('./dist/', import.meta.url));
+      const dir = out;
       if (!existsSync(join(dir, 'sw.js'))) return;
       const files: string[] = [];
       const walk = (d: string) => {
@@ -104,7 +108,7 @@ function onlyOurs(): Plugin {
 export default defineConfig({
   base: './',
   plugins: [react(), pdfAssets(), licences(), onlyOurs(), precache()],
-  define: { __APP_VERSION__: JSON.stringify(pkg.version) },
+  define: { __APP_VERSION__: JSON.stringify(process.env.AEDO_VERSION ?? pkg.version) },
   build: { target: 'es2022', chunkSizeWarningLimit: 1200 },
   server: { host: true, port: 5273 },
   preview: { port: 5274 },
