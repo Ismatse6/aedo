@@ -47,6 +47,17 @@ Una traducción es el mismo documento, párrafo a párrafo, y no otro libro. En 
 - `mind.py` pone en marcha el modelo con llama.cpp cuando hay trabajo y lo apaga a los cinco minutos. Si no cabe en la tarjeta con la voz, se turnan: la voz siempre va delante, y mientras alguien escucha traduce el modelo pequeño si está instalado.
 - Cada respuesta se comprueba (`good`): ni vacía, ni con repeticiones, ni con párrafos de más. Si falla tres veces, el párrafo se queda en su idioma.
 
+## Los personajes de una novela
+
+Con sus voces, cada párrafo se divide entre lo que se dice y lo que se cuenta, y cada frase la lee una sola voz. Solo se ofrece para textos en español, también los traducidos.
+
+- `dialogue.ts` separa los turnos de un párrafo por sus rayas y comillas, sin saber de quién son. La división depende solo del texto: que llegue quién habla no cambia las frases, y la lectura no se mueve.
+- El servidor (`cast.py`) hace tres pasadas con Hermes: quién aparece en cada trozo, quién es quién una vez leído todo, y quién dice cada cosa, escena a escena y empezando por donde se lee. La respuesta se limita a los personajes que pueden estar ahí, y lo seguro que estaba el modelo de cada nombre es la probabilidad del peor de sus trozos. Por debajo de `SURE` se marca como dudoso.
+- La app guarda el resultado en `casts`, una ficha por documento e idioma: personajes, quién dice cada turno, lo que corrige la persona (`fixed`, que manda sobre lo demás) y la voz de cada uno en cada motor. `cast.ts` viste el texto con ella (`dress`) y reparte las voces (`fill`): las que le van a su sexo y edad, y lo más distintas posible de las que se oyen más. Las ya repartidas no cambian.
+- `casting.ts` recoge el análisis a medida que se hace. Si el servidor se reinicia, se le manda lo que ya se sabía y sigue desde ahí. Las descargas esperan a que acabe, y cualquier cambio de voces o de frases pasa por `follows`, que las pone al día.
+- Las voces son las de los narradores de España, más graves o más agudas: se remuestrea su muestra de referencia (`~90`, `~110`…) y el motor clona el resultado. Las de `CAST`, en `voices.py`, conservan el acento medido; las que lo perdían no están.
+- Con 88 intervenciones de *La Regenta* y *Fortunata y Jacinta* etiquetadas a mano, acierta 78 sin darle los personajes. Preguntar también a quién se dirige cada uno, o repasar la respuesta, no lo mejora y tarda el doble.
+
 ## Avisos de versiones nuevas
 
 La app de Android no viene de una tienda, así que se cuida sola. Una vez al día, aunque esté cerrada, `Updates.java` lee `dl/app.json` en la web. Si hay una versión nueva, deja una notificación, una sola vez por versión. Al tocarla se abre la hoja con las novedades (`Update.tsx`), y su botón descarga el APK, comprueba su huella SHA-256 y se lo da al instalador de Android.
