@@ -39,7 +39,7 @@ export interface Fake {
   reader: 'available' | 'installing' | 'installed' | null;
   /** Makes whole books on its own. The orders it has, and how many sentences it hands over each time. */
   batch: boolean;
-  orders: Record<string, { tag: string; voice: string; lines: [string, string, number][] }>;
+  orders: Record<string, { tag: string; voice: string; lines: [string, string, number, string?][] }>;
   bundle: number;
   /** The books it keeps for everyone. Null in an older server. The same object may serve several devices. */
   shelf: Shelf | null;
@@ -64,6 +64,10 @@ export interface Fake {
   turnAhead: number;
   /** Why it cannot translate. */
   turnError: string | null;
+  /** It recognises the characters of a novel: those there are, who tells it, and how sure it is of each speech. */
+  cast: { people: { id: number; name: string; others: string[]; gender: 'f' | 'm'; age: number; about: string }[]; narrator?: number | null; doubt?: string } | null;
+  /** The analyses it has been asked for. */
+  novels: Record<string, { tag: string; at: [number, number]; people?: unknown[]; who?: unknown[]; blocks: [number, number, [number | null, string][]][]; made: unknown[] }>;
   /** Every header with which it was called. */
   heard: string[];
 }
@@ -109,7 +113,7 @@ export interface Shelf {
 
 /** A voice server that lives inside the test. */
 export async function fakeServer(page: Page, o: Partial<Fake> = {}, base = SERVER): Promise<Fake> {
-  const f: Fake = { spoken: [], seconds: 0.4, fail: 0, mute: '', delay: 0, resting: false, pages: [], reader: null, batch: true, orders: {}, bundle: 5, shelf: null, home: null, open: false, down: false, stranger: false, arrivals: [], update: null, turns: null, chores: {}, turned: 3, turnDelay: 0, turnAhead: Infinity, turnError: null, heard: [], addresses: [], devices: [{ id: 'd1', name: 'Este', created: 1766600000, seen: 1766600000, me: true }], ...o };
+  const f: Fake = { spoken: [], seconds: 0.4, fail: 0, mute: '', delay: 0, resting: false, pages: [], reader: null, batch: true, orders: {}, bundle: 5, shelf: null, home: null, open: false, down: false, stranger: false, arrivals: [], update: null, turns: null, cast: null, novels: {}, chores: {}, turned: 3, turnDelay: 0, turnAhead: Infinity, turnError: null, heard: [], addresses: [], devices: [{ id: 'd1', name: 'Este', created: 1766600000, seen: 1766600000, me: true }], ...o };
   const me = randomUUID();
   const person = (d: string) => f.home?.people.find((p) => p.id === f.home!.who[d]);
   const sure = (d: string) => !f.home?.unsure.includes(d);
@@ -157,13 +161,18 @@ export async function fakeServer(page: Page, o: Partial<Fake> = {}, base = SERVE
       for (let i = 0; i < 100 && stamp() === seen && !f.down && !page.isClosed(); i++) await new Promise((x) => setTimeout(x, 100));
       return f.down ? r.abort().catch(() => {}) : json(r, { changes: stamp() }).catch(() => {});
     }
-    if (path === '/api/info') return json(r, { name: 'Torre', version: '0.1.0', device: { name: 'RTX 5080', kind: 'cuda', vram_total_mb: 16384, vram_used_mb: 5200 }, engines: [big, engine], ocr, default_engine: 'kokoro', ...(f.arrivals.length && { arrivals: f.arrivals }), ...(f.update && { update: f.update, owner: true }), ...(f.turns && { translate: f.turns, texts: [{ ...engine, id: 'hermes', name: 'Hermes', state: f.turns.length ? 'installed' : 'available', recommended: true }] }), ...(f.batch && { batch: true }), ...((f.shelf || f.home) && { changes: stamp() }), ...(f.home && { use: f.home.use, chosen: f.home.chosen, owner: f.home.owner, manage: f.home.owner || f.home.use !== 'anonymous', ...(f.home.use === 'family' && { family: { rev: f.home.rev, apart: true, me: person(me) ? { ...person(me), sure: sure(me) } : null } }) }), ...(f.shelf && { library: { ...(!f.open && { private: true, view: f.shelf.view ?? null, upload: upload() }), ...(f.home?.owner && { hidden: { books: Object.values(f.shelf.books).filter((b) => b.private).length, used: Object.values(f.shelf.books).filter((b) => b.private).length * 1e9 } }), books: seen().length, rev: f.shelf.rev, notes: true, used: Object.keys(f.shelf.books).length * 1e9, limit: f.shelf.limit ?? 100e9, free: 800e9 } }), addresses: [SERVER, ...f.addresses] });
+    if (path === '/api/info') return json(r, { name: 'Torre', version: '0.1.0', device: { name: 'RTX 5080', kind: 'cuda', vram_total_mb: 16384, vram_used_mb: 5200 }, engines: [big, engine], ocr, default_engine: 'kokoro', ...(f.arrivals.length && { arrivals: f.arrivals }), ...(f.update && { update: f.update, owner: true }), ...(f.cast && { cast: true }), ...(f.turns && { translate: f.turns, texts: [{ ...engine, id: 'hermes', name: 'Hermes', state: f.turns.length ? 'installed' : 'available', recommended: true }] }), ...(f.batch && { batch: true }), ...((f.shelf || f.home) && { changes: stamp() }), ...(f.home && { use: f.home.use, chosen: f.home.chosen, owner: f.home.owner, manage: f.home.owner || f.home.use !== 'anonymous', ...(f.home.use === 'family' && { family: { rev: f.home.rev, apart: true, me: person(me) ? { ...person(me), sure: sure(me) } : null } }) }), ...(f.shelf && { library: { ...(!f.open && { private: true, view: f.shelf.view ?? null, upload: upload() }), ...(f.home?.owner && { hidden: { books: Object.values(f.shelf.books).filter((b) => b.private).length, used: Object.values(f.shelf.books).filter((b) => b.private).length * 1e9 } }), books: seen().length, rev: f.shelf.rev, notes: true, used: Object.keys(f.shelf.books).length * 1e9, limit: f.shelf.limit ?? 100e9, free: 800e9 } }), addresses: [SERVER, ...f.addresses] });
     if (path === '/api/voices')
       return json(r, { voices: [
         { engine: 'kokoro', id: 'ef_dora', name: 'Dora', lang: 'es', native: true },
         { engine: 'kokoro', id: 'em_alex', name: 'Álex', lang: 'es', native: true },
         { engine: 'kokoro', id: 'af_heart', name: 'Heart', lang: 'en-US', native: true },
-      ] });
+      ], cast: f.cast ? [
+        { engine: 'kokoro', id: 'ef_dora', of: 'ef_dora', name: 'Dora', lang: 'es', native: true, gender: 'f', hz: 180, ages: [2, 1] },
+        { engine: 'kokoro', id: 'ef_dora~120', of: 'ef_dora', name: 'Dora, muy aguda', lang: 'es', native: true, gender: 'f', hz: 216, ages: [1] },
+        { engine: 'kokoro', id: 'em_alex', of: 'em_alex', name: 'Álex', lang: 'es', native: true, gender: 'm', hz: 120, ages: [2, 3] },
+        { engine: 'kokoro', id: 'em_alex~90', of: 'em_alex', name: 'Álex, más grave', lang: 'es', native: true, gender: 'm', hz: 108, ages: [3] },
+      ] : [] });
     if (path === '/api/pair/new') return json(r, { code: 'BCDF-2345', link: `${SERVER}/#/pair?code=BCDF-2345`, svg: '<svg viewBox="0 0 1 1"/>', expires: 0 });
     if (path === '/api/devices') return json(r, { devices: f.devices });
     if (path.startsWith('/api/devices/')) f.arrivals = f.arrivals.filter((d) => !path.endsWith(d.id));
@@ -188,6 +197,32 @@ export async function fakeServer(page: Page, o: Partial<Fake> = {}, base = SERVE
       const n = Buffer.alloc(4);
       n.writeUInt32BE(head.length);
       return r.fulfill({ headers: cors, contentType: 'application/octet-stream', body: Buffer.concat([n, head, ...clips]) }).catch(() => {});
+    }
+    if (path.startsWith('/api/text/c.') && f.cast) {
+      const [, , , name, from] = path.split('/');
+      if (q.method() === 'DELETE') return delete f.novels[name], json(r, { ok: true });
+      if (q.method() === 'POST' && !from) {
+        const o = q.postDataJSON();
+        f.novels[name] = { ...o, made: [] };
+        return json(r, { total: 1 });
+      }
+      const o = f.novels[name];
+      if (!o) return json(r, { detail: 'no' }, 404);
+      if (from === 'at') return Object.assign(o, q.postDataJSON()), json(r, { ok: true });
+      if (f.turnDelay) await new Promise((x) => setTimeout(x, f.turnDelay));
+      // Each speech is of whoever is named in its paragraph, and otherwise of nobody known.
+      const { people, narrator = null, doubt } = f.cast;
+      const known = new Set((o.who as [number, number, number[]][] | undefined)?.map((x) => `${x[0]}:${x[1]}`));
+      const all: unknown[] = [...(o.people ? [] : [['people', people, narrator]])];
+      for (const [c, b, parts] of o.blocks) {
+        const turns = new Set(parts.filter((p) => p[0] !== null).map((p) => p[0]));
+        const told = parts.filter((p) => p[0] === null).map((p) => p[1]).join('');
+        const who = people.find((p) => told.includes(p.name))?.id ?? -2;
+        if (turns.size && !known.has(`${c}:${b}`)) all.push(['who', c, b, [...turns].map(() => [who, doubt && parts.some((p) => p[1].includes(doubt)) ? 0 : 1])]);
+      }
+      const items = f.turnError ? [] : all.slice(Number(from), Number(from) + f.turned);
+      const next = Number(from) + items.length;
+      return json(r, { tag: o.tag, total: all.length, done: next, next, over: !f.turnError && next >= all.length, waits: false, error: f.turnError, items }).catch(() => {});
     }
     if (path.startsWith('/api/text/') && f.turns) {
       const [, , , name, from] = path.split('/');

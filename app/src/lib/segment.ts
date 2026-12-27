@@ -108,9 +108,12 @@ export function segmentBlocks(blocks: Block[], lang = 'es'): Segment[] {
   const out: Segment[] = [];
   blocks.forEach((b, block) => {
     const code = isCode(b) || undefined;
-    for (const [from, to] of splitSentences(b.text, lang)) {
-      out.push({ index: out.length, block, from, to, text: b.text.slice(from, to), ...(code && { code }) });
-    }
+    // Each one is said by a single voice.
+    for (const { from: at, to: end, ...said } of b.talk ?? [{ from: 0, to: b.text.length }])
+      for (const [x, y] of splitSentences(b.text.slice(at, end), lang)) {
+        const [from, to] = [at + x, at + y];
+        out.push({ index: out.length, block, from, to, text: b.text.slice(from, to), ...(code && { code }), ...(b.talk && { said }) });
+      }
   });
   return out;
 }
@@ -151,6 +154,8 @@ export function rest(segs: Segment[], i: number, blocks: Block[]): number {
   const next = segs[i + 1];
   if (!next) return 1.2;
   // A very long sentence is spoken in pieces: there the voice only takes a breath.
+  const turns = next.block === segs[i].block && next.said?.turn !== segs[i].said?.turn;
+  if (turns) return /[.!?…:;]["'»”’)\]\s—―–]*$/.test(segs[i].text) ? 0.25 : 0.12;
   if (next.block === segs[i].block) return /[.!?…:;]["'»”’)\]]*$/.test(segs[i].text.trimEnd()) ? 0.18 : 0.02;
   const a = blocks[segs[i].block].type;
   const b = blocks[next.block].type;
@@ -193,7 +198,10 @@ export function speakable(text: string, o: SpeakOptions): string {
 }
 
 /** What is said of a sentence of the document. */
-export const spoken = (s: Segment, o: SpeakOptions) => (s.code && o.skipUrls ? '' : speakable(s.text, o));
+export const spoken = (s: Segment, o: SpeakOptions) => (s.code && o.skipUrls ? '' : speakable(s.said ? undashed(s.text) : s.text, o));
+
+/** The dashes around a speech or a remark say who speaks, and there a change of voice already does. */
+const undashed = (text: string) => text.replace(/^[\s—―–-]+[.,;:]?\s*/, '').replace(/\s*[—―–]\s*([.,;:…]*)\s*$/, '$1');
 
 /**
  * Where each word falls in time, as fractions of the clip. It is an estimate based on

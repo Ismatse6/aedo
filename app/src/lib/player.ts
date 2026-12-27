@@ -1,4 +1,5 @@
 import { clip, isSaved } from './clips';
+import { castKey, change, changed, dress, fill, give, NARRATOR, undress, voiceBy } from './cast';
 import { putDoc, type AudioClip } from './db';
 import { loadDeviceVoices } from './device';
 import { t } from './i18n';
@@ -86,6 +87,8 @@ function segmentsOf(d: DocMeta, c: DocContent, chapter: number): Segment[] {
   segsCache.set(ch, { lang: d.lang, segs });
   return segs;
 }
+/** The voice of a sentence: that of whoever says it, when the narrator is this one. */
+const toned = (s: Segment, main: VoiceRef) => voiceBy(player.get().content?.cast, s, main);
 /** Still in its own language, in the middle of a translation. */
 const isRaw = (c: DocContent | null, chapter: number, s?: Segment) => !!s && !!c?.chapters[chapter]?.blocks[s.block]?.raw;
 
@@ -216,7 +219,7 @@ async function savePosition(now = false) {
     if (!latest) return;
     const here = segments[index];
     if (doc.tongue?.on) look(doc.id, doc.tongue.to, [chapter, here?.block ?? 0], isRaw(content, chapter, here));
-    const next: DocMeta = { ...latest, position: { chapter, segment: index }, spot: doc.tongue?.on && here ? stamp({ chapter, block: here.block, from: here.from }, content, doc) : undefined, progress: ended ? 1 : progressAt(doc, content, chapter, segments[index]), openedAt: Date.now(), page: pageAt(latest, content, chapter, segments[index]) };
+    const next: DocMeta = { ...latest, position: { chapter, segment: index }, spot: (doc.tongue?.on || content.cast) && here ? stamp({ chapter, block: here.block, from: here.from }, content, doc) : undefined, progress: ended ? 1 : progressAt(doc, content, chapter, segments[index]), openedAt: Date.now(), page: pageAt(latest, content, chapter, segments[index]) };
     // PDFs added before their pages were counted.
     if (!next.pages && content.chapters.some((c) => c.blocks.some((b) => b.lines))) next.pages = pagesOf(latest, content);
     if (ended) next.finishedAt = Date.now();
@@ -458,7 +461,7 @@ function claim(a: HTMLAudioElement) {
 }
 
 /** By its place and not by its number, which changes when a translated paragraph arrives before it. */
-const keyOf = (doc: string, chapter: number, s: Segment | undefined, v: VoiceRef) => `${doc}:${chapter}:${s?.block}.${s?.from}:${v.source}:${v.id}`;
+const keyOf = (doc: string, chapter: number, s: Segment | undefined, v: VoiceRef) => `${doc}:${chapter}:${s?.block}.${s?.from}:${v.source}:${s ? toned(s, v).id : v.id}`;
 const currentKey = (v: VoiceRef) => {
   const { doc, chapter, segments, index } = player.get();
   return keyOf(doc?.id ?? '', chapter, segments[index], v);
@@ -525,11 +528,11 @@ function takeOver(problem: ServerProblem): boolean {
 }
 
 /** At each new paragraph, the stand-in looks whether the server's voice can go on. */
-async function handBack(text: string, pause: number): Promise<VoiceRef | null> {
+async function handBack(seg: Segment, text: string, pause: number): Promise<VoiceRef | null> {
   const { doc } = player.get();
   const main = doc && voiceOf(doc);
   if (!main || main.source === 'device') return null;
-  if (await isSaved(doc.id, main, text, pause, shownIn(doc))) return main;
+  if (await isSaved(doc.id, toned(seg, main), text, pause, shownIn(doc))) return main;
   // Its server no longer has it: it can only repeat what was downloaded.
   if (!sameVoice(resolveVoice(doc.lang, doc.voice), main)) return null;
   if (status.get().state === 'online') return Date.now() < tryAgainAt ? null : main;
@@ -541,9 +544,9 @@ async function handBack(text: string, pause: number): Promise<VoiceRef | null> {
 }
 
 /** The voice with this sentence downloaded, when it has to be that one and not the current one. */
-async function downloaded(doc: DocMeta, voice: VoiceRef, standIn: boolean, text: string, pause: number): Promise<VoiceRef | null> {
+async function downloaded(doc: DocMeta, voice: VoiceRef, standIn: boolean, seg: Segment, text: string, pause: number): Promise<VoiceRef | null> {
   const s = doc.saved!;
-  const here = await isSaved(doc.id, s.voice, text, pause, shownIn(doc));
+  const here = await isSaved(doc.id, toned(seg, s.voice), text, pause, shownIn(doc));
   if (sameVoice(voice, s.voice)) {
     if (here) return null;
     // The download ends here, and perhaps its server is another one now.
@@ -585,11 +588,11 @@ async function speak() {
     }
     return;
   }
-  const other = doc.saved && (await downloaded(doc, player.get().voice!, standIn, text, pause));
+  const other = doc.saved && (await downloaded(doc, player.get().voice!, standIn, seg, text, pause));
   if (mine !== run) return;
   if (other) player.set({ voice: other, standIn: false });
   else if (standIn && segments[index - 1]?.block !== seg.block) {
-    const main = await handBack(text, pause);
+    const main = await handBack(seg, text, pause);
     if (mine !== run) return;
     if (main) player.set({ voice: main, standIn: false });
   }
@@ -597,7 +600,7 @@ async function speak() {
   if (isLive(voice)) return speakDevice(text, voice, mine);
   const spare = voice.source !== 'device' && standInVoice(doc.lang);
   // Known to be off: without this, a phone away from home would wait minutes for an answer.
-  if (spare && status.get().state === 'offline' && !(await isSaved(doc.id, voice, text, pause, shownIn(doc)))) return void (mine === run && takeOver(status.get().problem ?? 'unreachable'));
+  if (spare && status.get().state === 'offline' && !(await isSaved(doc.id, toned(seg, voice), text, pause, shownIn(doc)))) return void (mine === run && takeOver(status.get().problem ?? 'unreachable'));
   if (mine !== run) return;
 
   ahead.abort();
@@ -615,7 +618,7 @@ async function speak() {
     const since = Date.now();
     for (let attempt = 0; ; attempt++) {
       try {
-        c = await clip({ doc: doc.id, voice, text, pause, lang: doc.lang, to: shownIn(doc), priority: 0, signal: ahead.signal });
+        c = await clip({ doc: doc.id, voice: toned(seg, voice), text, pause, lang: doc.lang, to: shownIn(doc), priority: 0, signal: ahead.signal });
         break;
       } catch (e) {
         if (mine !== run) return;
@@ -727,7 +730,7 @@ function prepare(delay = 500) {
     // Only on the user's own server: others may charge for each sentence.
     if (voice.source !== 'device' && (status.get().state !== 'online' || serverOf(voice)?.kind !== 'aedo')) return;
     const text = spoken(segments[index], opts());
-    if (text) void clip({ doc: doc.id, voice, text, pause: rest(segments, index, content!.chapters[chapter].blocks), lang: doc.lang, to: shownIn(doc), priority: 1, signal }).catch(() => {});
+    if (text) void clip({ doc: doc.id, voice: toned(segments[index], voice), text, pause: rest(segments, index, content!.chapters[chapter].blocks), lang: doc.lang, to: shownIn(doc), priority: 1, signal }).catch(() => {});
   }, delay);
 }
 
@@ -752,7 +755,7 @@ function prefetch(mine: number) {
       if (!text) continue;
       const pause = rest(segs, index, content!.chapters[chapter].blocks);
       try {
-        const c = await clip({ doc: doc.id, voice, text, pause, lang: doc.lang, to: shownIn(doc), priority: n, signal });
+        const c = await clip({ doc: doc.id, voice: toned(segs[index], voice), text, pause, lang: doc.lang, to: shownIn(doc), priority: n, signal });
         // Where the voice may have to change, that is looked at between one sentence and the next.
         const same = !(standIn && segs[index].block !== from) && !(doc.saved && !sameVoice(voice, doc.saved.voice));
         // The other player may still be ending the previous one.
@@ -849,6 +852,7 @@ export async function setVoice(v: VoiceRef, onlyDoc: boolean) {
   }
   halt();
   player.set({ voice: v, standIn: false, problem: null });
+  await tellWith(v);
   if (playing) void play();
 }
 
@@ -987,6 +991,73 @@ export async function turnTo(id: string, to: string | null) {
     else prepare();
   }
   await putDoc(done);
+}
+
+// With a voice for each character
+
+/** The same text with other voices, or divided in another way because of them. The reading stays where it is. */
+function recast(next: DocContent) {
+  const { doc, chapter, segments, index, playing } = player.get();
+  if (!doc) return;
+  const here = segmentsOf(doc, next, chapter);
+  const same = here.length === segments.length && here.every((s, i) => s.block === segments[i].block && s.from === segments[i].from && s.to === segments[i].to);
+  const s = segments[index];
+  player.set({ content: next, segments: here, index: same || !s ? index : segmentAt(here, s) });
+  if (!same) {
+    halt();
+    void savePosition(true);
+    if (playing) void play();
+    else prepare();
+  } else if (!playing) prepare();
+  else if (loaded) {
+    // The sentence that is sounding ends as it began. The following ones may be of someone else.
+    ahead.abort();
+    forget();
+    prefetch(run);
+  }
+}
+
+/** Does something that divides the sentences of a document in another way. Closed, its place has to be found again. */
+export async function reseat(id: string, to: string | undefined, how: () => Promise<unknown>) {
+  const placeOf = async () => {
+    const own = library.get().docs.find((d) => d.id === id);
+    if (!own || shownIn(own) !== to || player.get().doc?.id === id) return null;
+    const content = await contentOf(own);
+    return content && { own, content, segs: segmentsOf(faceOf(own, content), content, own.position.chapter) };
+  };
+  const was = await placeOf();
+  const s = was?.segs[seat(was.own, was.content).segment];
+  await how();
+  const now = s && (await placeOf());
+  if (!now) return;
+  const { chapter } = now.own.position;
+  await patchDoc(id, { position: { chapter, segment: segmentAt(now.segs, s) }, spot: stamp({ chapter, block: s.block, from: s.from }, now.content, now.own) });
+}
+
+changed.subscribe(() => {
+  const { cast } = changed.get();
+  const { doc, content } = player.get();
+  if (!cast || !doc || !content || cast.key !== castKey(doc.id, shownIn(doc))) return;
+  if (cast.on) recast(dress(content, cast));
+  else if (content.cast) recast(undress(content));
+});
+
+/** Whoever has no voice yet gets one. Which there are depends on the server and on the engine of the narrator. */
+function castVoices() {
+  const { doc, content, voice, standIn } = player.get();
+  const { cast: list, state } = status.get();
+  const main = standIn && doc ? voiceOf(doc) : voice;
+  if (!content?.cast || !main || state !== 'online' || fill(content.cast, main, list) === content.cast) return;
+  void change(content.cast.key, (c) => c && fill(c, main, list)).catch(() => {});
+}
+status.subscribe(castVoices);
+player.subscribe(castVoices);
+
+/** A narrator has been chosen. When a character tells the story, that is their voice too. */
+async function tellWith(v: VoiceRef) {
+  const { cast } = player.get().content ?? {};
+  if (!cast || cast.narrator === null || cast.narrator === NARRATOR || v.source === 'device') return;
+  await change(cast.key, (c) => c && c.narrator !== null ? give(c, v.engine, c.narrator, v.id) : c);
 }
 
 let art: { id: string; src: string } | null = null;

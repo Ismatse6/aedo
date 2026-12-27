@@ -7,7 +7,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from base import Engine, serve  # noqa: E402
+from base import Engine, sample, serve  # noqa: E402
 
 LANGS = {
     "es": "Spanish", "en": "English", "fr": "French", "it": "Italian", "pt": "Portuguese",
@@ -32,7 +32,7 @@ class Qwen(Engine):
     def prompt(self, voice: dict):
         if voice["id"] not in self.prompts:
             self.prompts[voice["id"]] = self.model.model.create_voice_clone_prompt(
-                ref_audio=voice["audio"], ref_text=voice["text"]
+                ref_audio=(sample(voice), 24000) if "pitch" in voice else voice["audio"], ref_text=voice["text"]
             )
         return self.prompts[voice["id"]]
 

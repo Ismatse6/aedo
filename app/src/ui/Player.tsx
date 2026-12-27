@@ -4,10 +4,14 @@ import { CPS, goTo, locate, play, player, progressAt, setRate, setSleep, step, s
 import { pageAt, pagesOf } from '../lib/pages';
 import { segmentBlocks } from '../lib/segment';
 import { settings, useSettings } from '../lib/settings';
+import { status } from '../lib/speech';
 import { useStore } from '../lib/store';
+import type { Block, Segment } from '../lib/types';
 import { Icon, Lyre } from './icons';
 import { IconButton, MenuButton, Slider, Sheet } from './kit';
 import { go } from './router';
+import { speakerOf, voiceBy } from '../lib/cast';
+import { Characters, nameOf, WhoSpeaks } from './Cast';
 import { VoicePicker } from './VoicePicker';
 
 const RATES = [0.8, 1, 1.15, 1.25, 1.5, 1.75, 2, 2.5];
@@ -131,6 +135,9 @@ export function PlayerBar() {
   const rate = useSettings((x) => x.rate);
   const [drag, setDrag] = useState<number | null>(null);
   const [voices, setVoices] = useState(false);
+  const [asked, ask] = useState<{ chapter: number; seg: Segment } | null>(null);
+  const [roles, setRoles] = useState(false);
+  const casts = useStore(status, (x) => x.cast);
   const { doc, content, chapter, segments, index, playing, waiting, problem, voice, ended } = s;
 
   const ticks = useMemo(
@@ -164,6 +171,10 @@ export function PlayerBar() {
   const label = to ? content.chapters[to.chapter].title : '';
   const pages = pagesOf(doc, content);
   const page = pages && (ended && !to ? pages : pageAt(doc, content, to?.chapter ?? chapter, to ? segmentBlocks(content.chapters[to.chapter].blocks, doc.lang)[to.segment] : segments[index]));
+  // A character is speaking, and not whoever tells it.
+  const said = content.cast && voice?.source !== 'device' ? segments[index]?.said : undefined;
+  const speaker = said?.turn !== undefined && said.who !== undefined ? nameOf(content.cast!, speakerOf(content.cast!, segments[index]), t) : undefined;
+  const itsVoice = said && voice ? casts?.find((v) => v.id === voiceBy(content.cast, segments[index], voice).id)?.name : undefined;
   const percent = t('percent', { n: Math.round(f * 100) });
   return (
     <footer className="player" aria-label={t('voice')}>
@@ -186,11 +197,11 @@ export function PlayerBar() {
         <span className="left">{ended ? t('finishedLabel') : total * (1 - f) < 30 ? '< 1 min' : `−${duration(total * (1 - f), t)}`}</span>
       </div>
       <div className="ctl">
-        <button className="voicebtn" aria-label={t('chooseVoice')} title={t('chooseVoice')} onClick={() => setVoices(true)}>
+        <button className="voicebtn" aria-label={speaker ? `${t('castWho')} ${speaker}` : t('chooseVoice')} title={t(speaker ? 'castWho' : 'chooseVoice')} onClick={() => (speaker ? ask({ chapter, seg: segments[index] }) : setVoices(true))}>
           <Lyre size={30} live={playing && !waiting} />
           <span>
-            <b>{voice?.name ?? t('chooseVoice')}</b>
-            <small>{waiting ? t('generating') : voice ? (voice.source === 'device' ? t(s.standIn ? 'standIn' : 'deviceVoices') : voice.lang && voice.lang !== 'multi' ? langName(voice.lang) : langName(doc.lang)) : ''}</small>
+            <b>{speaker ?? voice?.name ?? t('chooseVoice')}</b>
+            <small>{waiting ? t('generating') : speaker && itsVoice ? itsVoice : voice ? (voice.source === 'device' ? t(s.standIn ? 'standIn' : 'deviceVoices') : voice.lang && voice.lang !== 'multi' ? langName(voice.lang) : langName(doc.lang)) : ''}</small>
           </span>
         </button>
         <div className="mid">
@@ -207,9 +218,14 @@ export function PlayerBar() {
           <Sleep />
         </div>
       </div>
+      {asked && <WhoSpeaks d={doc} {...asked} quote={turnText(content.chapters[asked.chapter]?.blocks[asked.seg.block], asked.seg)} onClose={() => ask(null)} all={() => { ask(null); setRoles(true); }} />}
+      {roles && <Characters d={doc} onClose={() => setRoles(false)} />}
       {voices && <VoicePicker lang={doc.lang} onClose={() => setVoices(false)} />}
     </footer>
   );
 }
+
+/** All that is said in the same turn as a sentence. */
+export const turnText = (b: Block | undefined, s: Segment) => (b?.talk ?? []).filter((x) => x.turn === s.said?.turn).map((x) => b!.text.slice(x.from, x.to).trim()).join(' … ').replace(/^[—―–-]\s*/, '').slice(0, 300);
 
 export const bumpRate = (d: number) => setRate(settings.get().rate + d);

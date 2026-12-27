@@ -12,6 +12,8 @@ export interface ServerStatus {
   problem?: ServerProblem;
   info?: ServerInfo;
   voices: Voice[];
+  /** Those a character of a novel can have, which are not offered as narrators. */
+  cast?: Voice[];
 }
 
 export const status = new Store<ServerStatus>({ id: null, state: 'none', voices: [] });
@@ -21,8 +23,8 @@ let ticket = 0;
 export async function refreshServer(): Promise<void> {
   const s = activeServer(settings.get());
   const mine = ++ticket;
-  if (!s) return status.set({ id: null, state: 'none', voices: [], info: undefined, problem: undefined });
-  if (status.get().id !== s.id) status.set({ id: s.id, state: 'checking', voices: [], info: undefined, problem: undefined });
+  if (!s) return status.set({ id: null, state: 'none', voices: [], cast: undefined, info: undefined, problem: undefined });
+  if (status.get().id !== s.id) status.set({ id: s.id, state: 'checking', voices: [], cast: undefined, info: undefined, problem: undefined });
   try {
     // Not sure where it is: ask every address at once instead of waiting for a dead one to give up.
     const spare = settings.get().servers.filter((x) => x.kind === 'aedo' && x.id !== s.id);
@@ -36,11 +38,11 @@ export async function refreshServer(): Promise<void> {
       }
       throw new ServerError(whyLost(s));
     }
-    const [info, voices] = s.kind === 'aedo' ? await Promise.all([getInfo(s), getVoices(s)]) : [undefined, await openaiVoices(s)];
+    const [info, { voices, cast }] = s.kind === 'aedo' ? await Promise.all([getInfo(s), getVoices(s)]) : [undefined, { voices: await openaiVoices(s), cast: undefined }];
     if (mine !== ticket) return;
     // First what it can do: whoever hears that it is back asks for it.
     if (info) remember(s, info);
-    status.set({ state: 'online', info, voices, problem: undefined });
+    status.set({ state: 'online', info, voices, cast, problem: undefined });
   } catch (e) {
     if (mine === ticket) status.set({ state: 'offline', problem: e instanceof ServerError ? e.problem : 'unreachable' });
   }

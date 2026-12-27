@@ -1,6 +1,6 @@
 import { uiLang } from './i18n';
 import { setClock, sign } from './sign';
-import type { Chapter, Claim, EngineInfo, LibraryView, LinkedDevice, Person, Profile, Relative, ServerConfig, ServerInfo, SharedBook, ShownBook, TheirNote, Uploads, Use, Voice } from './types';
+import type { Chapter, Character, Claim, EngineInfo, LibraryView, LinkedDevice, Person, Profile, Relative, ServerConfig, ServerInfo, SharedBook, ShownBook, TheirNote, Uploads, Use, Voice } from './types';
 
 export type ServerProblem = 'unreachable' | 'mixed' | 'auth' | 'code' | 'not-aedo' | 'old' | 'busy' | 'failed' | 'bad-link';
 
@@ -221,7 +221,8 @@ export async function pair(url: string, code: string | null): Promise<ServerConf
 export const getInfo = async (s: ServerConfig, signal?: AbortSignal) => (await (await call(s, '/api/info', { signal })).json()) as ServerInfo;
 /** Answers as soon as something is no longer as `seen`, or after a while if nothing changes. */
 export const nextChange = async (s: ServerConfig, seen: string, signal: AbortSignal) => ((await (await call(s, `/api/changes?seen=${encodeURIComponent(seen)}`, { signal, timeout: 40000 })).json()) as { changes: string }).changes;
-export const getVoices = async (s: ServerConfig) => ((await (await call(s, '/api/voices')).json()) as { voices: Voice[] }).voices;
+/** The narrators, and apart the voices for characters, which older servers do not have. */
+export const getVoices = async (s: ServerConfig) => (await (await call(s, '/api/voices')).json()) as { voices: Voice[]; cast?: Voice[] };
 export const engineAction = async (s: ServerConfig, id: string, action: 'install' | 'load' | 'unload' | 'remove' | 'cancel', /** Whether it becomes the engine of the server, for everyone. */ keep = true) =>
   (await (await call(s, `/api/engines/${id}/${action}`, { method: 'POST', ...(!keep && { body: { keep } }) })).json()) as EngineInfo;
 
@@ -310,7 +311,8 @@ export async function speech(s: ServerConfig, r: SpeechRequest, signal?: AbortSi
 }
 
 /** A sentence of an order: its key here, what to say and the silence after it. */
-export type OrderLine = [string, string, number];
+/** Its key, its text, the silence after it and, if a character says it, their voice. */
+export type OrderLine = [string, string, number, string?];
 
 /** Leaves the server making the audio of a whole book, which goes on even if this device goes away. */
 export const orderBatch = (s: ServerConfig, name: string, o: { tag: string; engine: string; voice: string; lang: string; lines: OrderLine[] }, signal?: AbortSignal) =>
@@ -353,6 +355,21 @@ export type TextBlock = [number, number, string];
 const textUrl = (name: string, part?: string | number) => `/api/text/${encodeURIComponent(name)}${part === undefined ? '' : `/${part}`}`;
 export const orderText = (s: ServerConfig, name: string, o: { tag: string; lang: string; title: string; author: string; at: [number, number]; whole: boolean; rev: number; blocks: TextBlock[] }, signal?: AbortSignal) =>
   call(s, textUrl(name), { body: o, signal, timeout: 120000 });
+/** Who says each thing in a novel. It arrives with the pieces of each paragraph, those of someone with their turn. */
+export interface CastOrder {
+  tag: string;
+  title: string;
+  author: string;
+  at: [number, number];
+  rev: number;
+  blocks: [number, number, [number | null, string][]][];
+  /** What is already known, to go on from there. */
+  people?: Character[];
+  narrator?: number | null;
+  who?: [number, number, number[]][];
+}
+export type CastItem = ['people', Character[], number | null] | ['who', number, number, [number, number][]];
+export const orderCast = (s: ServerConfig, name: string, o: CastOrder, signal?: AbortSignal) => call(s, textUrl(name), { body: { ...o, kind: 'cast' }, signal, timeout: 120000 });
 export const moveText = (s: ServerConfig, name: string, o: { at: [number, number]; whole: boolean; rev: number }, signal?: AbortSignal) => call(s, textUrl(name, 'at'), { body: o, signal });
 export const dropText = (s: ServerConfig, name: string) => call(s, textUrl(name), { method: 'DELETE' });
 

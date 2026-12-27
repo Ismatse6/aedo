@@ -1,0 +1,186 @@
+import { expect, test, type Page } from '@playwright/test';
+import { fakeServer, linked, type Fake } from './fake';
+
+const errors = new WeakMap<Page, string[]>();
+test.beforeEach(({ page }) => {
+  const list: string[] = [];
+  errors.set(page, list);
+  page.on('pageerror', (e) => list.push(String(e)));
+});
+test.afterEach(({ page }) => expect(errors.get(page)).toEqual([]));
+
+const NOVEL = [
+  'Llovía cuando Marta llegó al puerto. Tomás la esperaba junto a las barcas con un farol.',
+  '—Has tardado mucho —dijo Marta—. Pensé que ya no vendrías esta noche.',
+  '—El camino estaba cortado —contestó Tomás.',
+  'Los dos se quedaron mirando el agua, que subía despacio por la escalera de piedra.',
+  '—Alguien viene por el muelle.',
+  '—No digas nada —susurró Marta.',
+  'El farol se apagó y no se volvió a oír más que la lluvia sobre las barcas.',
+].join('\n\n');
+const people = [
+  { id: 0, name: 'Marta', others: [], gender: 'f' as const, age: 1, about: 'Hija del farero.' },
+  { id: 1, name: 'Tomás', others: ['el barquero'], gender: 'm' as const, age: 2, about: 'Barquero callado.' },
+];
+
+const start = async (page: Page, o: Partial<Fake> = {}, text = NOVEL) => {
+  const f = await fakeServer(page, { seconds: 0.3, cast: { people, doubt: 'muelle' }, turned: 100, ...o });
+  await linked(page);
+  await page.goto('./');
+  await page.getByRole('button', { name: 'Añadir', exact: true }).first().click();
+  await page.locator('input[type=file][accept]').first().setInputFiles({ name: 'El puerto.txt', mimeType: 'text/plain', buffer: Buffer.from(text) });
+  await expect(page.locator('.sheet .s').first()).toBeVisible();
+  return f;
+};
+const menu = async (page: Page, name: string) => {
+  await page.getByRole('button', { name: 'Más opciones' }).click();
+  await page.getByRole('menuitem', { name, exact: true }).click();
+};
+const sheet = (page: Page) => page.getByRole('dialog', { name: 'Personajes' });
+const close = (page: Page) => page.keyboard.press('Escape');
+const analyse = async (page: Page) => {
+  await menu(page, 'Analizar personajes');
+  await sheet(page).getByRole('button', { name: 'Analizar personajes' }).click();
+  await expect(sheet(page).getByRole('switch', { name: 'Leer con las voces' })).toBeChecked();
+};
+const listen = (page: Page) => page.getByRole('button', { name: 'Escuchar', exact: true }).click();
+/** What has been asked for, with its voice, without repeating. */
+const heard = (f: Fake) => Object.fromEntries(f.spoken.map((x) => [x.text, x.voice]));
+
+test('cada personaje habla con su voz y el narrador cuenta el resto', async ({ page }) => {
+  const f = await start(page);
+  await analyse(page);
+  // Each one with who they are, how much they speak and their voice.
+  const marta = sheet(page).locator('.role', { hasText: 'Marta' });
+  await expect(marta).toContainText('2 intervenciones');
+  await expect(marta).toContainText('Hija del farero.');
+  await expect(marta.getByRole('combobox')).toHaveValue('ef_dora~120');
+  await expect(sheet(page).locator('.role', { hasText: 'Tomás' }).getByRole('combobox')).toHaveValue('em_alex');
+  await close(page);
+  await listen(page);
+  await expect.poll(() => heard(f), { timeout: 15000 }).toMatchObject({
+    'Llovía cuando Marta llegó al puerto.': 'ef_dora',
+    'Has tardado mucho': 'ef_dora~120',
+    'dijo Marta.': 'ef_dora',
+    'Pensé que ya no vendrías esta noche.': 'ef_dora~120',
+    'El camino estaba cortado': 'em_alex',
+    'contestó Tomás.': 'ef_dora',
+    'No digas nada': 'ef_dora~120',
+  });
+});
+
+test('en la barra pone quién habla', async ({ page }) => {
+  await start(page, { seconds: 30 });
+  await analyse(page);
+  await close(page);
+  await page.locator('.s', { hasText: 'El camino estaba cortado' }).click();
+  await expect(page.locator('.player').getByRole('button', { name: '¿Quién habla? Tomás' })).toBeVisible();
+  await page.locator('.s', { hasText: 'Los dos se quedaron' }).click();
+  await expect(page.locator('.player').getByRole('button', { name: 'Elegir voz' })).toBeVisible();
+});
+
+test('donde no está claro quién habla hay una marca, y se corrige con un toque', async ({ page }) => {
+  const f = await start(page, { seconds: 30 });
+  await analyse(page);
+  await close(page);
+  await expect(page.locator('.doubt')).toHaveCount(1);
+  await page.getByRole('button', { name: 'No está claro quién habla. Parece Otro hombre' }).click();
+  const who = page.getByRole('dialog', { name: '¿Quién habla?' });
+  await expect(who).toContainText('Alguien viene por el muelle.');
+  await who.getByRole('button', { name: 'Marta' }).click();
+  await expect(page.locator('.doubt')).toHaveCount(0);
+  await page.locator('.s', { hasText: 'Alguien viene' }).click();
+  await expect.poll(() => heard(f)).toMatchObject({ 'Alguien viene por el muelle.': 'ef_dora~120' });
+  // It is still so another day, and without the server.
+  f.down = true;
+  await page.reload();
+  await expect(page.locator('.s', { hasText: 'Alguien viene' })).toBeVisible();
+  await expect(page.locator('.doubt')).toHaveCount(0);
+});
+
+test('se puede cambiar la voz de un personaje, y volver a una sola voz sin perder el sitio', async ({ page }) => {
+  const f = await start(page, { seconds: 30 });
+  await analyse(page);
+  await sheet(page).getByRole('combobox', { name: 'Voz de Tomás' }).selectOption('em_alex~90');
+  await close(page);
+  await page.locator('.s', { hasText: 'El camino estaba cortado' }).click();
+  await expect.poll(() => heard(f)).toMatchObject({ 'El camino estaba cortado': 'em_alex~90' });
+  await menu(page, 'Personajes');
+  await sheet(page).getByRole('switch', { name: 'Leer con las voces' }).click();
+  await close(page);
+  // The whole paragraph is one sentence again, and the reading is still there.
+  await expect(page.locator('.s.on')).toHaveText('—El camino estaba cortado —contestó Tomás.');
+  await expect.poll(() => Object.entries(heard(f)).find(([t]) => t.includes('contestó Tomás') && t.includes('camino'))?.[1]).toBe('ef_dora');
+  await expect(page.locator('.player').getByRole('button', { name: 'Elegir voz' })).toBeVisible();
+});
+
+test('en primera persona, el narrador tiene la voz de quien cuenta la historia', async ({ page }) => {
+  const f = await start(page, { cast: { people, narrator: 1 }, seconds: 30 });
+  await analyse(page);
+  await expect(sheet(page)).toContainText('La historia la cuenta Tomás');
+  await close(page);
+  await listen(page);
+  await expect.poll(() => heard(f)).toMatchObject({ 'Llovía cuando Marta llegó al puerto.': 'em_alex' });
+});
+
+test('un análisis a medias sigue otro día por donde iba', async ({ page }) => {
+  const f = await start(page, { turned: 1, turnDelay: 400 });
+  await analyse(page);
+  await expect(sheet(page).getByRole('status')).toContainText('Averiguando quién habla');
+  await expect.poll(() => Object.values(f.novels)[0]?.tag).toBeTruthy();
+  await page.waitForTimeout(900);
+  // The server was restarted, and the phone too.
+  f.novels = {};
+  await page.reload();
+  await expect.poll(() => Object.values(f.novels)[0]?.people?.length).toBe(2);
+  expect(Object.values(f.novels)[0].who!.length).toBeGreaterThan(0);
+  await menu(page, 'Personajes');
+  await expect(sheet(page).getByRole('button', { name: 'Volver a analizar' })).toBeVisible({ timeout: 12000 });
+  await expect(sheet(page).locator('.role', { hasText: 'Marta' })).toContainText('2 intervenciones');
+});
+
+test('la descarga espera a saber quién habla, y lleva la voz de cada uno', async ({ page }) => {
+  await start(page, { turned: 1, turnDelay: 250 });
+  await analyse(page);
+  await close(page);
+  await menu(page, 'Descargar audio');
+  const down = page.getByRole('dialog', { name: 'Descargar audio' });
+  const order = page.waitForRequest((r) => r.url().includes('/api/batch/') && r.method() === 'POST', { timeout: 15000 });
+  await down.getByRole('button', { name: 'Descargar', exact: true }).click();
+  await expect(down).toContainText('Averiguando quién habla antes de descargar');
+  const { voice, lines } = (await order).postDataJSON() as { voice: string; lines: [string, string, number, string?][] };
+  expect(voice).toBe('ef_dora');
+  expect(Object.fromEntries(lines.map((l) => [l[1], l[3]]))).toMatchObject({ 'Has tardado mucho': 'ef_dora~120', 'El camino estaba cortado': 'em_alex' });
+  expect(lines.find((l) => l[1].startsWith('Los dos'))).toHaveLength(3);
+  await expect(down).toContainText('Descargado', { timeout: 15000 });
+});
+
+test('sin diálogos lo dice, y sin Hermes explica qué hace falta', async ({ page }) => {
+  await start(page, {}, 'La lluvia cayó durante toda la noche sobre el puerto vacío.\n\nPor la mañana salió el sol.');
+  await menu(page, 'Analizar personajes');
+  await sheet(page).getByRole('button', { name: 'Analizar personajes' }).click();
+  await expect(sheet(page)).toContainText('No se han encontrado diálogos');
+});
+
+test('un servidor de antes no lo ofrece', async ({ page }) => {
+  await start(page, { cast: null });
+  await page.getByRole('button', { name: 'Más opciones' }).click();
+  await expect(page.getByRole('menuitem', { name: /personajes/i })).toHaveCount(0);
+});
+
+test('una novela en otro idioma se analiza en su traducción', async ({ page }) => {
+  const f = await start(page, { turns: ['es', 'en'], turned: 100 }, 'It was raining when they came to the harbour that night, and nobody was there to meet them.\n\n“I told you so,” said Marta. “Nobody will come tonight.”\n\nThe water was rising slowly over the old stone stairs of the pier.');
+  await page.getByRole('button', { name: 'Más opciones' }).click();
+  await expect(page.getByRole('menuitem', { name: /personajes/i })).toHaveCount(0);
+  await close(page);
+  await page.getByRole('button', { name: 'Traducir', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Traducir' }).getByRole('button', { name: 'Traducir', exact: true }).click();
+  await expect(page.locator('.s.raw')).toHaveCount(0);
+  await analyse(page);
+  await close(page);
+  await expect(page.locator('.s', { hasText: 'said Marta' })).not.toContainText('told you');
+  expect(Object.keys(f.novels)).toEqual([]);
+  // The original is read as always.
+  await page.getByRole('button', { name: 'Ver el original' }).click();
+  await expect(page.locator('.s', { hasText: 'said Marta' })).toContainText('told you');
+});

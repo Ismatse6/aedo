@@ -23,6 +23,55 @@ export interface Block {
   /** In a translation: how long the original is, and whether this is still it. */
   was?: number;
   raw?: boolean;
+  /** With the voices of the characters: what is said by someone and what is told, in order. */
+  talk?: Talk[];
+}
+
+/** A piece of a paragraph. Without `turn`, the narrator says it. */
+export interface Talk {
+  from: number;
+  to: number;
+  /** The speech within the paragraph: a remark of the narrator may cut it in two. */
+  turn?: number;
+  /** Who says it, once it is known, and whether that is clear. */
+  who?: number;
+  sure?: boolean;
+}
+
+/** Someone in a novel who speaks. */
+export interface Character {
+  id: number;
+  name: string;
+  others: string[];
+  gender: 'f' | 'm';
+  /** Child, young, adult or old. */
+  age: number;
+  /** Who they are, in a sentence. */
+  about: string;
+}
+
+/** Who says each thing in a document, in one of its languages, and with what voice. */
+export interface Cast {
+  key: string;
+  doc: string;
+  /** When it was asked for. */
+  at: number;
+  people: Character[];
+  /** The character who tells the story, if any. */
+  narrator: number | null;
+  /** By chapter and paragraph, who says each speech and whether it is clear (1) or not (0). */
+  who: Record<number, Record<number, [number, number][]>>;
+  /** What the person corrected, by `chapter:block:turn`. It outweighs the above. */
+  fixed: Record<string, number>;
+  /** The voice of each one in each engine, by their number. `own`: the person chose it. */
+  voices: Record<string, Record<string, { id: string; own?: boolean }>>;
+  /** It is read with these voices. */
+  on: boolean;
+  /** All of it has been analysed. If not, the person may have stopped it. */
+  done?: boolean;
+  paused?: boolean;
+  /** It is being analysed from the beginning, and what is here is from before. */
+  renew?: boolean;
 }
 
 export interface Chapter {
@@ -33,6 +82,8 @@ export interface Chapter {
 export interface DocContent {
   id: string;
   chapters: Chapter[];
+  /** While it is read with the voices of its characters. */
+  cast?: Cast;
 }
 
 export interface Position {
@@ -151,7 +202,7 @@ export interface DocMeta {
   hasOriginal: boolean;
   /** Voice chosen for this document only. */
   voice?: VoiceRef;
-  /** Where the reading of its translation is: its sentences change as it arrives. */
+  /** Where the reading is, when its sentences may change: in a translation, and with the voices of its characters. */
   spot?: Place;
   /** Its translation: into what language, whether it is the one shown, and the voice chosen for it. */
   tongue?: { to: string; on: boolean; voice?: VoiceRef; /** All of it was asked for, and not only what is read. */ whole?: boolean };
@@ -266,6 +317,8 @@ export interface Segment {
   text: string;
   /** Part of a program, which makes no sense aloud. */
   code?: boolean;
+  /** In a paragraph divided by who speaks. Without `turn`, it is told and not said. */
+  said?: Pick<Talk, 'turn' | 'who' | 'sure'>;
 }
 
 export interface VoiceRef {
@@ -288,6 +341,10 @@ export interface Voice {
   native?: boolean;
   /** A voice of this device that needs internet. */
   network?: boolean;
+  /** Of those for characters: the narrator it comes from, how high it is, and the ages it suits, the best first. */
+  of?: string;
+  hz?: number;
+  ages?: number[];
 }
 
 export interface ServerConfig {

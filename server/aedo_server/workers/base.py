@@ -40,6 +40,28 @@ class Engine:
         raise NotImplementedError
 
 
+def sample(voice: dict):
+    """La muestra de una voz, a 24 kHz. Con `pitch`, más grave o más aguda: es otra persona con el mismo acento."""
+    import numpy as np
+    import soundfile as sf
+
+    x, rate = sf.read(voice["audio"], dtype="float32", always_2d=True)
+    if rate != 24000:
+        raise RuntimeError(f"La muestra de {voice['id']} debe estar a 24 kHz")
+    x = x.mean(axis=1)
+    k = voice.get("pitch", 1)
+    if k != 1:
+        # Se lee más deprisa o más despacio, con una ventana sinc para que no aparezcan silbidos.
+        at = np.arange(int(len(x) / k)) * k
+        i, width, cut = np.floor(at).astype(int), 24, min(1, 1 / k)
+        wide, y = np.pad(x, (width, width + 2)), np.zeros(len(at))
+        for j in range(1 - width, width + 1):
+            d = at - (i + j)
+            y += wide[i + j + width] * np.sinc(d * cut) * cut * (0.5 + 0.5 * np.cos(np.pi * np.clip(d / width, -1, 1)))
+        x = y.astype(np.float32)
+    return np.ascontiguousarray(x)
+
+
 def explain(e: BaseException) -> dict:
     kind = "oom" if "out of memory" in str(e).lower() else "error"
     return {"error": f"{type(e).__name__}: {e}"[:600], "kind": kind}

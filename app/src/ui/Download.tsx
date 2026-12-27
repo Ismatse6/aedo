@@ -22,7 +22,7 @@ export function useSaving(d: DocMeta): string | null {
   const job = useStore(offline, (s) => s.jobs[d.id]);
   if (d.saved?.why) return t('savingStopped');
   if (!job) return null;
-  return t(job.state === 'translating' ? 'savingTurns' : job.state === 'making' ? 'saving' : job.state === 'queued' ? 'savingQueued' : 'savingWaits', { p: Math.floor(job.p * 100) });
+  return t(job.state === 'translating' ? 'savingTurns' : job.state === 'casting' ? 'savingCasts' : job.state === 'making' ? 'saving' : job.state === 'queued' ? 'savingQueued' : 'savingWaits', { p: Math.floor(job.p * 100) });
 }
 
 function State({ d }: { d: DocMeta }) {

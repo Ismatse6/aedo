@@ -24,6 +24,7 @@ from starlette.staticfiles import StaticFiles
 from . import __version__, registry, voices
 from .audio import MIME, encode
 from .batch import MAX_LINES, Batches
+from .cast import Casting, people_of
 from .chores import Chores
 from .config import OLD_SITE, SITE, Config, Store
 from .engines import EngineError, Job, Manager
@@ -350,7 +351,9 @@ class Api:
         ready = self._engines()
         if not req.url.path.startswith("/v1/") and not self.owns(req):
             ready = ready[:1]
-        return Json({"voices": [v for e in ready for v in voices.voices_of(e)]})
+        # Las de los personajes van aparte: una app anterior las enseñaría como narradores.
+        cast = [v for e in ready for v in voices.cast_of(e)]
+        return Json({"voices": [v for e in ready for v in voices.voices_of(e)], "cast": cast})
 
     async def engine(self, req: Request) -> Response:
         eid, action = req.path_params["engine"], req.path_params["action"]
@@ -479,7 +482,7 @@ class Api:
             # Al cambiar de motor, la voz elegida antes puede no existir: se busca otra del mismo idioma.
             voice = voices.find(engine, voices.default_voice(engine, lang or "es"))
         if not lang:
-            lang = next((v["lang"] for v in voices.voices_of(engine) if v["id"] == voice["id"]), "es")
+            lang = next((v["lang"] for v in voices.voices_of(engine) if v["id"] == voice["id"].partition("~")[0]), "es")
         return engine, voice, lang
 
     def _owner(self, req: Request) -> str:
@@ -491,13 +494,16 @@ class Api:
         raw = b.get("lines")
         lines = []
         for x in raw if isinstance(raw, list) else []:
-            if isinstance(x, list) and len(x) == 3 and (text := clean(str(x[1]))) and len(text) <= MAX_CHARS:
-                lines.append((str(x[0])[:80], text, self._pause(x[2])))
+            if isinstance(x, list) and len(x) in (3, 4) and (text := clean(str(x[1]))) and len(text) <= MAX_CHARS:
+                lines.append((str(x[0])[:80], text, self._pause(x[2]), str(x[3])[:80] if len(x) == 4 else ""))
         if not lines or len(lines) > MAX_LINES:
             return fail(400, tr("Falta el texto.", "The text is missing."))
         chosen = self._choose(req, str(b.get("engine") or ""), str(b.get("voice") or ""), str(b.get("lang") or "")[:12])
         if not chosen:
             return self._no_engine()
+        # Una voz que ya no está la lee el narrador.
+        cast = {v: voices.find(chosen[0], v) for *_, v in lines if v}
+        lines = [(key, text, pause, cast.get(v)) for key, text, pause, v in lines]
         name = req.path_params["name"][:80]
         await run_in_threadpool(self.batches.add, self._owner(req), name, str(b.get("tag") or "")[:80], *chosen, lines)
         return Json({"total": len(lines)})
@@ -537,6 +543,8 @@ class Api:
     async def text_order(self, req: Request) -> Response:
         """Encarga traducir un libro. Lo hecho se recoge por partes, y sigue aunque el móvil se vaya."""
         b = await self.body(req, MAX_TEXT)
+        if b.get("kind") == "cast":
+            return await self.cast_order(req, b)
         name, lang = req.path_params["name"][:80], str(b.get("lang") or "")[:12]
         blocks = []
         for x in b["blocks"] if isinstance(b.get("blocks"), list) else []:
@@ -555,6 +563,48 @@ class Api:
             self._place(b.get("at")),
             b.get("whole") is True,
         )
+        self.chores.add(self._owner(req), name, str(b.get("tag") or "")[:80], work, self._rev(b.get("rev")))
+        return Json({"total": work.total})
+
+    async def cast_order(self, req: Request, b: dict) -> Response:
+        """Encarga averiguar quién habla en una novela. La app ya manda separado lo que se dice de lo que se cuenta."""
+        blocks = []
+        for x in b["blocks"] if isinstance(b.get("blocks"), list) else []:
+            if not (isinstance(x, list) and len(x) == 3 and all(type(n) is int for n in x[:2]) and isinstance(x[2], list)):
+                continue
+            pieces = [
+                (p[0], p[1])
+                for p in x[2]
+                if isinstance(p, list)
+                and len(p) == 2
+                and isinstance(p[1], str)
+                and (p[0] is None or (type(p[0]) is int and 0 <= p[0] < 500))
+            ]
+            if pieces:
+                blocks.append((x[0], x[1], pieces))
+        if not blocks or len(blocks) > MAX_LINES:
+            return fail(400, tr("Falta el texto.", "The text is missing."))
+        if not await run_in_threadpool(self.mind.reader):
+            return fail(
+                503, tr("Hace falta Hermes para reconocer a los personajes.", "Hermes is needed to recognise the characters.")
+            )
+        blocks.sort(key=lambda x: x[:2])
+        people = people_of(b.get("people"))
+        known = {}
+        for x in b["who"] if people and isinstance(b.get("who"), list) else []:
+            if isinstance(x, list) and len(x) == 3 and isinstance(x[2], list) and all(type(n) is int for n in [*x[:2], *x[2]]):
+                known[x[0], x[1]] = [n if -3 <= n < len(people) else -1 for n in x[2]]
+        teller = b.get("narrator")
+        work = Casting(
+            blocks,
+            str(b.get("title") or "")[:200],
+            str(b.get("author") or "")[:200],
+            self._place(b.get("at")),
+            people,
+            teller if people and type(teller) is int and 0 <= teller < len(people) else None,
+            known,
+        )
+        name = req.path_params["name"][:80]
         self.chores.add(self._owner(req), name, str(b.get("tag") or "")[:80], work, self._rev(b.get("rev")))
         return Json({"total": work.total})
 

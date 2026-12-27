@@ -36,7 +36,7 @@ class Batch:
     engine: str
     voice: dict
     lang: str
-    lines: list[tuple[str, str, float]]
+    lines: list[tuple[str, str, float, dict | None]]  # con su voz, si es la de un personaje
     dir: Path
     made: list[tuple[int, float]] = field(default_factory=list)  # tamaño y segundos de cada frase; 0 si no se ha podido
     taken: int = 0
@@ -61,7 +61,14 @@ class Batches:
         self.thread: threading.Thread | None = None
 
     def add(
-        self, owner: str, name: str, tag: str, engine: str, voice: dict, lang: str, lines: list[tuple[str, str, float]]
+        self,
+        owner: str,
+        name: str,
+        tag: str,
+        engine: str,
+        voice: dict,
+        lang: str,
+        lines: list[tuple[str, str, float, dict | None]],
     ) -> Batch:
         self.drop(owner, name)
         b = Batch(owner, tag, engine, voice, lang, lines, self.root / secrets.token_hex(8))
@@ -189,15 +196,16 @@ class Batches:
                 self._polite(b)
                 # Unas cuantas por delante, para que la tarjeta no pare mientras se comprime la anterior.
                 while len(asked) < AHEAD and following < len(b.lines):
-                    asked.append(ask(self.manager, b.lines[following][1], b.engine, b.voice, b.lang, BEHIND))
+                    _, text, _, voice = b.lines[following]
+                    asked.append(ask(self.manager, text, b.engine, voice or b.voice, b.lang, BEHIND))
                     following += 1
                 i = len(b.made)
-                _, text, pause = b.lines[i]
+                _, text, pause, voice = b.lines[i]
                 jobs = asked[0]
                 if not self._wait(b, jobs):
                     return
                 if any(j.error for j in jobs):
-                    asked[0] = jobs = ask(self.manager, text, b.engine, b.voice, b.lang, BEHIND)
+                    asked[0] = jobs = ask(self.manager, text, b.engine, voice or b.voice, b.lang, BEHIND)
                     if not self._wait(b, jobs):
                         return
                 asked.popleft()

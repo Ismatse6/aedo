@@ -1,4 +1,5 @@
-import { getContent, getTexts, putTexts, type Translated } from './db';
+import { castKey, changed, dress } from './cast';
+import { getCast, getContent, getTexts, putTexts, type Translated } from './db';
 import { t } from './i18n';
 import { baseLang } from './lang';
 import { segmentAt, segmentBlocks } from './segment';
@@ -47,12 +48,15 @@ export function merge(c: DocContent, texts: Translated[]): DocContent {
 /** The text of a document as it is shown. */
 export async function contentOf(d: DocMeta): Promise<DocContent | undefined> {
   const c = await getContent(d.id);
-  if (!c || !isTurned(d)) return c;
+  if (!c) return c;
+  const to = shownIn(d);
   // What arrives while it is being read from the disk would be missed.
   for (;;) {
-    const last = arrived.get();
-    const texts = await getTexts(d.id, d.tongue!.to);
-    if (arrived.get() === last) return merge(c, texts);
+    const [last, before] = [arrived.get(), changed.get()];
+    const [texts, cast] = await Promise.all([to ? getTexts(d.id, to) : undefined, getCast(castKey(d.id, to))]);
+    if (arrived.get() !== last || changed.get() !== before) continue;
+    const shown = texts ? merge(c, texts) : c;
+    return cast?.on ? dress(shown, cast) : shown;
   }
 }
 
@@ -227,7 +231,7 @@ export function abandon(id: string) {
     }
 }
 
-const pause = (ms: number, signal: AbortSignal) =>
+export const pause = (ms: number, signal: AbortSignal) =>
   new Promise<void>((done) => {
     const end = () => {
       clearTimeout(timer);

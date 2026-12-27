@@ -1,4 +1,6 @@
-import { clip, clipKey, isSaved } from './clips';
+import { castKey, change, fill, voiceBy } from './cast';
+import { analyse, casting, unfinished } from './casting';
+import { clip, clipKey, hash, isSaved } from './clips';
 import { clearAudio, clipKeys, dropClips, getClip, putClip, putClips, type AudioClip } from './db';
 import { update } from './enrich';
 import { t } from './i18n';
@@ -25,7 +27,7 @@ export interface Job {
   /** From 0 to 1. */
   p: number;
   /** Waiting: the server does not answer, or another download goes first. */
-  state: 'making' | 'queued' | 'waiting' | 'translating';
+  state: 'making' | 'queued' | 'waiting' | 'translating' | 'casting';
   /** Seconds until it ends, once there is a way to know. */
   left?: number;
 }
@@ -48,6 +50,8 @@ interface Line {
   text: string;
   pause: number;
   chapter: number;
+  /** That of the character who says it, or that of the narrator. */
+  voice: VoiceRef;
 }
 
 const docOf = (id: string) => library.get().docs.find((d) => d.id === id);
@@ -66,9 +70,9 @@ function lines(d: DocMeta, c: DocContent, voice: VoiceRef, parts?: Saved['parts'
     if (!part) return [];
     const segs = segmentBlocks(ch.blocks, d.lang);
     return segs
-      .map((s, i) => ({ text: spoken(s, { skipCitations, skipUrls, skipParens }), pause: rest(segs, i, ch.blocks), chapter, i }))
+      .map((s, i) => ({ text: spoken(s, { skipCitations, skipUrls, skipParens }), pause: rest(segs, i, ch.blocks), chapter, i, voice: voiceBy(c.cast, s, voice) }))
       .filter((l) => l.text && l.i >= part[0] && l.i < part[1])
-      .map((l) => ({ text: l.text, pause: l.pause, chapter, key: clipKey(d.id, voice, l.text, l.pause, shownIn(d)) }));
+      .map((l) => ({ text: l.text, pause: l.pause, chapter, voice: l.voice, key: clipKey(d.id, l.voice, l.text, l.pause, shownIn(d)) }));
   });
 }
 
@@ -295,6 +299,9 @@ async function attempt(d: DocMeta): Promise<boolean> {
     if (!server) throw new ServerError('failed', t('voiceGone', { v: before.voice.name }));
     if (before.to && !(await isWhole(id, before.to))) await translateFirst(d, before.to, ctl.signal);
     if (ctl.signal.aborted) return true;
+    if (await unfinished(id, before.to)) await castFirst(d, before.to, ctl.signal);
+    if (ctl.signal.aborted) return true;
+    await change(castKey(id, before.to), (c) => c && fill(c, before.voice, status.get().cast));
     const face = before.blocks && (await faceIn(d, before.to));
     if (face) await update(id, (x) => ({ saved: x.saved?.blocks && { ...x.saved, parts: toParts(x.saved.blocks, face.d, face.c), blocks: undefined } }));
     if (ctl.signal.aborted) return true;
@@ -337,6 +344,34 @@ async function translateFirst(d: DocMeta, to: string, signal: AbortSignal) {
   }
   if (signal.aborted) return;
   setJob(d.id, { state: 'making', p: 0 });
+}
+
+/** Who says each thing has to be known before it is said. If it cannot be, the narrator says it. */
+async function castFirst(d: DocMeta, to: string | undefined, signal: AbortSignal) {
+  const say = () => {
+    const { key, done, total, state } = casting.get();
+    if (key === castKey(d.id, to)) setJob(d.id, { state: state === 'off' ? 'waiting' : 'casting', p: total ? done / total : 0, left: undefined });
+  };
+  const off = casting.subscribe(say);
+  setJob(d.id, { state: 'casting', p: 0, left: undefined });
+  try {
+    await Promise.race([analyse(d.id, to).catch(() => {}), new Promise<void>((done) => signal.addEventListener('abort', () => done()))]);
+  } finally {
+    off();
+  }
+  if (!signal.aborted) setJob(d.id, { state: 'making', p: 0 });
+}
+
+/** Something changes the sentences of a document, or the voices that say them: its download goes after them. */
+export async function follows(id: string, to: string | undefined, how: () => Promise<unknown>) {
+  const d = docOf(id);
+  if (!d?.saved || d.saved.to !== to) return void (await how());
+  const face = d.saved.blocks ? null : await faceIn(d, to);
+  const blocks = d.saved.blocks ?? (face ? toBlocks(d.saved.parts, face.d, face.c) : undefined);
+  await how();
+  await update(id, (x) => ({ saved: x.saved && { ...x.saved, blocks, done: undefined, why: undefined, detail: undefined } }));
+  if (now?.id === id) now.ctl.abort();
+  void resume();
 }
 
 /** Everything the card asks for that is not here yet. */
@@ -392,16 +427,17 @@ async function fetchAll(id: string, server: ServerConfig, voice: VoiceRef, signa
       for (const x of clips) kept.add(x.key);
       await count({ seconds: clips.reduce((n, x) => n + x.duration, 0), size: clips.reduce((n, x) => n + x.size, 0) });
     };
-    if (server.kind === 'aedo' && status.get().info?.batch) await viaBatch(id, server, voice, lang, missing, bad, store, progress, signal);
-    else await oneByOne(id, voice, lang, missing, bad, store, progress, signal);
+    if (server.kind === 'aedo' && status.get().info?.batch) await viaBatch(id, server, voice, lang, c.cast ? hash(wanted.map((l) => l.key).join()) : '', missing, bad, store, progress, signal);
+    else await oneByOne(id, lang, missing, bad, store, progress, signal);
   }
 }
 
 type Store_ = (clips: AudioClip[]) => Promise<void>;
 
 /** The server makes all of it on its own, and here it is only collected. */
-async function viaBatch(id: string, server: ServerConfig, voice: VoiceRef, lang: string, missing: Line[], bad: Set<string>, store: Store_, progress: (left?: number) => void, signal: AbortSignal) {
-  const mark = `${voice.engine}|${voice.id}|${lang}`;
+async function viaBatch(id: string, server: ServerConfig, voice: VoiceRef, lang: string, stamp: string, missing: Line[], bad: Set<string>, store: Store_, progress: (left?: number) => void, signal: AbortSignal) {
+  // With several voices, an order for other ones is another order.
+  const mark = `${voice.engine}|${voice.id}|${lang}${stamp && `|${stamp}`}`;
   const wanted = new Map(missing.map((l) => [l.key, l]));
   let at = 0;
   let ordered = 0;
@@ -411,7 +447,7 @@ async function viaBatch(id: string, server: ServerConfig, voice: VoiceRef, lang:
     if (!b || b.tag !== mark) {
       // It never knew of it, or it was restarted: the text is not kept there.
       if (++ordered > 3) throw new ServerError('unreachable');
-      await orderBatch(server, id, { tag: mark, engine: voice.engine, voice: voice.id, lang, lines: missing.filter((l) => wanted.has(l.key)).map((l) => [l.key, l.text, l.pause]) }, signal);
+      await orderBatch(server, id, { tag: mark, engine: voice.engine, voice: voice.id, lang, lines: missing.filter((l) => wanted.has(l.key)).map((l) => (l.voice.id === voice.id ? [l.key, l.text, l.pause] : [l.key, l.text, l.pause, l.voice.id])) }, signal);
       at = 0;
       first = null;
       continue;
@@ -448,13 +484,13 @@ async function viaBatch(id: string, server: ServerConfig, voice: VoiceRef, lang:
 }
 
 /** With other servers, or an older one, the phone has to ask for each sentence and stay awake. */
-async function oneByOne(id: string, voice: VoiceRef, lang: string, missing: Line[], bad: Set<string>, store: Store_, progress: (left?: number) => void, signal: AbortSignal) {
+async function oneByOne(id: string, lang: string, missing: Line[], bad: Set<string>, store: Store_, progress: (left?: number) => void, signal: AbortSignal) {
   let next = 0;
   let done = 0;
   const since = Date.now();
   const worker = async () => {
     while (next < missing.length && !signal.aborted) {
-      const { key, text, pause } = missing[next++];
+      const { key, text, pause, voice } = missing[next++];
       for (let attempt = 0; ; attempt++) {
         try {
           const c = await clip({ doc: id, voice, text, pause, lang, to: docOf(id)?.saved?.to, priority: 50, keep: true, signal });
@@ -489,7 +525,7 @@ export async function exportMp3(id: string) {
   const titles = content.chapters.map((ch) => ch.title);
   let missing = 0;
   for (const l of list)
-    if (!(await isSaved(id, voice, l.text, l.pause, shownIn(d))) && ++missing > tolerated(list.length)) {
+    if (!(await isSaved(id, l.voice, l.text, l.pause, shownIn(d))) && ++missing > tolerated(list.length)) {
       return toast(t('exportNeeds'), 'info', { label: t('downloadAudio'), run: () => void downloadAll(id) });
     }
   const parts: BlobPart[] = [];

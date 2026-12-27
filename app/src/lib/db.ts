@@ -1,6 +1,6 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import { Store } from './store';
-import type { DocContent, DocMeta, Note } from './types';
+import type { Cast, DocContent, DocMeta, Note } from './types';
 
 export interface AudioClip {
   key: string;
@@ -34,11 +34,12 @@ interface Schema extends DBSchema {
   audio: { key: string; value: AudioClip; indexes: { doc: string; usedAt: number; use: [number, number, number] } };
   notes: { key: string; value: Note };
   texts: { key: string; value: Translated; indexes: { doc: string } };
+  casts: { key: string; value: Cast; indexes: { doc: string } };
 }
 
 let db: Promise<IDBPDatabase<Schema>> | undefined;
 const open = () =>
-  (db ??= openDB<Schema>('aedo', 4, {
+  (db ??= openDB<Schema>('aedo', 5, {
     upgrade(d, from, _to, tx) {
       if (from < 1) {
         d.createObjectStore('docs', { keyPath: 'id' });
@@ -53,6 +54,7 @@ const open = () =>
       if (from < 2) tx.objectStore('audio').createIndex('use', ['keep', 'usedAt', 'size']);
       if (from < 3) d.createObjectStore('notes', { keyPath: 'id' });
       if (from < 4) d.createObjectStore('texts', { keyPath: 'key' }).createIndex('doc', 'doc');
+      if (from < 5) d.createObjectStore('casts', { keyPath: 'key' }).createIndex('doc', 'doc');
     },
     // A newer version in another tab needs this one to let go.
     blocking() {
@@ -90,6 +92,20 @@ export async function putTexts(doc: string, to: string, list: [number, number, s
 export const allTexts = async (doc: string) => (await open()).getAllFromIndex('texts', 'doc', doc);
 export async function restoreTexts(list: Translated[]) {
   const tx = (await open()).transaction('texts', 'readwrite');
+  await Promise.all([...list.map((x) => tx.store.put(x)), tx.done]);
+}
+
+export const getCast = async (key: string) => (await open()).get('casts', key);
+/** False when the document is no longer here. */
+export async function putCast(c: Cast): Promise<boolean> {
+  const tx = (await open()).transaction(['docs', 'casts'], 'readwrite');
+  if (!(await tx.objectStore('docs').getKey(c.doc))) return false;
+  await Promise.all([tx.objectStore('casts').put(c), tx.done]);
+  return true;
+}
+export const allCasts = async (doc: string) => (await open()).getAllFromIndex('casts', 'doc', doc);
+export async function restoreCasts(list: Cast[]) {
+  const tx = (await open()).transaction('casts', 'readwrite');
   await Promise.all([...list.map((x) => tx.store.put(x)), tx.done]);
 }
 
@@ -138,8 +154,8 @@ export const dropFile = async (id: string) => (await open()).delete('files', id)
 
 export async function deleteDoc(id: string) {
   const d = await open();
-  const tx = d.transaction(['docs', 'content', 'files', 'covers', 'audio', 'texts'], 'readwrite');
-  const [keys, texts] = await Promise.all([tx.objectStore('audio').index('doc').getAllKeys(id), tx.objectStore('texts').index('doc').getAllKeys(id)]);
+  const tx = d.transaction(['docs', 'content', 'files', 'covers', 'audio', 'texts', 'casts'], 'readwrite');
+  const [keys, texts, casts] = await Promise.all([tx.objectStore('audio').index('doc').getAllKeys(id), tx.objectStore('texts').index('doc').getAllKeys(id), tx.objectStore('casts').index('doc').getAllKeys(id)]);
   await Promise.all([
     tx.objectStore('docs').delete(id),
     tx.objectStore('content').delete(id),
@@ -147,6 +163,7 @@ export async function deleteDoc(id: string) {
     tx.objectStore('covers').delete(id),
     ...keys.map((k) => tx.objectStore('audio').delete(k)),
     ...texts.map((k) => tx.objectStore('texts').delete(k)),
+    ...casts.map((k) => tx.objectStore('casts').delete(k)),
     tx.done,
   ]);
 }
