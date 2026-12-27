@@ -247,12 +247,19 @@ function Text({ hits, now, follow, setFollow, onPick }: { hits: Hit[]; now: numb
     };
   }, [written, chapter, segments]);
 
+  // The text may change around what is selected, when a translation or the characters arrive.
+  const shown = useRef(content!);
+  useEffect(() => {
+    if (shown.current === content) return;
+    shown.current = content!;
+    if (sheet.current) onPick(selected(sheet.current, chapter, content!));
+  }, [content, chapter, onPick]);
   useEffect(() => {
     let wait: ReturnType<typeof setTimeout>;
     const look = () => {
       clearTimeout(wait);
       // While the handles are being dragged it changes with every letter.
-      wait = setTimeout(() => sheet.current && onPick(selected(sheet.current, chapter, content!)), 200);
+      wait = setTimeout(() => sheet.current && onPick(selected(sheet.current, chapter, shown.current)), 200);
     };
     document.addEventListener('selectionchange', look);
     return () => {
@@ -260,7 +267,7 @@ function Text({ hits, now, follow, setFollow, onPick }: { hits: Hit[]; now: numb
       document.removeEventListener('selectionchange', look);
       onPick(null);
     };
-  }, [chapter, content, onPick]);
+  }, [chapter, onPick]);
 
   const scrollTo = useCallback((el: Element | null | undefined, smooth: boolean, force: boolean) => {
     const b = box.current;

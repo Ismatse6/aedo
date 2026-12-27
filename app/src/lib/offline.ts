@@ -14,7 +14,7 @@ import { collectBatch, dropBatch, orderBatch, ServerError } from './server';
 import { settings } from './settings';
 import { refreshServer, resolveVoice, sameVoice, serverOf, status } from './speech';
 import { Store } from './store';
-import { contentOf, faceOf, follow, isWhole, seat, shownIn, translating, turned, unfollow } from './tongue';
+import { aborted, contentOf, faceOf, follow, isWhole, seat, shownIn, translating, turned, unfollow } from './tongue';
 import type { Block, DocContent, DocMeta, Saved, ServerConfig, VoiceRef } from './types';
 
 /**
@@ -149,10 +149,23 @@ export function voiceFor(d: DocMeta): VoiceRef | null {
 
 // Asking for it, and stopping it
 
+const turns = new Map<string, Promise<unknown>>();
+/** What a card asks for is looked at and changed by one at a time: between both there is a wait for the text. */
+function alone<T>(id: string, how: () => Promise<T>): Promise<T> {
+  const next = (turns.get(id) ?? Promise.resolve()).then(how, how);
+  const end = next.then(() => {}, () => {}).then(() => void (turns.get(id) === end && turns.delete(id)));
+  turns.set(id, end);
+  return next;
+}
+
 /** `seen`: the text on which the parts were chosen, if it was still being translated. */
-export async function download(id: string, parts: Saved['parts'], voice: VoiceRef, seen?: DocContent) {
+export const download = (id: string, parts: Saved['parts'], voice: VoiceRef, seen?: DocContent) => alone(id, () => order(id, parts, voice, seen));
+
+async function order(id: string, parts: Saved['parts'], voice: VoiceRef, seen?: DocContent) {
   const d = docOf(id);
   const to = d && shownIn(d);
+  // Before reading it: the last paragraph may arrive in between.
+  const settled = !to || (await isWhole(id, to));
   const face = d && (await faceIn(d, to));
   if (!d || !face) return;
   // The browser may otherwise throw it away when the phone runs out of room.
@@ -162,7 +175,6 @@ export async function download(id: string, parts: Saved['parts'], voice: VoiceRe
   if (d.saved && !old) forget(id);
   // Asked for more while it was at it: it starts over, knowing everything it has to bring.
   else if (now?.id === id) now.ctl.abort();
-  const settled = !to || (await isWhole(id, to));
   // Chosen on a text whose sentences are no longer these: it was being translated, or its characters were not known.
   const other = !!seen && Object.keys(parts).some((k) => !alike(seen.chapters[Number(k)]?.blocks ?? [], face.c.chapters[Number(k)]?.blocks ?? [], face.d.lang));
   const asked = toBlocks(parts, face.d, other ? seen! : face.c);
@@ -170,8 +182,8 @@ export async function download(id: string, parts: Saved['parts'], voice: VoiceRe
   const fresh = other ? toParts(asked, face.d, face.c) : parts;
   const all = blocks ? toParts(blocks, face.d, face.c) : old ? join(old.blocks ? toParts(old.blocks, face.d, face.c) : old.parts, fresh) : fresh;
   const total = lines(face.d, face.c, voice, all).length;
-  // The document keeps this voice: another one would not find its audio.
-  await update(id, (x) => ({ ...(to ? { tongue: { ...x.tongue!, voice } } : { voice }), saved: { to, blocks, voices: old?.voices, voice, parts: all, total, have: old?.have ?? 0, seconds: old?.seconds ?? 0, size: old?.size ?? 0, at: old && !old.done ? old.at : Date.now() } }));
+  // What another voice left here takes up room until this one is whole. The document keeps this voice: another one would not find its audio.
+  await update(id, (x) => ({ ...(to ? { tongue: { ...x.tongue!, voice } } : { voice }), saved: { to, blocks, voices: old?.voices, voice, parts: all, total, have: old?.have ?? 0, seconds: x.saved?.seconds ?? 0, size: x.saved?.size ?? 0, at: old && !old.done ? old.at : Date.now() } }));
   void resume();
 }
 
@@ -189,13 +201,17 @@ export async function retry(id: string) {
 }
 
 /** What is already here stays. */
-export async function stopDownload(id: string) {
+export function stopDownload(id: string) {
+  forget(id);
+  return alone(id, () => stopped(id));
+}
+async function stopped(id: string) {
   const d = docOf(id);
   if (!d?.saved) return;
   forget(id);
   if (!d.saved.have) return removeDownload(id);
-  const stopped = update(id, (x) => ({ saved: x.saved && { ...x.saved, why: undefined, detail: undefined, done: true } }));
-  const [face] = await Promise.all([faceIn(d, d.saved.to), stopped]);
+  const noted = update(id, (x) => ({ saved: x.saved && { ...x.saved, why: undefined, detail: undefined, done: true } }));
+  const [face] = await Promise.all([faceIn(d, d.saved.to), noted]);
   const { kept } = await clipKeys(id);
   const parts: Saved['parts'] = {};
   // The card says what there is, not what was wanted.
@@ -313,8 +329,10 @@ async function attempt(d: DocMeta): Promise<boolean> {
     /** Another download may have taken its place while something was being waited for. */
     const mine = (how: (s: Saved) => Partial<Saved>) => update(id, (x) => (!ctl.signal.aborted && x.saved && x.saved.to === before.to && sameVoice(x.saved.voice, before.voice) ? { saved: { ...x.saved, ...how(x.saved) } } : {}));
     if (cast) await mine((s) => ({ voices: s.voices ?? cast.voices[before.voice.engine] }));
-    const face = before.blocks && (await faceIn(d, before.to));
-    if (face) await mine((s) => (s.blocks ? { parts: toParts(s.blocks, face.d, face.c), blocks: undefined } : {}));
+    await alone(id, async () => {
+      const face = before.blocks && !ctl.signal.aborted && (await faceIn(d, before.to));
+      if (face) await mine((s) => (s.blocks ? { parts: toParts(s.blocks, face.d, face.c), blocks: undefined } : {}));
+    });
     if (ctl.signal.aborted) return true;
     await fetchAll(id, server, { ...before.voice, source: server.id }, ctl.signal);
     if (ctl.signal.aborted) return true;
@@ -348,7 +366,7 @@ async function translateFirst(d: DocMeta, to: string, signal: AbortSignal) {
   const off = translating.subscribe(say);
   setJob(d.id, { state: 'translating', p: 0, left: undefined });
   try {
-    await Promise.race([follow(d, to, [d.position.chapter, 0], 'save'), new Promise<void>((done) => signal.addEventListener('abort', () => done()))]);
+    await Promise.race([follow(d, to, [d.position.chapter, 0], 'save'), aborted(signal)]);
   } finally {
     off();
     unfollow(d.id, to, 'save');
@@ -366,7 +384,7 @@ async function castFirst(d: DocMeta, to: string | undefined, signal: AbortSignal
   const off = casting.subscribe(say);
   setJob(d.id, { state: 'casting', p: 0, left: undefined });
   try {
-    await Promise.race([analyseIn(d.id, to), new Promise<void>((done) => signal.addEventListener('abort', () => done()))]);
+    await Promise.race([analyseIn(d.id, to), aborted(signal)]);
   } finally {
     off();
   }
@@ -374,12 +392,19 @@ async function castFirst(d: DocMeta, to: string | undefined, signal: AbortSignal
 }
 
 /** Something changes the sentences of a document, or the voices that say them: its download goes after them. */
-export async function follows(id: string, to: string | undefined, how: () => Promise<unknown>) {
+export const follows = (id: string, to: string | undefined, how: () => Promise<unknown>) => alone(id, () => after(id, to, how));
+
+async function after(id: string, to: string | undefined, how: () => Promise<unknown>) {
   const d = docOf(id);
   if (!d?.saved || d.saved.to !== to) return void (await how());
   const face = d.saved.blocks ? null : await faceIn(d, to);
   const blocks = d.saved.blocks ?? (face ? toBlocks(d.saved.parts, face.d, face.c) : undefined);
   await how();
+  // Often nothing of what it says changes: it is not made again, nor looked at.
+  const x = docOf(id);
+  const next = face && x?.saved?.done ? await faceIn(x, to) : null;
+  const says = (f: { d: DocMeta; c: DocContent }, voices: Saved['voices']) => lines({ ...f.d, saved: { ...d.saved!, voices } }, f.c, d.saved!.voice).map((l) => l.key).join();
+  if (face && next && says(face, d.saved.voices) === says(next, undefined)) return;
   await update(id, (x) => ({ saved: x.saved && { ...x.saved, blocks, voices: undefined, done: undefined, why: undefined, detail: undefined } }));
   if (now?.id === id) now.ctl.abort();
   void resume();

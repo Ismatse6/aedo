@@ -56,8 +56,13 @@ function byDash(text: string, marks: number[]): Piece[] {
   return out;
 }
 
-/** «dijo Ana», «se preguntó», and not «la de antes»: what the narrator says in the middle of a quotation. */
-const REMARK = /\s*[—–]\s?(?:(?:se|le|les|me|nos)\s)?\p{L}+(?:ó|ía|aba|jo|uso|izo|aron|ieron|ice|ta)(?=[\s,.:;—–])[^—–]*(?:[—–][.,;:…!?]*|(?=[»”"]$))/gu;
+/** The verbs with which someone is said to speak, by how they begin. */
+const SAYS = '(?:dij|dic|dec|pregunt|respond|contest|replic|repus|exclam|grit|murmur|susurr|añad|repit|repet|insist|orden|pid|ped|suplic|explic|coment|observ|adv[ie]rt|interrump|mascull|balbuc|solloz|r[ou]e?g|afirm|asegur|n[ie]+g|continu|pros[ei]gu|concluy|inquir|agreg|apunt|señal|protest|suspir|anunci|prop[ou]n|admit|reconoc|conf[ie]+s|bram|terci|objet|record|p[ie]+ns)';
+const PRONOUN = '(?:(?:me|te|se|le|les|nos|lo|la) ){0,2}';
+/** «dijo Ana», «se preguntó», «responde ella», and neither «la de antes» nor a name: what the narrator says in the middle of a quotation. */
+const REMARK = new RegExp(`\\s*[—–]\\s?${PRONOUN}(?:${SAYS}\\p{Ll}*|\\p{Ll}+(?:ó|ía|aba|jo|uso|izo|aron|ieron))(?=[\\s,.:;—–])[^—–]*(?:[—–][.,;:…!?]*|(?=[»”"]$))`, 'gu');
+/** What comes after a quotation says who has spoken: «Sí», respondió Ana. */
+const TOLD = new RegExp(`^\\s*[,.]?\\s*[—–]?\\s*${PRONOUN}${SAYS}\\p{Ll}*(?![\\p{L}])`, 'u');
 
 /** A quotation, without the remarks in it. */
 function quoted(text: string, from: number, to: number, turn: number): Piece[] {
@@ -89,7 +94,9 @@ function byQuotes(text: string): Piece[] {
     const after = text.slice(end + 1);
     const colon = /:\s*$/.test(before);
     const said = STARTS.test(inside) && (/[.,!?…;:]\s*$/.test(inside) || /^\s*[,.]?\s*\p{Ll}/u.test(after) || /^[.;:!?…]/.test(after) || colon || !before.trim()) && (/[:,.!?…]\s*$/.test(before) || !before.trim()) && (colon || inside.trim().split(/\s+/).length > 1);
-    if (said || (!before.trim() && /[!?.…,]\s*$/.test(inside))) {
+    // «Ven aquí», dijo Ana, «que es tarde».
+    const goesOn = turn >= 0 && /,\s*$/.test(before) && TOLD.test(text.slice(last, next.i));
+    if (said || goesOn || (STARTS.test(inside) && TOLD.test(after) && (!before.trim() || /[:,.!?…]\s*$/.test(before))) || (!before.trim() && /[!?.…,]\s*$/.test(inside))) {
       if (next.i > last) out.push({ from: last, to: next.i });
       // After a full stop or a colon it may be someone else. If it is not, nothing is lost by asking twice.
       if (turn < 0 || /[.!?…:]\s*$/.test(text.slice(last, next.i))) turn++;

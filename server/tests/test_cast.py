@@ -139,7 +139,7 @@ def test_only_hermes_recognises_characters(linked, talker):  # noqa: F811
 
 
 @pytest.mark.parametrize(
-    "blocks", [None, "hola", [[0, 0, "texto"]], [[0, 0, [["0", "a"]]]], [[0, 0, [[-1, "a"]]]], [[True, 0, [[0, "a"]]]]]
+    "blocks", [None, "hola", [[0, 0, "texto"]], [[0, 0, [["0", "a"]]]], [[0, 0, [[-1, "a"]]]], [[True, 0, [[0, "a"]]]], [[0, 0, [[0, "a"], [400, "b"]]]]]
 )
 def test_strange_novels_are_refused(able, blocks):  # noqa: F811
     assert able[0].post("/api/text/n", json={"kind": "cast", "blocks": blocks}).status_code == 400
@@ -172,6 +172,35 @@ def test_a_card_cut_short_is_completed_with_what_was_read(field):
     k.found = [ANA]
     [p], _ = k._settle(Half(), None)
     assert p["name"] == "Ana" and p["gender"] == "f" and p["age"] in (1, 2)
+
+
+def test_the_one_who_tells_it_is_known_although_only_named_once():
+    k = Casting([tuple(x) for x in NOVEL], "", "")
+    k.views.update({"?": 2, "Anita": 1})
+    assert k._teller([{"id": 0, "name": "Ana", "others": ["Anita"]}]) == 0
+    k.views.update({"": 3})
+    assert k._teller([{"id": 0, "name": "Ana", "others": ["Anita"]}]) is None
+
+
+class Short:
+    """Se queda sin sitio antes de acabar las primeras veces."""
+
+    def __init__(self, times):
+        self.times, self.asked = times, []
+
+    def chat(self, spec, text, schema=None, most=0, probs=False):
+        self.asked.append(most)
+        keys = schema["required"][: 1 if len(self.asked) <= self.times else None]
+        return json.dumps(dict.fromkeys(keys, "Otro hombre")), []
+
+
+def test_a_speech_nobody_answered_for_is_asked_again():
+    k = Casting([(0, 0, [(0, "—Hola. "), (1, "—Adiós.")])], "", "", people=people_of([{"name": "Ana"}]))
+    m = Short(1)
+    assert k._share(m, None, [0]) == [["who", 0, 0, [[MAN, 0], [MAN, 0]]]]
+    assert m.asked[1] > m.asked[0]
+    with pytest.raises(EngineError):
+        k._share(Short(2), None, [0])
 
 
 def test_the_scene_being_read_goes_first():

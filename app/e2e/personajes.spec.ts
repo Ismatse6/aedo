@@ -208,6 +208,54 @@ test('cambiar de narrador no estropea lo descargado', async ({ page }) => {
   expect(f.spoken).toEqual([]);
 });
 
+test('lo ya descargado con una sola voz se sigue oyendo hasta que se sabe todo', async ({ page }) => {
+  const f = await start(page, { turned: 1, turnDelay: 1500, seconds: 30 });
+  const down = await download(page);
+  await expect(down.getByRole('status')).toHaveText('Descargado', { timeout: 15000 });
+  await close(page);
+  await menu(page, 'Analizar personajes');
+  await sheet(page).getByRole('button', { name: 'Analizar personajes' }).click();
+  await expect(sheet(page)).toContainText('Se usarán en cuanto termine el análisis');
+  await close(page);
+  f.spoken.length = 0;
+  f.down = true;
+  await page.locator('.s', { hasText: 'El camino estaba cortado' }).click();
+  await expect(page.locator('.s.on')).toHaveText('—El camino estaba cortado —contestó Tomás.');
+  await page.waitForTimeout(700);
+  await expect(page.getByRole('button', { name: 'Pausar' })).toBeVisible();
+  await expect(page.locator('.player')).not.toContainText('Voz de reserva');
+  expect(f.spoken).toEqual([]);
+  f.down = false;
+  await page.reload();
+  await expect(page.locator('.s', { hasText: 'El camino estaba cortado' }).first()).toHaveText('—El camino estaba cortado', { timeout: 25000 });
+});
+
+test('una corrección mientras llega el audio se oye ya con la voz nueva', async ({ page }) => {
+  const f = await start(page, { seconds: 30 });
+  await analyse(page);
+  await close(page);
+  f.delay = 2500;
+  await page.locator('.s', { hasText: 'Alguien viene' }).click();
+  await page.locator('.pin.doubt').click();
+  await page.getByRole('dialog', { name: '¿Quién habla?' }).getByRole('button', { name: 'Marta', exact: true }).click();
+  await expect.poll(() => f.spoken.filter((x) => x.text.startsWith('Alguien viene')).at(-1)?.voice, { timeout: 8000 }).toBe('ef_dora~120');
+});
+
+test('si el libro no era en español, se quitan los personajes', async ({ page }) => {
+  await start(page);
+  await analyse(page);
+  await close(page);
+  await expect(page.locator('.doubt')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Aspecto' }).click();
+  await page.getByRole('combobox', { name: 'Idioma' }).selectOption('pt');
+  await close(page);
+  await expect(page.locator('.doubt')).toHaveCount(0);
+  await expect(page.locator('.s', { hasText: 'El camino estaba cortado' })).toHaveText('—El camino estaba cortado —contestó Tomás.');
+  await page.reload();
+  await expect(page.locator('.sheet .s').first()).toBeVisible();
+  await expect(page.locator('.doubt')).toHaveCount(0);
+});
+
 test('un análisis que espera a la traducción sigue después de cerrar la aplicación', async ({ page }) => {
   const f = await start(page, { turns: ['es', 'en'], turned: 1, turnDelay: 500 }, ['It was raining when they came to the harbour that night, and nobody was there to meet them.', '“I told you so,” said Marta. “Nobody will come tonight.”', 'The water was rising slowly over the old stone stairs of the pier.', 'She waited there until the lamp went out and the last boat had gone.', 'Nobody ever knew what she had been looking for in that harbour.'].join('\n\n'));
   await page.getByRole('button', { name: 'Traducir', exact: true }).click();

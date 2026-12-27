@@ -127,15 +127,24 @@ export function fill(cast: Cast, main: VoiceRef | null, all: Voice[] = []): Cast
 /** The voice the person gives to someone. */
 export const give = (cast: Cast, engine: string, who: number, id: string): Cast => ({ ...cast, voices: { ...cast.voices, [engine]: { ...cast.voices[engine], [who]: { id, own: true } } } });
 
-/** Another analysis numbers the characters in its own way: the same ones keep what the person decided. */
-export function renumber(old: Cast, people: Character[]): Pick<Cast, 'fixed' | 'voices'> {
+/**
+ * Another analysis numbers the characters in its own way: the same ones keep what the person decided. Whoever it has
+ * not found this time stays too, if the person had decided something about them.
+ */
+export function renumber(old: Cast, found: Character[]): Pick<Cast, 'people' | 'fixed' | 'voices'> {
+  const people = [...found];
   const to = new Map<number, number>([NARRATOR, MAN, WOMAN].map((n) => [n, n]));
   const names = (p: Character) => [p.name, ...p.others].map((x) => x.toLowerCase());
   for (const p of old.people) {
     const same = people.find((q) => q.name.toLowerCase() === p.name.toLowerCase()) ?? people.find((q) => names(q).some((n) => names(p).includes(n)));
     if (same && ![...to.values()].includes(same.id)) to.set(p.id, same.id);
+    else if (Object.values(old.fixed).includes(p.id) || Object.values(old.voices).some((by) => by[p.id]?.own)) {
+      to.set(p.id, people.length);
+      people.push({ ...p, id: people.length });
+    }
   }
   return {
+    people,
     fixed: Object.fromEntries(Object.entries(old.fixed).flatMap(([k, who]) => (to.has(who) ? [[k, to.get(who)!]] : []))),
     voices: Object.fromEntries(Object.entries(old.voices).map(([e, by]) => [e, Object.fromEntries(Object.entries(by).flatMap(([who, v]) => (v.own && to.has(Number(who)) ? [[to.get(Number(who))!, v]] : [])))])),
   };

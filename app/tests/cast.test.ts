@@ -23,7 +23,11 @@ test.each<[string, string[]]>([
   ['—¿Vienes? —preguntó Ana. —No —respondió Luis.', ['0:—¿Vienes?', 'N:—preguntó Ana.', '1:—No', 'N:—respondió Luis.']],
   ['—¿Vienes? —preguntó Ana —. Di algo.', ['0:—¿Vienes?', 'N:—preguntó Ana —.', '0:Di algo.']],
   ['«Ven aquí», dijo Ana. «No quiero», respondió Luis.', ['0:«Ven aquí»', 'N:, dijo Ana.', '1:«No quiero»', 'N:, respondió Luis.']],
-  ['«Ven aquí», dijo Ana, «que es tarde».', ['0:«Ven aquí»', 'N:, dijo Ana, «que es tarde».']],
+  ['«Ven aquí», dijo Ana, «que es tarde».', ['0:«Ven aquí»', 'N:, dijo Ana,', '0:«que es tarde»', 'N:.']],
+  ['«Sí», respondió Ana.', ['0:«Sí»', 'N:, respondió Ana.']],
+  ['«Vamos —responde Ana—. Es tarde».', ['0:«Vamos', 'N:—responde Ana—.', '0:Es tarde»', 'N:.']],
+  ['«Mi hermana —Marta— no vendrá».', ['0:«Mi hermana —Marta— no vendrá»', 'N:.']],
+  ['El «Sí» de Ana, que se decía a sí misma valiente, no se oyó.', ['N:El «Sí» de Ana, que se decía a sí misma valiente, no se oyó.']],
   ['Ana dijo: «Te quiero».', ['N:Ana dijo:', '0:«Te quiero»', 'N:.']],
   ['Ana dijo: «Ven».', ['N:Ana dijo:', '0:«Ven»', 'N:.']],
   ['«Me voy —dijo Ana—. No volveré».', ['0:«Me voy', 'N:—dijo Ana—.', '0:No volveré»', 'N:.']],
@@ -122,6 +126,16 @@ test('al volver a analizar, cada uno conserva lo que decidió la persona', () =>
   const { fixed, voices } = renumber(fill(old, main, VOICES), [someone(0, 'Anita', 'f', 1, ['Ana']), someone(1, 'Luis', 'm')]);
   expect(fixed).toEqual({ '0:3:0': 1, '0:2:0': MAN });
   expect(voices).toEqual({ q: { 0: { id: 'c', own: true } } });
+});
+
+test('a quien no aparece esta vez no se le quita lo que decidió la persona', () => {
+  const old = give(cast({ fixed: { '0:3:0': 1 } }), 'q', 1, 'c');
+  const { people, fixed, voices } = renumber(old, [someone(0, 'Petra', 'f'), someone(1, 'Luis', 'm')]);
+  expect(people.map((p) => [p.id, p.name])).toEqual([[0, 'Petra'], [1, 'Luis'], [2, 'Ana']]);
+  expect(fixed).toEqual({ '0:3:0': 2 });
+  expect(voices).toEqual({ q: { 2: { id: 'c', own: true } } });
+  // Of whom nothing was decided, nothing is kept.
+  expect(renumber(cast(), [someone(0, 'Petra', 'f')]).people).toHaveLength(1);
 });
 
 test('al servidor le llega separado lo que se dice de lo que se cuenta', () => {

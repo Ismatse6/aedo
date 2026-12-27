@@ -582,7 +582,9 @@ class Api:
                 and (p[0] is None or (type(p[0]) is int and 0 <= p[0] < 500))
             ]
             count += len(pieces)
-            if pieces:
+            # Los turnos van seguidos: cada hueco sería una respuesta que nadie ha pedido.
+            turns = list(dict.fromkeys(t for t, _ in pieces if t is not None))
+            if pieces and turns == list(range(len(turns))):
                 blocks[x[0], x[1]] = pieces
         if not blocks or count > MAX_LINES * 4:
             return fail(400, tr("Falta el texto.", "The text is missing."))
@@ -595,7 +597,7 @@ class Api:
         for x in b["who"] if people and isinstance(b.get("who"), list) else []:
             if isinstance(x, list) and len(x) == 3 and isinstance(x[2], list) and all(type(n) is int for n in [*x[:2], *x[2]]):
                 turns = {t for t, _ in blocks.get((x[0], x[1]), ()) if t is not None}
-                if turns and len(x[2]) == max(turns) + 1:
+                if turns and len(x[2]) == len(turns):
                     known[x[0], x[1]] = [n if -3 <= n < len(people) else -1 for n in x[2]]
         teller = b.get("narrator")
         work = await run_in_threadpool(

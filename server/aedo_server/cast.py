@@ -24,6 +24,7 @@ MOST = 60  # personajes que se tienen en cuenta
 SURE = 0.93  # por debajo, se dice que no está claro
 
 NARRATOR, MAN, WOMAN = -1, -2, -3
+NAMELESS = "?"  # alguien cuenta la historia en primera persona y ahí no se dice quién es
 OTHERS = {"Narrador": NARRATOR, "Otro hombre": MAN, "Otra mujer": WOMAN}
 AGES = ["niño", "joven", "adulto", "mayor"]
 
@@ -180,7 +181,7 @@ class Casting:
             "required": ["personajes", "primera_persona", "narrador"],
         }
         got = answer(mind.chat(spec, ask, schema=schema, most=2600)[0])
-        self.views[str(got.get("narrador") or "").strip() if got.get("primera_persona") else ""] += 1
+        self.views[(str(got.get("narrador") or "").strip() or NAMELESS) if got.get("primera_persona") else ""] += 1
         for p in got.get("personajes") or []:
             name = str(p.get("nombre") or "").strip()
             if name:
@@ -306,7 +307,7 @@ class Casting:
         if sum(first.values()) * 2 <= sum(self.views.values()):
             return None
         for name, _ in first.most_common():
-            for p in people:
+            for p in people if name != NAMELESS else ():
                 if any(plain(name) == plain(x) for x in (p["name"], *p["others"])):
                     return p["id"]
         return None
@@ -354,8 +355,14 @@ class Casting:
             "required": keys,
             "additionalProperties": False,
         }
-        said, tokens = mind.chat(spec, ask, schema=schema, most=100 + 22 * len(asked), probs=True)
-        got, sure = answer(said), certainty(tokens)
+        for room in (22, 60):
+            said, tokens = mind.chat(spec, ask, schema=schema, most=100 + room * len(asked), probs=True)
+            got, sure = answer(said), certainty(tokens)
+            if all(k in got for k in keys):
+                break
+        else:
+            # Sin contestar no es lo mismo que dudoso: así no se da por leído.
+            raise EngineError(tr("El modelo de lenguaje no ha sabido contestar.", "The language model could not answer."))
         ids = {n: i for i, n in names.items()} | OTHERS
         out: dict[int, list] = {}
         for k, (i, turn) in zip(keys, asked, strict=True):
@@ -406,7 +413,7 @@ class Casting:
 
 def people_of(raw) -> list[dict] | None:
     """Los personajes que la app ya tenía, para seguir por donde iba si el servidor se ha reiniciado."""
-    if not isinstance(raw, list) or not raw or len(raw) > MOST:
+    if not isinstance(raw, list) or not raw or len(raw) > MOST * 3:
         return None
     out = []
     for i, p in enumerate(raw):

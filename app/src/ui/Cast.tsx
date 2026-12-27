@@ -133,7 +133,8 @@ export function Characters({ d, onClose }: { d: DocMeta; onClose: () => void }) 
       )}
       {people.length > 0 && cast && (
         <>
-          <Switch label={t('castOn')} hint={t(teller ? 'castOnFirst' : 'castOnHint', { n: teller?.name ?? '' })} checked={cast.on} onChange={(on) => void castOn(d, on)} />
+          <Switch label={t('castOn')} hint={t(teller ? 'castOnFirst' : 'castOnHint', { n: teller?.name ?? '' })} checked={cast.on || !!cast.later} onChange={(on) => void castOn(d, on)} />
+          {cast.later && <p className="hint">{t('castLater')}</p>}
           {cast.on && main?.source === 'device' && <p className="hint">{t('castDevice')}</p>}
           <ul className="roles">
             {!teller && (

@@ -9,7 +9,7 @@ import { collectText, dropText, moveText, orderCast, ServerError, type CastItem,
 import { activeServer, settings } from './settings';
 import { refreshServer, status, voiceOf } from './speech';
 import { Store } from './store';
-import { faceOf, follow, isWhole, merge, pause, shownIn, translating, turned, unfollow } from './tongue';
+import { aborted, faceOf, follow, isWhole, merge, pause, shownIn, translating, turned, unfollow } from './tongue';
 import type { Cast, DocContent, DocMeta } from './types';
 
 /**
@@ -32,7 +32,7 @@ export const unfinished = async (id: string, to?: string) => {
 /** A download has to wait for it. Read with a single voice, there is no need. */
 export const awaited = async (id: string, to?: string) => {
   const c = await getCast(castKey(id, to));
-  return !!c && !c.done && !c.paused && (c.on || !c.people.length);
+  return !!c && !c.done && !c.paused && (c.on || !!c.later || !c.people.length);
 };
 
 /** The analysis of a document in the language it is shown in. */
@@ -57,7 +57,7 @@ export async function analyseIn(id: string, to: string | undefined, again = fals
 
 /** It goes on by itself if it was left halfway. */
 export async function goOn(d: DocMeta) {
-  if (await unfinished(d.id, shownIn(d))) await analyse(d).catch(() => {});
+  if (mayCast(faceOf(d).lang) && (await unfinished(d.id, shownIn(d)))) await analyse(d).catch(() => {});
 }
 
 function stop(key: string) {
@@ -133,13 +133,13 @@ async function run(d: DocMeta, to: string | undefined, key: string, job: { ctl: 
     const off = translating.subscribe(tell);
     say('translating');
     try {
-      await Promise.race([follow(d, to, job.at, 'cast'), new Promise<void>((done) => signal.addEventListener('abort', () => done()))]);
+      if (!signal.aborted) await Promise.race([follow(d, to, job.at, 'cast'), aborted(signal)]);
     } catch (e) {
       fail(e);
     } finally {
       off();
       // Nobody else may want all of it.
-      unfollow(d.id, to, 'cast');
+      if (!running.has(key) || running.get(key) === job) unfollow(d.id, to, 'cast');
     }
   }
   const own = await getContent(d.id);
@@ -204,7 +204,7 @@ async function run(d: DocMeta, to: string | undefined, key: string, job: { ctl: 
   const s = activeServer(settings.get());
   if (s?.kind === 'aedo') void dropText(s, name).catch(() => {});
   // What was downloaded before follows the voices it has now.
-  await follows(d.id, to, () => change(key, (c) => c && { ...c, done: true }));
+  await follows(d.id, to, () => change(key, (c) => c && { ...c, done: true, on: c.on || !!c.later, later: undefined }));
   say('idle');
   toast(t('castReady', { t: d.title }));
 }
@@ -215,13 +215,17 @@ function share(c: Cast, rows: CastItem[]): Cast {
   return { ...c, who };
 }
 
-/** The characters are known: from here on it is read with their voices. */
+/** The characters are known: from here on it is read with their voices. With all of it downloaded in a single one, when it is over. */
 async function meet(d: DocMeta, to: string | undefined, key: string, at: number, people: Cast['people'], narrator: number | null) {
-  const face = faceOf(turned(docOf(d.id) ?? d, to));
+  if (!people.length) throw new ServerError('failed', t('castNobody'));
+  const now = docOf(d.id) ?? d;
+  const face = faceOf(turned(now, to));
+  const kept = !!now.saved?.done && now.saved.to === to;
   const main = player.get().doc?.id === d.id && player.get().voice ? player.get().voice : voiceOf(face);
   await switching(d.id, to, () =>
     change(key, (old) => {
-      const cast: Cast = { key, doc: d.id, at, people, narrator, who: {}, fixed: {}, voices: {}, on: old?.people.length ? old.on : true, ...(old && renumber(old, people)) };
+      const first = !old?.people.length;
+      const cast: Cast = { key, doc: d.id, at, people, narrator, who: {}, fixed: {}, voices: {}, on: first ? !kept : old.on, later: first ? kept || undefined : old.later, ...(old && renumber(old, people)) };
       return fill(cast, main, status.get().cast);
     }),
   );
@@ -234,7 +238,7 @@ const switching = (id: string, to: string | undefined, how: () => Promise<unknow
 
 export const castOn = (d: DocMeta, on: boolean) => {
   const to = shownIn(d);
-  return switching(d.id, to, () => change(castKey(d.id, to), (c) => c && { ...c, on }));
+  return switching(d.id, to, () => change(castKey(d.id, to), (c) => c && { ...c, on, later: undefined }));
 };
 export const giveVoice = (d: DocMeta, engine: string, who: number, id: string) => follows(d.id, shownIn(d), () => change(castKey(d.id, shownIn(d)), (c) => c && give(c, engine, who, id)));
 export const fixTurn = (d: DocMeta, at: { chapter: number; block: number; turn: number }, who: number) =>

@@ -67,6 +67,8 @@ export interface Cast {
   voices: Record<string, Record<string, { id: string; own?: boolean }>>;
   /** It is read with these voices. */
   on: boolean;
+  /** It will be when all of it is known: until then, what was downloaded goes on being of use. */
+  later?: boolean;
   /** All of it has been analysed. If not, the person may have stopped it. */
   done?: boolean;
   paused?: boolean;

@@ -1,5 +1,5 @@
 import { clip, isSaved } from './clips';
-import { castKey, change, changed, dress, fill, give, NARRATOR, undress, voiceBy } from './cast';
+import { castKey, change, changed, dress, fill, give, mayCast, NARRATOR, undress, voiceBy } from './cast';
 import { putDoc, type AudioClip } from './db';
 import { loadDeviceVoices } from './device';
 import { t } from './i18n';
@@ -864,22 +864,26 @@ export async function patchDoc(id: string, patch: Partial<DocMeta>) {
   if (!cur) return;
   const open = player.get().doc?.id === id;
   const speaks = !!patch.lang && patch.lang !== cur.lang && !isTurned(cur);
+  let fresh: DocContent | undefined;
   if (speaks) {
     // Each language divides the sentences in its own way. The place is the same one.
     const s = player.get();
     const content = open ? s.content : await contentOf(cur);
+    // The characters are only of books in Spanish.
+    fresh = await contentOf({ ...cur, lang: patch.lang! });
     const chapter = open ? s.chapter : cur.position.chapter;
     const was = content?.chapters[chapter] && (open ? s.segments[s.index] : segmentsOf(cur, content, chapter)[cur.position.segment]);
-    if (was) patch = { ...patch, position: { chapter, segment: segmentAt(segmentsOf({ ...cur, lang: patch.lang! }, content!, chapter), was) } };
+    if (was) patch = { ...patch, position: { chapter, segment: segmentAt(segmentsOf({ ...cur, lang: patch.lang! }, fresh!, chapter), was) } };
   }
   const next = { ...(library.get().docs.find((d) => d.id === id) ?? cur), ...patch };
   library.set((l) => ({ docs: l.docs.map((d) => (d.id === id ? next : d)) }));
   if (open) {
     player.set((p) => ({ doc: faceOf(next, p.content) }));
     if (speaks) {
-      const { content, chapter, playing } = player.get();
+      const { chapter, playing } = player.get();
+      const content = fresh ?? player.get().content!;
       halt();
-      player.set({ segments: segmentsOf(next, content!, chapter), index: patch.position?.segment ?? 0, voice: voiceOf(next), standIn: false, problem: null });
+      player.set({ content, segments: segmentsOf(next, content, chapter), index: patch.position?.segment ?? 0, voice: voiceOf(next), standIn: false, problem: null });
       if (playing) void play();
       else prepare();
     }
@@ -1005,6 +1009,8 @@ function recast(next: DocContent) {
   const here = segmentsOf(doc, next, chapter);
   const same = here.length === segments.length && here.every((s, i) => s.block === segments[i].block && s.from === segments[i].from && s.to === segments[i].to);
   const s = segments[index];
+  const { voice } = player.get();
+  const by = s && voice && toned(s, voice).id;
   player.set({ content: next, segments: here, index: same || !s ? index : segmentAt(here, s) });
   if (!same) {
     halt();
@@ -1017,6 +1023,9 @@ function recast(next: DocContent) {
     ahead.abort();
     forget();
     prefetch(run);
+  } else if (voice && here[index] && toned(here[index], voice).id !== by) {
+    // It had been asked for with another voice, and has not arrived yet.
+    void speak();
   }
 }
 
@@ -1041,7 +1050,7 @@ changed.subscribe(() => {
   const { cast } = changed.get();
   const { doc, content } = player.get();
   if (!cast || !doc || !content || cast.key !== castKey(doc.id, shownIn(doc))) return;
-  if (cast.on) recast(dress(content, cast));
+  if (cast.on && mayCast(doc.lang)) recast(dress(content, cast));
   else if (content.cast) recast(undress(content));
 });
 
@@ -1060,7 +1069,10 @@ player.subscribe(castVoices);
 async function tellWith(v: VoiceRef) {
   const { cast } = player.get().content ?? {};
   if (!cast || cast.narrator === null || cast.narrator === NARRATOR || v.source === 'device') return;
-  await change(cast.key, (c) => c && c.narrator !== null ? give(c, v.engine, c.narrator, v.id) : c);
+  // Back to the one of the download, everyone has the voice they have in it.
+  const { doc } = player.get();
+  const saved = doc?.saved && doc.saved.to === shownIn(doc) && sameVoice(doc.saved.voice, v) ? doc.saved.voices : undefined;
+  await change(cast.key, (c) => (!c || c.narrator === null ? c : saved ? { ...c, voices: { ...c.voices, [v.engine]: saved } } : give(c, v.engine, c.narrator, v.id)));
 }
 
 let art: { id: string; src: string } | null = null;

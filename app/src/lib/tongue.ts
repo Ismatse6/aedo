@@ -1,4 +1,4 @@
-import { castKey, changed, dress } from './cast';
+import { castKey, changed, dress, mayCast } from './cast';
 import { getCast, getContent, getTexts, putTexts, type Translated } from './db';
 import { t } from './i18n';
 import { baseLang } from './lang';
@@ -56,7 +56,7 @@ export async function contentOf(d: DocMeta): Promise<DocContent | undefined> {
     const [texts, cast] = await Promise.all([to ? getTexts(d.id, to) : undefined, getCast(castKey(d.id, to))]);
     if (arrived.get() !== last || changed.get() !== before) continue;
     const shown = texts ? merge(c, texts) : c;
-    return cast?.on ? dress(shown, cast) : shown;
+    return cast?.on && mayCast(faceOf(d).lang) ? dress(shown, cast) : shown;
   }
 }
 
@@ -162,6 +162,9 @@ function missing(c: DocContent, texts: Translated[]): TextBlock[] {
   });
   return out;
 }
+
+/** Also when it was cancelled before looking. */
+export const aborted = (signal: AbortSignal) => new Promise<void>((done) => (signal.aborted ? done() : signal.addEventListener('abort', () => done(), { once: true })));
 
 export const isWhole = async (id: string, to: string) => {
   const c = await getContent(id);
