@@ -9,7 +9,7 @@ import { collectText, dropText, moveText, orderCast, ServerError, type CastItem,
 import { activeServer, settings } from './settings';
 import { refreshServer, status, voiceOf } from './speech';
 import { Store } from './store';
-import { faceOf, follow, isWhole, merge, pause, shownIn, translating, turned } from './tongue';
+import { faceOf, follow, isWhole, merge, pause, shownIn, translating, turned, unfollow } from './tongue';
 import type { Cast, DocContent, DocMeta } from './types';
 
 /**
@@ -29,9 +29,17 @@ export const unfinished = async (id: string, to?: string) => {
   const c = await getCast(castKey(id, to));
   return !!c && !c.done && !c.paused;
 };
+/** A download has to wait for it. Read with a single voice, there is no need. */
+export const awaited = async (id: string, to?: string) => {
+  const c = await getCast(castKey(id, to));
+  return !!c && !c.done && !c.paused && (c.on || !c.people.length);
+};
 
-/** Starts, or goes on with, the analysis of a document in the language it is shown in. `again`: from the beginning. */
-export async function analyse(id: string, to = shownIn(docOf(id) ?? {}), again = false): Promise<void> {
+/** The analysis of a document in the language it is shown in. */
+export const analyse = (d: DocMeta, again = false) => analyseIn(d.id, shownIn(d), again);
+
+/** Starts it, or goes on with it, in this language and no other: without one, that of the original. `again`: from the beginning. */
+export async function analyseIn(id: string, to: string | undefined, again = false): Promise<void> {
   const key = castKey(id, to);
   if (again) stop(key);
   const old = running.get(key);
@@ -49,7 +57,7 @@ export async function analyse(id: string, to = shownIn(docOf(id) ?? {}), again =
 
 /** It goes on by itself if it was left halfway. */
 export async function goOn(d: DocMeta) {
-  if (await unfinished(d.id, shownIn(d))) await analyse(d.id).catch(() => {});
+  if (await unfinished(d.id, shownIn(d))) await analyse(d).catch(() => {});
 }
 
 function stop(key: string) {
@@ -107,6 +115,15 @@ async function run(d: DocMeta, to: string | undefined, key: string, job: { ctl: 
     throw e;
   };
   say('meeting', { done: 0, total: 0 });
+  // Written down before anything else, to go on from here another day. Another analysis keeps the one there was until it knows the characters.
+  const start = Date.now();
+  const rec = await change(key, (c) => {
+    if (c && !c.done && !again) return { ...c, paused: undefined };
+    return { ...(c ?? { key, doc: d.id, people: [], narrator: null, who: {}, fixed: {}, voices: {}, on: false }), at: start, done: undefined, paused: undefined, renew: true };
+  });
+  if (!rec || signal.aborted) return;
+  const tag = rec.at;
+  let fresh = !!rec.renew;
   // Half a translation would be half a novel.
   if (to && !(await isWhole(d.id, to))) {
     const tell = () => {
@@ -116,28 +133,24 @@ async function run(d: DocMeta, to: string | undefined, key: string, job: { ctl: 
     const off = translating.subscribe(tell);
     say('translating');
     try {
-      await Promise.race([follow(d, to, job.at, 'whole'), new Promise<void>((done) => signal.addEventListener('abort', () => done()))]);
+      await Promise.race([follow(d, to, job.at, 'cast'), new Promise<void>((done) => signal.addEventListener('abort', () => done()))]);
     } catch (e) {
-      off();
       fail(e);
+    } finally {
+      off();
+      // Nobody else may want all of it.
+      unfollow(d.id, to, 'cast');
     }
-    off();
   }
   const own = await getContent(d.id);
   if (!own || signal.aborted) return;
   const content = to ? merge(own, await getTexts(d.id, to)) : own;
   const blocks = blocksOf(content);
-  if (!blocks.some((b) => b[2].some((p) => p[0] !== null))) fail(new ServerError('failed', t('castNone')));
+  if (!blocks.some((b) => b[2].some((p) => p[0] !== null))) {
+    await change(key, (c) => c && { ...c, paused: true });
+    fail(new ServerError('failed', t('castNone')));
+  }
 
-  // Another analysis keeps the one there was until it knows the characters.
-  const start = Date.now();
-  const rec = await change(key, (c) => {
-    if (c && !c.done && !again) return { ...c, paused: undefined };
-    return { ...(c ?? { key, doc: d.id, people: [], narrator: null, who: {}, fixed: {}, voices: {}, on: false }), at: start, done: undefined, paused: undefined, renew: true };
-  });
-  if (!rec) return;
-  const tag = rec.at;
-  let fresh = !!rec.renew;
   let from = 0;
   let orders = 0;
   const name = chore(key);

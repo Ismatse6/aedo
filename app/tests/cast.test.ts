@@ -20,6 +20,14 @@ test.each<[string, string[]]>([
   ['La casa —una ruina— seguía en pie.', ['N:La casa —una ruina— seguía en pie.']],
   ['«Qué tarde es», pensó Ana.', ['0:«Qué tarde es»', 'N:, pensó Ana.']],
   ['Leía «El Quijote» todas las noches.', ['N:Leía «El Quijote» todas las noches.']],
+  ['—¿Vienes? —preguntó Ana. —No —respondió Luis.', ['0:—¿Vienes?', 'N:—preguntó Ana.', '1:—No', 'N:—respondió Luis.']],
+  ['—¿Vienes? —preguntó Ana —. Di algo.', ['0:—¿Vienes?', 'N:—preguntó Ana —.', '0:Di algo.']],
+  ['«Ven aquí», dijo Ana. «No quiero», respondió Luis.', ['0:«Ven aquí»', 'N:, dijo Ana.', '1:«No quiero»', 'N:, respondió Luis.']],
+  ['«Ven aquí», dijo Ana, «que es tarde».', ['0:«Ven aquí»', 'N:, dijo Ana, «que es tarde».']],
+  ['Ana dijo: «Te quiero».', ['N:Ana dijo:', '0:«Te quiero»', 'N:.']],
+  ['Ana dijo: «Ven».', ['N:Ana dijo:', '0:«Ven»', 'N:.']],
+  ['«Me voy —dijo Ana—. No volveré».', ['0:«Me voy', 'N:—dijo Ana—.', '0:No volveré»', 'N:.']],
+  ['«Mi casa —la de antes— ya no existe».', ['0:«Mi casa —la de antes— ya no existe»', 'N:.']],
   ['–Hola –dijo.', ['0:–Hola', 'N:–dijo.']],
 ])('separa lo que se dice de lo que se cuenta: %s', (text, want) => {
   expect(cut(text)).toEqual(want);

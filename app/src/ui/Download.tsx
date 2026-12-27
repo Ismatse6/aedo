@@ -1,3 +1,4 @@
+import { castKey, changed } from '../lib/cast';
 import { useEffect, useMemo, useState } from 'react';
 import { bytes, duration, t as tr, useT, type Key } from '../lib/i18n';
 import { library } from '../lib/library';
@@ -141,7 +142,9 @@ export function Download({ id, onClose }: { id: string; onClose: () => void }) {
   const [c, setC] = useState<DocContent | null>(null);
   const [whole, setWhole] = useState(false);
   const shown = d && shownIn(d);
-  useEffect(() => void (d && contentOf(d).then((x) => setC(x ?? null))), [id, shown]);
+  // Its sentences change when its characters are known.
+  const cast = useStore(changed, (s) => (s.cast?.key === castKey(id, shown) ? s.cast : null));
+  useEffect(() => void (d && contentOf(d).then((x) => setC(x ?? null))), [id, shown, cast]);
   const done = !!d?.saved?.done;
   useEffect(() => void (d && savedChapters(d).then((l) => setWhole(l.length > 0 && l.every((n) => n >= 1)))), [done, shown]);
   if (!d) return null;

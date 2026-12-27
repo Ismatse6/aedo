@@ -23,6 +23,14 @@ const translate = async (page: Page, to?: string) => {
   if (to) await sheet(page).getByRole('combobox').selectOption(to);
   await sheet(page).getByRole('button', { name: 'Traducir', exact: true }).click();
 };
+// Paragraphs get their real height as they come into sight, and a tap in that same instant may miss.
+const tapLast = async (page: Page) => {
+  const last = page.locator('.sheet .s').last();
+  await expect(async () => {
+    await last.click();
+    await expect(last).toHaveClass(/\bon\b/, { timeout: 800 });
+  }).toPass({ timeout: 8000 });
+};
 const heading = (page: Page) => page.locator('.sheet h2').first();
 
 test('traduce el libro, lo lee con una voz de ese idioma y vuelve al original', async ({ page }) => {
@@ -128,7 +136,7 @@ test('sin un modelo, dice dónde instalarlo; un servidor antiguo no lo ofrece', 
 
 test('al volver atrás, lo que falta se traduce primero', async ({ page }) => {
   const f = await start(page, { turnAhead: 3 });
-  await page.locator('.sheet .s').last().click();
+  await tapLast(page);
   await page.getByRole('button', { name: 'Pausar' }).click();
   await translate(page);
   await expect(page.locator('.s.on')).toContainText('EN ');
@@ -143,7 +151,7 @@ test('retoma el encargo que dejó a medias, por donde se lee ahora', async ({ pa
   await translate(page);
   await expect(heading(page)).toHaveText('EN El aedo ciego');
   await page.getByRole('button', { name: 'Ver el original' }).click();
-  await page.locator('.sheet .s').last().click();
+  await tapLast(page);
   await page.getByRole('button', { name: 'Pausar' }).click();
   const [job] = Object.values(f.chores);
   await page.getByRole('button', { name: 'Ver la traducción' }).click();

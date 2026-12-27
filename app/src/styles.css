@@ -453,6 +453,7 @@ dialog > .body { padding: 8px 22px 22px; overflow-y: auto; display: grid; grid-a
 .pin::before { content: ''; position: absolute; inset: -10px -8px; }
 .pin.theirs { background: color-mix(in oklab, var(--theirs) 20%, var(--bg)); color: var(--theirs); }
 .pin.doubt { width: 16px; height: 16px; border-radius: 99px; background: var(--sunken); color: var(--ink-2); font: 600 11px/1 var(--ui); vertical-align: 0.35em; }
+.pin.doubt::after { content: '?'; }
 /* In the margin, at the height of the line where its sentence begins. */
 .sheet [data-mark] { position: relative; content-visibility: visible; }
 [data-mk]::before, .ribbon { content: ''; position: absolute; width: 11px; height: 26px; background: var(--wine); clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 74%, 0 100%); }

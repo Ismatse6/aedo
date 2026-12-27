@@ -84,6 +84,8 @@ test('donde no está claro quién habla hay una marca, y se corrige con un toque
   await analyse(page);
   await close(page);
   await expect(page.locator('.doubt')).toHaveCount(1);
+  // The mark is not a letter of the book: notes and searches count them.
+  expect(await page.locator('[data-b="4"]').textContent()).toBe('—Alguien viene por el muelle.');
   await page.getByRole('button', { name: 'No está claro quién habla. Parece Otro hombre' }).click();
   const who = page.getByRole('dialog', { name: '¿Quién habla?' });
   await expect(who).toContainText('Alguien viene por el muelle.');
@@ -153,6 +155,69 @@ test('la descarga espera a saber quién habla, y lleva la voz de cada uno', asyn
   expect(Object.fromEntries(lines.map((l) => [l[1], l[3]]))).toMatchObject({ 'Has tardado mucho': 'ef_dora~120', 'El camino estaba cortado': 'em_alex' });
   expect(lines.find((l) => l[1].startsWith('Los dos'))).toHaveLength(3);
   await expect(down).toContainText('Descargado', { timeout: 15000 });
+});
+
+const download = async (page: Page) => {
+  await menu(page, 'Descargar audio');
+  const down = page.getByRole('dialog', { name: 'Descargar audio' });
+  await down.getByRole('button', { name: 'Descargar', exact: true }).click();
+  return down;
+};
+
+test('si el análisis falla, la descarga no sigue sin él hasta que la persona lo decide', async ({ page }) => {
+  const f = await start(page, { turned: 2, turnDelay: 300 });
+  await analyse(page);
+  await close(page);
+  f.turnError = 'El modelo de lenguaje no ha arrancado.';
+  const down = await download(page);
+  await expect(down).toContainText('El modelo de lenguaje no ha arrancado.');
+  expect(f.orders).toEqual({});
+  await close(page);
+  // Left for another day, the narrator reads what is not known.
+  await menu(page, 'Personajes');
+  await sheet(page).getByRole('button', { name: 'Dejarlo por ahora' }).click();
+  await close(page);
+  await menu(page, 'Audio descargado');
+  await expect(down.getByRole('status')).toHaveText('Descargado', { timeout: 15000 });
+});
+
+test('cambiar de narrador no estropea lo descargado', async ({ page }) => {
+  const f = await start(page, { cast: { people, narrator: 0 }, seconds: 30 });
+  await analyse(page);
+  await close(page);
+  const down = await download(page);
+  await expect(down.getByRole('status')).toHaveText('Descargado', { timeout: 15000 });
+  await close(page);
+  const pick = async (name: string) => {
+    await page.locator('.voicebtn').click();
+    await page.getByRole('dialog', { name: 'Elegir voz' }).getByRole('button', { name: new RegExp(`^${name} español`, 'i') }).click();
+    await close(page);
+  };
+  await pick('Álex');
+  await listen(page);
+  await expect.poll(() => heard(f)).toMatchObject({ 'Llovía cuando Marta llegó al puerto.': 'em_alex' });
+  await page.getByRole('button', { name: 'Pausar' }).click();
+  await pick('Dora');
+  f.spoken.length = 0;
+  f.down = true;
+  await listen(page);
+  await page.waitForTimeout(700);
+  // The voice of the server goes on, from what is saved here.
+  await expect(page.getByRole('button', { name: 'Pausar' })).toBeVisible();
+  await expect(page.locator('.player')).not.toContainText('Voz de reserva');
+  expect(f.spoken).toEqual([]);
+});
+
+test('un análisis que espera a la traducción sigue después de cerrar la aplicación', async ({ page }) => {
+  const f = await start(page, { turns: ['es', 'en'], turned: 1, turnDelay: 500 }, ['It was raining when they came to the harbour that night, and nobody was there to meet them.', '“I told you so,” said Marta. “Nobody will come tonight.”', 'The water was rising slowly over the old stone stairs of the pier.', 'She waited there until the lamp went out and the last boat had gone.', 'Nobody ever knew what she had been looking for in that harbour.'].join('\n\n'));
+  await page.getByRole('button', { name: 'Traducir', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Traducir' }).getByRole('button', { name: 'Traducir', exact: true }).click();
+  await menu(page, 'Analizar personajes');
+  await sheet(page).getByRole('button', { name: 'Analizar personajes' }).click();
+  await expect(sheet(page).getByRole('status')).toContainText('Primero se termina de traducir');
+  await page.reload();
+  await expect.poll(() => Object.keys(f.novels).length, { timeout: 15000 }).toBe(1);
+  expect(decodeURIComponent(Object.keys(f.novels)[0])).toMatch(/:es$/);
 });
 
 test('sin diálogos lo dice, y sin Hermes explica qué hace falta', async ({ page }) => {

@@ -273,6 +273,8 @@ export interface Saved {
   detail?: string;
   /** The translation that was downloaded. Without it, the original. */
   to?: string;
+  /** The voices its characters have in it, which stay even if they are given others to be heard with another narrator. */
+  voices?: Cast['voices'][string];
   /** Until all of it is translated, the sentences of `parts` are not settled: from and up to what paragraph of each chapter. */
   blocks?: Record<number, [number, number]>;
 }

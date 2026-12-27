@@ -88,7 +88,10 @@ function segmentsOf(d: DocMeta, c: DocContent, chapter: number): Segment[] {
   return segs;
 }
 /** The voice of a sentence: that of whoever says it, when the narrator is this one. */
-const toned = (s: Segment, main: VoiceRef) => voiceBy(player.get().content?.cast, s, main);
+export const toned = (s: Segment, main: VoiceRef) => {
+  const { doc, content } = player.get();
+  return voiceBy(content?.cast, s, main, doc?.saved && doc.saved.to === shownIn(doc) ? doc.saved : undefined);
+};
 /** Still in its own language, in the middle of a translation. */
 const isRaw = (c: DocContent | null, chapter: number, s?: Segment) => !!s && !!c?.chapters[chapter]?.blocks[s.block]?.raw;
 

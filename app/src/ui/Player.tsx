@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { duration, langName, uiLang, useT } from '../lib/i18n';
-import { CPS, goTo, locate, play, player, progressAt, setRate, setSleep, step, stepBlock, toggle } from '../lib/player';
+import { CPS, goTo, locate, play, player, progressAt, setRate, setSleep, step, stepBlock, toggle, toned } from '../lib/player';
 import { pageAt, pagesOf } from '../lib/pages';
 import { segmentBlocks } from '../lib/segment';
 import { settings, useSettings } from '../lib/settings';
@@ -10,7 +10,7 @@ import type { Block, Segment } from '../lib/types';
 import { Icon, Lyre } from './icons';
 import { IconButton, MenuButton, Slider, Sheet } from './kit';
 import { go } from './router';
-import { speakerOf, voiceBy } from '../lib/cast';
+import { speakerOf } from '../lib/cast';
 import { Characters, nameOf, WhoSpeaks } from './Cast';
 import { VoicePicker } from './VoicePicker';
 
@@ -174,7 +174,8 @@ export function PlayerBar() {
   // A character is speaking, and not whoever tells it.
   const said = content.cast && voice?.source !== 'device' ? segments[index]?.said : undefined;
   const speaker = said?.turn !== undefined && said.who !== undefined ? nameOf(content.cast!, speakerOf(content.cast!, segments[index]), t) : undefined;
-  const itsVoice = said && voice ? casts?.find((v) => v.id === voiceBy(content.cast, segments[index], voice).id)?.name : undefined;
+  const its = content.cast && voice && segments[index] ? toned(segments[index], voice).id : undefined;
+  const itsVoice = its && its !== voice?.id ? casts?.find((v) => v.id === its)?.name : voice?.name;
   const percent = t('percent', { n: Math.round(f * 100) });
   return (
     <footer className="player" aria-label={t('voice')}>
@@ -200,7 +201,7 @@ export function PlayerBar() {
         <button className="voicebtn" aria-label={speaker ? `${t('castWho')} ${speaker}` : t('chooseVoice')} title={t(speaker ? 'castWho' : 'chooseVoice')} onClick={() => (speaker ? ask({ chapter, seg: segments[index] }) : setVoices(true))}>
           <Lyre size={30} live={playing && !waiting} />
           <span>
-            <b>{speaker ?? voice?.name ?? t('chooseVoice')}</b>
+            <b>{speaker ?? itsVoice ?? t('chooseVoice')}</b>
             <small>{waiting ? t('generating') : speaker && itsVoice ? itsVoice : voice ? (voice.source === 'device' ? t(s.standIn ? 'standIn' : 'deviceVoices') : voice.lang && voice.lang !== 'multi' ? langName(voice.lang) : langName(doc.lang)) : ''}</small>
           </span>
         </button>

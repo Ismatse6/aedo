@@ -257,7 +257,10 @@ class Casting:
                 continue
             used.update(rows_)
             names = sum((found[i]["names"] for i in rows_), Counter())
-            people.append(self._person(len(people), name, names, p["genero"], p["edad"], str(p.get("perfil") or "")))
+            # Una respuesta cortada puede dejar una ficha a medias: lo que falte lo dice lo leído.
+            gender = p.get("genero") or found[rows_[0]]["gender"].most_common(1)[0][0]
+            age = p.get("edad") or found[rows_[0]]["age"].most_common(1)[0][0]
+            people.append(self._person(len(people), name, names, gender, age, str(p.get("perfil") or "")))
             seen.append(sum(found[i]["seen"] for i in rows_))
         # Lo que el modelo se haya dejado y salga en más de un sitio.
         for i, p in enumerate(found):

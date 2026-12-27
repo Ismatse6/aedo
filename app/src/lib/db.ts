@@ -181,10 +181,21 @@ export async function putClips(list: AudioClip[]) {
   const tx = (await open()).transaction('audio', 'readwrite');
   await Promise.all([...list.map((c) => tx.store.put(c)), tx.done]);
 }
-export const dropClips = async (keys: string[]) => {
+/** Says how much there was in them. */
+export async function dropClips(keys: string[]): Promise<{ seconds: number; size: number }> {
   const tx = (await open()).transaction('audio', 'readwrite');
-  await Promise.all([...keys.map((k) => tx.store.delete(k)), tx.done]);
-};
+  const gone = { seconds: 0, size: 0 };
+  // One at a time: each one comes with its audio.
+  for (const k of keys) {
+    const c = await tx.store.get(k);
+    if (!c) continue;
+    gone.seconds += c.duration;
+    gone.size += c.size;
+    await tx.store.delete(k);
+  }
+  await tx.done;
+  return gone;
+}
 /** The sentences of a document that are here, and which of them were downloaded on purpose. */
 export async function clipKeys(doc: string): Promise<{ all: Set<string>; kept: Set<string> }> {
   const s = (await open()).transaction('audio').store;

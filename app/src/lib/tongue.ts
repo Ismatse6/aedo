@@ -142,8 +142,8 @@ export const arrived = new Store<{ id: string; to: string; blocks: TextBlock[] }
 /** The languages the server in use translates into. */
 export const canTurn = () => (status.get().state === 'online' ? (status.get().info?.translate ?? []) : []);
 
-/** Who wants it: the reading, only what comes next; a download, or the person, all of it. */
-type Reason = 'read' | 'save' | 'whole';
+/** Who wants it: the reading, only what comes next; a download, the analysis of its characters, or the person, all of it. */
+type Reason = 'read' | 'save' | 'cast' | 'whole';
 interface Follower { ctl: AbortController; why: Set<Reason>; at: [number, number]; /** The server knows the two above. */ told: boolean; done: Promise<void> }
 /** Two changes sent in a row can arrive the other way round: the server keeps the newest. */
 let rev = Date.now();
@@ -168,7 +168,7 @@ export const isWhole = async (id: string, to: string) => {
   return !!c && !missing(c, await getTexts(id, to)).length;
 };
 
-const whole = (f: Follower) => f.why.has('save') || f.why.has('whole');
+const whole = (f: Follower) => (['save', 'cast', 'whole'] as const).some((why) => f.why.has(why));
 
 /** Brings the translation as the server makes it, from where the reading is, until all of it is here or nobody wants it. */
 export function follow(d: DocMeta, to: string, at: [number, number], why: Reason = 'read'): Promise<void> {

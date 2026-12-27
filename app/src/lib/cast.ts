@@ -2,7 +2,7 @@ import { getCast, putCast } from './db';
 import { pieces } from './dialogue';
 import { baseLang } from './lang';
 import { Store } from './store';
-import type { Block, Cast, Character, DocContent, Segment, Talk, Voice, VoiceRef } from './types';
+import type { Block, Cast, Character, DocContent, Saved, Segment, Talk, Voice, VoiceRef } from './types';
 
 /**
  * A novel read with a voice for each character. The server finds out who says each thing; here it is kept, each one is
@@ -63,10 +63,14 @@ export function undress({ cast: _, ...c }: DocContent): DocContent {
 /** Who has the voice of a sentence. The story may be told by one of the characters. */
 export const speakerOf = (cast: Cast, s?: Segment): number => (s?.said?.turn === undefined || s.said.who === undefined || s.said.who === NARRATOR ? (cast.narrator ?? NARRATOR) : s.said.who);
 
-/** The voice of a sentence when `main` is the narrator. The voices of the device read everything on their own. */
-export function voiceBy(cast: Cast | undefined, s: Segment, main: VoiceRef): VoiceRef {
+/**
+ * The voice of a sentence when `main` is the narrator. The voices of the device read everything on their own, and a
+ * download has those it was made with.
+ */
+export function voiceBy(cast: Cast | undefined, s: Segment, main: VoiceRef, saved?: Saved): VoiceRef {
   if (!cast || main.source === 'device') return main;
-  const v = cast.voices[main.engine]?.[speakerOf(cast, s)];
+  const own = saved?.voices && saved.voice.engine === main.engine && saved.voice.id === main.id ? saved.voices : cast.voices[main.engine];
+  const v = own?.[speakerOf(cast, s)];
   return v && v.id !== main.id ? { ...main, id: v.id } : main;
 }
 

@@ -37,10 +37,12 @@ function byDash(text: string, marks: number[]): Piece[] {
       if (first && at > 0 && !/^\s*$/.test(before) && !(ENDS.test(before) && STARTS.test(after))) return void (remark = opens);
       // Back to whoever was speaking. The punctuation after the dash is of the narrator.
       const skip = first ? 0 : (/^[.,;:…!?]+/.exec(after)?.[0].length ?? 0);
-      put(first ? at : at + 1 + skip);
+      // «—¿Vienes? —preguntó Ana. —No.»: what was told has ended, and this dash opens. Someone else may be answering.
+      const another = !first && /\s$/.test(before) && opens && ENDS.test(before) && STARTS.test(after);
+      put(first || another ? at : at + 1 + skip);
       if (!text.slice(from).trim()) return;
       speech = true;
-      if (first) turn = 0;
+      if (first || another) turn++;
       return;
     }
     const next = marks[i + 1];
@@ -51,6 +53,23 @@ function byDash(text: string, marks: number[]): Piece[] {
     else speech = false;
   });
   put(text.length);
+  return out;
+}
+
+/** «dijo Ana», «se preguntó», and not «la de antes»: what the narrator says in the middle of a quotation. */
+const REMARK = /\s*[—–]\s?(?:(?:se|le|les|me|nos)\s)?\p{L}+(?:ó|ía|aba|jo|uso|izo|aron|ieron|ice|ta)(?=[\s,.:;—–])[^—–]*(?:[—–][.,;:…!?]*|(?=[»”"]$))/gu;
+
+/** A quotation, without the remarks in it. */
+function quoted(text: string, from: number, to: number, turn: number): Piece[] {
+  const out: Piece[] = [];
+  let at = from;
+  for (const m of text.slice(from, to).matchAll(REMARK)) {
+    const [a, b] = [from + m.index!, from + m.index! + m[0].length];
+    if (a === from) continue;
+    out.push({ from: at, to: a, turn }, { from: a, to: b });
+    at = b;
+  }
+  if (at < to) out.push({ from: at, to, turn });
   return out;
 }
 
@@ -67,12 +86,14 @@ function byQuotes(text: string): Piece[] {
     const inside = text.slice(next.i + 1, end);
     const before = text.slice(0, next.i);
     // Titles, nicknames and words in another sense: they have no verb of speech, no pause and are short.
-    const said = STARTS.test(inside) && (/[.,!?…;:]\s*$/.test(inside) || /^\s*[,.]?\s*\p{Ll}/u.test(text.slice(end + 1)) || !before.trim()) && (/[:,.!?…]\s*$/.test(before) || !before.trim()) && inside.trim().split(/\s+/).length > 1;
+    const after = text.slice(end + 1);
+    const colon = /:\s*$/.test(before);
+    const said = STARTS.test(inside) && (/[.,!?…;:]\s*$/.test(inside) || /^\s*[,.]?\s*\p{Ll}/u.test(after) || /^[.;:!?…]/.test(after) || colon || !before.trim()) && (/[:,.!?…]\s*$/.test(before) || !before.trim()) && (colon || inside.trim().split(/\s+/).length > 1);
     if (said || (!before.trim() && /[!?.…,]\s*$/.test(inside))) {
       if (next.i > last) out.push({ from: last, to: next.i });
-      const told = text.slice(last, next.i);
-      if (turn < 0 || (/[.!?…]\s*$/.test(told.trim()) && out.length > 2 && told.length > 60)) turn++;
-      out.push({ from: next.i, to: end + 1, turn });
+      // After a full stop or a colon it may be someone else. If it is not, nothing is lost by asking twice.
+      if (turn < 0 || /[.!?…:]\s*$/.test(text.slice(last, next.i))) turn++;
+      out.push(...quoted(text, next.i, end + 1, turn));
       last = end + 1;
     }
     at = end + 1;

@@ -145,6 +145,35 @@ def test_strange_novels_are_refused(able, blocks):  # noqa: F811
     assert able[0].post("/api/text/n", json={"kind": "cast", "blocks": blocks}).status_code == 400
 
 
+def test_what_the_app_knew_has_to_fit_the_novel(able, monkeypatch):  # noqa: F811
+    c, t = able
+    t.answer = lambda text, schema: reads()(text, schema)
+    people = [{"name": "Ana"}, {"name": "Fermín"}]
+    # Filas de otro tamaño, párrafos repetidos y personajes que no existen.
+    who = [[0, 1, [0] * 5000], [0, 2, [1]], [1, 0, [77]], [0, 0, [1]]]
+    order = {"kind": "cast", "blocks": NOVEL[:5] * 50, "people": people, "who": who}
+    assert c.post("/api/text/n", json=order).json()["total"] == 1
+    items, _ = gather(c, "n")
+    assert [i[:3] for i in items] == [["who", 0, 1], ["who", 0, 2]]
+    monkeypatch.setattr("aedo_server.app.MAX_LINES", 2)
+    assert c.post("/api/text/n", json={"kind": "cast", "blocks": [talk(0, 0, *[("Ana", "Sí.")] * 9)]}).status_code == 400
+
+
+@pytest.mark.parametrize("field", ["genero", "edad", "perfil"])
+def test_a_card_cut_short_is_completed_with_what_was_read(field):
+    whole = {"personajes": [{"numeros": [1], "nombre": "Ana", "genero": "mujer", "edad": "adulto", "perfil": "Habla."}]}
+    del whole["personajes"][0][field]
+
+    class Half:
+        def chat(self, *a, **k):
+            return json.dumps(whole), []
+
+    k = Casting([(0, 0, [(0, "—Hola.")])])
+    k.found = [ANA]
+    [p], _ = k._settle(Half(), None)
+    assert p["name"] == "Ana" and p["gender"] == "f" and p["age"] in (1, 2)
+
+
 def test_the_scene_being_read_goes_first():
     blocks = [(c, n, [(0, "—Hola. " * 40)]) for c in range(4) for n in range(20)]
     k = Casting(blocks, at=(2, 5), people=[], narrator=None)

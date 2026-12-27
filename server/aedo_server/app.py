@@ -568,7 +568,8 @@ class Api:
 
     async def cast_order(self, req: Request, b: dict) -> Response:
         """Encarga averiguar quién habla en una novela. La app ya manda separado lo que se dice de lo que se cuenta."""
-        blocks = []
+        blocks: dict[tuple[int, int], list] = {}
+        count = 0
         for x in b["blocks"] if isinstance(b.get("blocks"), list) else []:
             if not (isinstance(x, list) and len(x) == 3 and all(type(n) is int for n in x[:2]) and isinstance(x[2], list)):
                 continue
@@ -580,23 +581,26 @@ class Api:
                 and isinstance(p[1], str)
                 and (p[0] is None or (type(p[0]) is int and 0 <= p[0] < 500))
             ]
+            count += len(pieces)
             if pieces:
-                blocks.append((x[0], x[1], pieces))
-        if not blocks or len(blocks) > MAX_LINES:
+                blocks[x[0], x[1]] = pieces
+        if not blocks or count > MAX_LINES * 4:
             return fail(400, tr("Falta el texto.", "The text is missing."))
         if not await run_in_threadpool(self.mind.reader):
             return fail(
                 503, tr("Hace falta Hermes para reconocer a los personajes.", "Hermes is needed to recognise the characters.")
             )
-        blocks.sort(key=lambda x: x[:2])
         people = people_of(b.get("people"))
         known = {}
         for x in b["who"] if people and isinstance(b.get("who"), list) else []:
             if isinstance(x, list) and len(x) == 3 and isinstance(x[2], list) and all(type(n) is int for n in [*x[:2], *x[2]]):
-                known[x[0], x[1]] = [n if -3 <= n < len(people) else -1 for n in x[2]]
+                turns = {t for t, _ in blocks.get((x[0], x[1]), ()) if t is not None}
+                if turns and len(x[2]) == max(turns) + 1:
+                    known[x[0], x[1]] = [n if -3 <= n < len(people) else -1 for n in x[2]]
         teller = b.get("narrator")
-        work = Casting(
-            blocks,
+        work = await run_in_threadpool(
+            Casting,
+            [(*k, blocks[k]) for k in sorted(blocks)],
             str(b.get("title") or "")[:200],
             str(b.get("author") or "")[:200],
             self._place(b.get("at")),

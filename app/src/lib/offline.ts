@@ -1,5 +1,5 @@
 import { castKey, change, fill, voiceBy } from './cast';
-import { analyse, casting, unfinished } from './casting';
+import { analyseIn, awaited, casting } from './casting';
 import { clip, clipKey, hash, isSaved } from './clips';
 import { clearAudio, clipKeys, dropClips, getClip, putClip, putClips, type AudioClip } from './db';
 import { update } from './enrich';
@@ -15,7 +15,7 @@ import { settings } from './settings';
 import { refreshServer, resolveVoice, sameVoice, serverOf, status } from './speech';
 import { Store } from './store';
 import { contentOf, faceOf, follow, isWhole, seat, shownIn, translating, turned, unfollow } from './tongue';
-import type { DocContent, DocMeta, Saved, ServerConfig, VoiceRef } from './types';
+import type { Block, DocContent, DocMeta, Saved, ServerConfig, VoiceRef } from './types';
 
 /**
  * Audio downloaded to listen without the server. The person chooses a stretch of a document, and it stays
@@ -70,7 +70,7 @@ function lines(d: DocMeta, c: DocContent, voice: VoiceRef, parts?: Saved['parts'
     if (!part) return [];
     const segs = segmentBlocks(ch.blocks, d.lang);
     return segs
-      .map((s, i) => ({ text: spoken(s, { skipCitations, skipUrls, skipParens }), pause: rest(segs, i, ch.blocks), chapter, i, voice: voiceBy(c.cast, s, voice) }))
+      .map((s, i) => ({ text: spoken(s, { skipCitations, skipUrls, skipParens }), pause: rest(segs, i, ch.blocks), chapter, i, voice: voiceBy(c.cast, s, voice, d.saved) }))
       .filter((l) => l.text && l.i >= part[0] && l.i < part[1])
       .map((l) => ({ text: l.text, pause: l.pause, chapter, voice: l.voice, key: clipKey(d.id, l.voice, l.text, l.pause, shownIn(d)) }));
   });
@@ -119,6 +119,12 @@ const toParts = (blocks: NonNullable<Saved['blocks']>, d: DocMeta, c: DocContent
     }),
   );
 
+const alike = (a: Block[], b: Block[], lang: string) => {
+  if (a === b) return true;
+  const [x, y] = [segmentBlocks(a, lang), segmentBlocks(b, lang)];
+  return x.length === y.length && x.every((s, i) => s.block === y[i].block && s.from === y[i].from);
+};
+
 /** Of each chapter, how much is downloaded in the language it is shown in: 1 is all of it. */
 export async function savedChapters(d: DocMeta): Promise<number[]> {
   const own = docOf(d.id);
@@ -157,14 +163,15 @@ export async function download(id: string, parts: Saved['parts'], voice: VoiceRe
   // Asked for more while it was at it: it starts over, knowing everything it has to bring.
   else if (now?.id === id) now.ctl.abort();
   const settled = !to || (await isWhole(id, to));
-  const partial = !!to && !!seen?.chapters.some((x) => x.blocks.some((b) => b.raw));
-  const asked = toBlocks(parts, face.d, partial ? seen! : face.c);
+  // Chosen on a text whose sentences are no longer these: it was being translated, or its characters were not known.
+  const other = !!seen && Object.keys(parts).some((k) => !alike(seen.chapters[Number(k)]?.blocks ?? [], face.c.chapters[Number(k)]?.blocks ?? [], face.d.lang));
+  const asked = toBlocks(parts, face.d, other ? seen! : face.c);
   const blocks = settled ? undefined : join(old?.blocks ?? (old ? toBlocks(old.parts, face.d, face.c) : {}), asked);
-  const fresh = partial ? toParts(asked, face.d, face.c) : parts;
-  const all = blocks ? toParts(blocks, face.d, face.c) : old ? join(old.parts, fresh) : fresh;
+  const fresh = other ? toParts(asked, face.d, face.c) : parts;
+  const all = blocks ? toParts(blocks, face.d, face.c) : old ? join(old.blocks ? toParts(old.blocks, face.d, face.c) : old.parts, fresh) : fresh;
   const total = lines(face.d, face.c, voice, all).length;
   // The document keeps this voice: another one would not find its audio.
-  await update(id, (x) => ({ ...(to ? { tongue: { ...x.tongue!, voice } } : { voice }), saved: { to, blocks, voice, parts: all, total, have: old?.have ?? 0, seconds: old?.seconds ?? 0, size: old?.size ?? 0, at: old && !old.done ? old.at : Date.now() } }));
+  await update(id, (x) => ({ ...(to ? { tongue: { ...x.tongue!, voice } } : { voice }), saved: { to, blocks, voices: old?.voices, voice, parts: all, total, have: old?.have ?? 0, seconds: old?.seconds ?? 0, size: old?.size ?? 0, at: old && !old.done ? old.at : Date.now() } }));
   void resume();
 }
 
@@ -299,11 +306,15 @@ async function attempt(d: DocMeta): Promise<boolean> {
     if (!server) throw new ServerError('failed', t('voiceGone', { v: before.voice.name }));
     if (before.to && !(await isWhole(id, before.to))) await translateFirst(d, before.to, ctl.signal);
     if (ctl.signal.aborted) return true;
-    if (await unfinished(id, before.to)) await castFirst(d, before.to, ctl.signal);
+    if (await awaited(id, before.to)) await castFirst(d, before.to, ctl.signal);
     if (ctl.signal.aborted) return true;
-    await change(castKey(id, before.to), (c) => c && fill(c, before.voice, status.get().cast));
+    const cast = await change(castKey(id, before.to), (c) => c && fill(c, before.voice, status.get().cast));
+    if (ctl.signal.aborted) return true;
+    /** Another download may have taken its place while something was being waited for. */
+    const mine = (how: (s: Saved) => Partial<Saved>) => update(id, (x) => (!ctl.signal.aborted && x.saved && x.saved.to === before.to && sameVoice(x.saved.voice, before.voice) ? { saved: { ...x.saved, ...how(x.saved) } } : {}));
+    if (cast) await mine((s) => ({ voices: s.voices ?? cast.voices[before.voice.engine] }));
     const face = before.blocks && (await faceIn(d, before.to));
-    if (face) await update(id, (x) => ({ saved: x.saved?.blocks && { ...x.saved, parts: toParts(x.saved.blocks, face.d, face.c), blocks: undefined } }));
+    if (face) await mine((s) => (s.blocks ? { parts: toParts(s.blocks, face.d, face.c), blocks: undefined } : {}));
     if (ctl.signal.aborted) return true;
     await fetchAll(id, server, { ...before.voice, source: server.id }, ctl.signal);
     if (ctl.signal.aborted) return true;
@@ -346,7 +357,7 @@ async function translateFirst(d: DocMeta, to: string, signal: AbortSignal) {
   setJob(d.id, { state: 'making', p: 0 });
 }
 
-/** Who says each thing has to be known before it is said. If it cannot be, the narrator says it. */
+/** Who says each thing has to be known before it is said. If it cannot be, the person decides: to try again, or to leave it. */
 async function castFirst(d: DocMeta, to: string | undefined, signal: AbortSignal) {
   const say = () => {
     const { key, done, total, state } = casting.get();
@@ -355,7 +366,7 @@ async function castFirst(d: DocMeta, to: string | undefined, signal: AbortSignal
   const off = casting.subscribe(say);
   setJob(d.id, { state: 'casting', p: 0, left: undefined });
   try {
-    await Promise.race([analyse(d.id, to).catch(() => {}), new Promise<void>((done) => signal.addEventListener('abort', () => done()))]);
+    await Promise.race([analyseIn(d.id, to), new Promise<void>((done) => signal.addEventListener('abort', () => done()))]);
   } finally {
     off();
   }
@@ -369,7 +380,7 @@ export async function follows(id: string, to: string | undefined, how: () => Pro
   const face = d.saved.blocks ? null : await faceIn(d, to);
   const blocks = d.saved.blocks ?? (face ? toBlocks(d.saved.parts, face.d, face.c) : undefined);
   await how();
-  await update(id, (x) => ({ saved: x.saved && { ...x.saved, blocks, done: undefined, why: undefined, detail: undefined } }));
+  await update(id, (x) => ({ saved: x.saved && { ...x.saved, blocks, voices: undefined, done: undefined, why: undefined, detail: undefined } }));
   if (now?.id === id) now.ctl.abort();
   void resume();
 }
@@ -412,9 +423,9 @@ async function fetchAll(id: string, server: ServerConfig, voice: VoiceRef, signa
       if (bad.size > tolerated(wanted.length)) throw new ServerError('failed', t('voiceFails', { n: bad.size }));
       // The audio of another voice, or of a stretch that is no longer wanted, only takes up room.
       const useful = new Set(wanted.map((l) => l.key));
-      await dropClips([...kept].filter((k) => !useful.has(k)));
+      const gone = await dropClips([...kept].filter((k) => !useful.has(k)));
       if (signal.aborted) return;
-      return void (await update(id, (x) => ({ saved: x.saved && { ...x.saved, done: true } })));
+      return void (await update(id, (x) => ({ saved: x.saved && { ...x.saved, seconds: Math.max(0, x.saved.seconds - gone.seconds), size: Math.max(0, x.saved.size - gone.size), done: true } })));
     }
     const progress = (left?: number) => {
       const p = kept.size && wanted.length ? wanted.filter((l) => kept.has(l.key)).length / wanted.length : 0;

@@ -48,10 +48,10 @@ export function useNotes(d: DocMeta): AnyNote[] {
   );
 }
 
-/** It is not clear who says this. */
+/** It is not clear who says this. Its question mark is painted, or it would be one more letter of the paragraph. */
 function Doubt({ s, name }: { s: Segment; name: string }) {
   const t = useT();
-  return <button type="button" className="pin doubt" data-who={s.index} aria-label={t('castDoubt', { n: name })}>?</button>;
+  return <button type="button" className="pin doubt" data-who={s.index} aria-label={t('castDoubt', { n: name })} />;
 }
 
 function Pin({ n }: { n: AnyNote }) {
@@ -81,8 +81,9 @@ const Para = memo(function Para({ block, segs, n, pins, marks, names }: { block:
   return <Tag className={block.type === 'li' ? 'li' : undefined} data-b={n} data-mark={marked.size > 0 || undefined} dir="auto">{out}</Tag>;
 });
 
-function AskWho({ seg, onClose }: { seg: Segment; onClose: () => void }) {
-  const { doc, content, chapter } = useStore(player, (s) => s);
+/** The voice goes on meanwhile, and may change chapter. */
+function AskWho({ chapter, seg, onClose }: { chapter: number; seg: Segment; onClose: () => void }) {
+  const { doc, content } = useStore(player, (s) => s);
   const [all, setAll] = useState(false);
   if (all) return <Characters d={doc!} onClose={onClose} />;
   return <WhoSpeaks d={doc!} chapter={chapter} seg={seg} quote={turnText(content!.chapters[chapter].blocks[seg.block], seg)} onClose={onClose} all={() => setAll(true)} />;
@@ -406,7 +407,7 @@ function Text({ hits, now, follow, setFollow, onPick }: { hits: Hit[]; now: numb
     hold();
   };
 
-  const [asked, ask] = useState<Segment | null>(null);
+  const [asked, ask] = useState<{ chapter: number; seg: Segment } | null>(null);
   const people = content!.cast?.people;
   const names = useMemo(() => people && ((who: number) => nameOf({ people } as Cast, who, t)), [people, t]);
   const chapters = content!.chapters;
@@ -428,7 +429,7 @@ function Text({ hits, now, follow, setFollow, onPick }: { hits: Hit[]; now: numb
           const pin = (e.target as Element).closest<HTMLElement>('[data-note]');
           if (pin) return openNote(pin.dataset.note!);
           const who = (e.target as Element).closest<HTMLElement>('[data-who]');
-          if (who) return ask(segments[Number(who.dataset.who)]);
+          if (who) return ask({ chapter, seg: segments[Number(who.dataset.who)] });
           const s = (e.target as Element).closest<HTMLElement>('[data-s]') ?? nearest(e);
           // Selecting text to copy it must not move the voice.
           if (!s || String(getSelection() ?? '').trim()) return;
@@ -446,7 +447,7 @@ function Text({ hits, now, follow, setFollow, onPick }: { hits: Hit[]; now: numb
           </nav>
         )}
       </div>
-      {asked && <AskWho seg={asked} onClose={() => ask(null)} />}
+      {asked && <AskWho {...asked} onClose={() => ask(null)} />}
     </div>
   );
 }

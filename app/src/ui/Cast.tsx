@@ -120,7 +120,7 @@ export function Characters({ d, onClose }: { d: DocMeta; onClose: () => void }) 
   // Whoever speaks most, first. Until it is known, whoever appears most.
   const sorted = [...people].sort((a, b) => (lines.get(b.id) ?? 0) - (lines.get(a.id) ?? 0) || a.id - b.id);
   const busy = !!now && !now.bad;
-  const start = (again?: boolean) => void analyse(d.id, undefined, again).catch(() => {});
+  const start = (again?: boolean) => void analyse(d, again).catch(() => {});
   const teller = people.find((p) => p.id === cast?.narrator);
   return (
     <Sheet wide calm title={t('castTitle')} onClose={onClose}>
@@ -152,6 +152,7 @@ export function Characters({ d, onClose }: { d: DocMeta; onClose: () => void }) 
         !now && <p className="hint">{t('castOffline')}</p>
       ) : info?.cast ? (
         <div className="row wrap end">
+          {now?.bad && cast && !cast.done && !cast.paused && <button className="btn" onClick={() => void giveUp(d)}>{t('castStop')}</button>}
           {busy ? <button className="btn" onClick={() => void giveUp(d)}>{t('castStop')}</button>
             : cast && !cast.done && people.length ? <button className="btn main" onClick={() => start()}><Icon name="cast" size={19} />{t('castGoOn')}</button>
             : people.length ? <button className="btn" onClick={() => start(true)}>{t('castAgain')}</button>
