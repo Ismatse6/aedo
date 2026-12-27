@@ -84,7 +84,8 @@ def cast_of(engine: str) -> list[dict]:
         for pitch, hz, ages in CAST.get(v["id"], []):
             more = {"of": v["id"], "hz": hz, "ages": ages}
             if pitch != 100:
-                more |= {"id": f"{v['id']}~{pitch}", "name": f"{v['name']}, {tr(*HOW[pitch])}"}
+                es, en = HOW[pitch]
+                more |= {"id": f"{v['id']}~{pitch}", "name": tr(f"{v['name']}, {es}", f"{v['name']}, {en}")}
             out.append({**v, **more})
     return out
 

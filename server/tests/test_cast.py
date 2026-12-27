@@ -289,6 +289,7 @@ def test_character_voices_are_apart_from_the_narrators(linked, monkeypatch):  # 
     c, _, m = linked
     j = c.get("/api/voices").json()
     assert all("~" not in v["id"] for v in j["voices"]) and {v["gender"] for v in j["cast"]} == {"f", "m"}
+    assert "Safo, más grave" in [v["name"].both[0] for v in voices.cast_of("qwen") if "~" in v["id"]]
     cast = voices.cast_of("qwen")
     assert len({v["id"] for v in cast}) == len(cast) > 25
     for v in cast:

@@ -1012,12 +1012,14 @@ function recast(next: DocContent) {
   const { voice } = player.get();
   const by = s && voice && toned(s, voice).id;
   player.set({ content: next, segments: here, index: same || !s ? index : segmentAt(here, s) });
+  // While it is being analysed with nobody listening, a small graphics card is for the analysis.
+  const busy = !!next.cast && !next.cast.done && !next.cast.paused;
   if (!same) {
     halt();
     void savePosition(true);
     if (playing) void play();
-    else prepare();
-  } else if (!playing) prepare();
+    else if (!busy) prepare();
+  } else if (!playing) void (busy || prepare());
   else if (loaded) {
     // The sentence that is sounding ends as it began. The following ones may be of someone else.
     ahead.abort();
