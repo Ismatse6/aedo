@@ -254,6 +254,24 @@ def test_the_same_one_under_a_name_already_known_is_joined():
     assert people[0]["others"] == ["Quintanar", "magistrado"]
 
 
+@pytest.mark.parametrize(
+    ("a", "b", "same"),
+    [
+        ("Juan Santa Cruz", "Juanito Santa Cruz", True),
+        ("Ana Ozores", "Anita Ozores", True),
+        ("Carmen Ruiz", "Carmencita Ruiz", True),
+        ("Juan", "Juanito", False),
+        ("Pedro Rubín", "Pablo Rubín", False),
+        ("Juan Rubín", "Juanito Santa Cruz", False),
+    ],
+)
+def test_a_pet_name_with_the_same_surname_is_the_same_person(a, b, same):
+    people = [{"name": n, "others": [], "gender": "m"} for n in (a, b)]
+    seen = [3, 2]
+    Casting._twins(people, seen)
+    assert ([p["name"] for p in people], seen) == (([a], [5]) if same else ([a, b], [3, 2]))
+
+
 def test_half_an_answer_is_better_than_none():
     whole = {"personajes": [{"nombre": "Ana"}, {"nombre": "Fermín"}], "primera_persona": False}
     cut = json.dumps(whole)[:45]

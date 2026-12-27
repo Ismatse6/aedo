@@ -279,14 +279,18 @@ class Casting:
 
     @staticmethod
     def _twins(people: list[dict], seen: list[int]) -> None:
-        """Quien se llama justo como otra ficha dice que también le llaman, y solo una, es el mismo."""
+        """Quien se llama justo como otra ficha dice que también le llaman, y solo una, es el mismo. Y Juanito Pérez, Juan Pérez."""
         for i in reversed(range(len(people))):
             p = people[i]
-            also = [k for k, q in enumerate(people) if k != i and any(plain(p["name"]) == plain(o) for o in q["others"])]
+            also = [
+                k
+                for k, q in enumerate(people)
+                if k != i and (short(p["name"]) == short(q["name"]) or any(plain(p["name"]) == plain(o) for o in q["others"]))
+            ]
             if len(also) != 1 or people[also[0]]["gender"] != p["gender"]:
                 continue
             q = people[also[0]]
-            q["others"] = [*q["others"], *(o for o in p["others"] if o not in q["others"])][:8]
+            q["others"] = [*q["others"], *(o for o in (p["name"], *p["others"]) if o not in (q["name"], *q["others"]))][:8]
             seen[also[0]] += seen[i]
             del people[i], seen[i]
 
@@ -409,6 +413,12 @@ class Casting:
             size += len(line)
             i -= 1
         return "\n".join(reversed(out)) if size > 40 else ""
+
+
+def short(name: str) -> tuple[str, ...]:
+    """El nombre sin diminutivo, si lleva apellido: sin él puede ser el hijo de quien se llama igual."""
+    first, *rest = plain(name).split() or [""]
+    return (re.sub(r"(c?it|ill)?[oa]$", "", first) if rest else first, *rest)
 
 
 def people_of(raw) -> list[dict] | None:
