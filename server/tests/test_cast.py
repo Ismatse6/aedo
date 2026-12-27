@@ -139,7 +139,16 @@ def test_only_hermes_recognises_characters(linked, talker):  # noqa: F811
 
 
 @pytest.mark.parametrize(
-    "blocks", [None, "hola", [[0, 0, "texto"]], [[0, 0, [["0", "a"]]]], [[0, 0, [[-1, "a"]]]], [[True, 0, [[0, "a"]]]], [[0, 0, [[0, "a"], [400, "b"]]]]]
+    "blocks",
+    [
+        None,
+        "hola",
+        [[0, 0, "texto"]],
+        [[0, 0, [["0", "a"]]]],
+        [[0, 0, [[-1, "a"]]]],
+        [[True, 0, [[0, "a"]]]],
+        [[0, 0, [[0, "a"], [400, "b"]]]],
+    ],
 )
 def test_strange_novels_are_refused(able, blocks):  # noqa: F811
     assert able[0].post("/api/text/n", json={"kind": "cast", "blocks": blocks}).status_code == 400

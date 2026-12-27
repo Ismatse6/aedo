@@ -31,7 +31,7 @@ export const unfinished = async (id: string, to?: string) => {
 };
 /** A download has to wait for it. Read with a single voice, there is no need. */
 export const awaited = async (id: string, to?: string) => {
-  const c = await getCast(castKey(id, to));
+  const c = mayCast(to ?? docOf(id)?.lang ?? '') ? await getCast(castKey(id, to)) : undefined;
   return !!c && !c.done && !c.paused && (c.on || !!c.later || !c.people.length);
 };
 
@@ -204,7 +204,7 @@ async function run(d: DocMeta, to: string | undefined, key: string, job: { ctl: 
   const s = activeServer(settings.get());
   if (s?.kind === 'aedo') void dropText(s, name).catch(() => {});
   // What was downloaded before follows the voices it has now.
-  await follows(d.id, to, () => change(key, (c) => c && { ...c, done: true, on: c.on || !!c.later, later: undefined }));
+  await switching(d.id, to, () => change(key, (c) => c && { ...c, done: true, on: c.on || !!c.later, later: undefined }), true);
   say('idle');
   toast(t('castReady', { t: d.title }));
 }
@@ -232,7 +232,7 @@ async function meet(d: DocMeta, to: string | undefined, key: string, at: number,
 }
 
 /** Reading it with a single voice or with several divides its sentences in another way. */
-const switching = (id: string, to: string | undefined, how: () => Promise<unknown>) => follows(id, to, () => reseat(id, to, how));
+const switching = (id: string, to: string | undefined, how: () => Promise<unknown>, anyway?: boolean) => follows(id, to, () => reseat(id, to, how), anyway);
 
 // What the person decides
 

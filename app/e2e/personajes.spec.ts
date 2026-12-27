@@ -230,6 +230,52 @@ test('lo ya descargado con una sola voz se sigue oyendo hasta que se sabe todo',
   await expect(page.locator('.s', { hasText: 'El camino estaba cortado' }).first()).toHaveText('—El camino estaba cortado', { timeout: 25000 });
 });
 
+test('al acabar el análisis con el libro cerrado, no se pierde el sitio', async ({ page }) => {
+  await start(page, { turned: 1, turnDelay: 900, seconds: 30 });
+  const down = await download(page);
+  await expect(down.getByRole('status')).toHaveText('Descargado', { timeout: 15000 });
+  await close(page);
+  await page.locator('.s', { hasText: 'No digas nada' }).click();
+  await page.getByRole('button', { name: 'Pausar' }).click();
+  await menu(page, 'Analizar personajes');
+  await sheet(page).getByRole('button', { name: 'Analizar personajes' }).click();
+  await expect(sheet(page)).toContainText('Se usarán en cuanto termine el análisis');
+  await close(page);
+  // Another one is opened, and the first goes on by itself.
+  await page.getByRole('button', { name: 'Volver' }).click();
+  await page.getByRole('button', { name: 'Añadir', exact: true }).first().click();
+  await page.locator('input[type=file][accept]').first().setInputFiles({ name: 'Otro.txt', mimeType: 'text/plain', buffer: Buffer.from('Otro libro que no tiene nada que ver con el puerto ni con sus barcas.') });
+  await expect(page.locator('.sheet .s').first()).toContainText('Otro libro');
+  await expect(page.getByText('Ya están los personajes de «El puerto»')).toBeVisible({ timeout: 15000 });
+  await page.getByRole('button', { name: 'Volver' }).click();
+  await page.getByText('El puerto').first().click();
+  await expect(page.locator('.s.on')).toHaveText('—No digas nada');
+});
+
+test('lo descargado a medio analizar se rehace al terminar', async ({ page }) => {
+  const f = await start(page, { turned: 1, turnDelay: 700, seconds: 0.3 });
+  await menu(page, 'Analizar personajes');
+  await sheet(page).getByRole('button', { name: 'Analizar personajes' }).click();
+  await expect(sheet(page).getByRole('switch', { name: 'Leer con las voces' })).toBeChecked();
+  await sheet(page).getByRole('button', { name: 'Dejarlo por ahora' }).click();
+  await close(page);
+  const down = await download(page);
+  await expect(down.getByRole('status')).toHaveText('Descargado', { timeout: 15000 });
+  await close(page);
+  await menu(page, 'Personajes');
+  await sheet(page).getByRole('button', { name: 'Seguir analizando' }).click();
+  await expect(page.getByText('Ya están los personajes de «El puerto»')).toBeVisible({ timeout: 15000 });
+  await close(page);
+  await menu(page, 'Audio descargado');
+  await expect(down.getByRole('status')).toHaveText('Descargado', { timeout: 15000 });
+  await close(page);
+  f.spoken.length = 0;
+  f.down = true;
+  await page.locator('.s', { hasText: 'No digas nada' }).click();
+  await expect(page.locator('.s.on')).toContainText('El farol se apagó', { timeout: 8000 });
+  await expect(page.locator('.player')).not.toContainText('Voz de reserva');
+});
+
 test('una corrección mientras llega el audio se oye ya con la voz nueva', async ({ page }) => {
   const f = await start(page, { seconds: 30 });
   await analyse(page);

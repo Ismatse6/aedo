@@ -1072,7 +1072,7 @@ async function tellWith(v: VoiceRef) {
   // Back to the one of the download, everyone has the voice they have in it.
   const { doc } = player.get();
   const saved = doc?.saved && doc.saved.to === shownIn(doc) && sameVoice(doc.saved.voice, v) ? doc.saved.voices : undefined;
-  await change(cast.key, (c) => (!c || c.narrator === null ? c : saved ? { ...c, voices: { ...c.voices, [v.engine]: saved } } : give(c, v.engine, c.narrator, v.id)));
+  await change(cast.key, (c) => (!c || c.narrator === null ? c : saved?.[c.narrator]?.id === v.id ? { ...c, voices: { ...c.voices, [v.engine]: saved } } : give(c, v.engine, c.narrator, v.id)));
 }
 
 let art: { id: string; src: string } | null = null;

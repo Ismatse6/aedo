@@ -392,9 +392,10 @@ async function castFirst(d: DocMeta, to: string | undefined, signal: AbortSignal
 }
 
 /** Something changes the sentences of a document, or the voices that say them: its download goes after them. */
-export const follows = (id: string, to: string | undefined, how: () => Promise<unknown>) => alone(id, () => after(id, to, how));
+export const follows = (id: string, to: string | undefined, how: () => Promise<unknown>, anyway = false) => alone(id, () => after(id, to, how, anyway));
 
-async function after(id: string, to: string | undefined, how: () => Promise<unknown>) {
+/** `anyway`: it had been changing little by little before this. */
+async function after(id: string, to: string | undefined, how: () => Promise<unknown>, anyway: boolean) {
   const d = docOf(id);
   if (!d?.saved || d.saved.to !== to) return void (await how());
   const face = d.saved.blocks ? null : await faceIn(d, to);
@@ -404,7 +405,7 @@ async function after(id: string, to: string | undefined, how: () => Promise<unkn
   const x = docOf(id);
   const next = face && x?.saved?.done ? await faceIn(x, to) : null;
   const says = (f: { d: DocMeta; c: DocContent }, voices: Saved['voices']) => lines({ ...f.d, saved: { ...d.saved!, voices } }, f.c, d.saved!.voice).map((l) => l.key).join();
-  if (face && next && says(face, d.saved.voices) === says(next, undefined)) return;
+  if (!anyway && face && next && says(face, d.saved.voices) === says(next, undefined)) return;
   await update(id, (x) => ({ saved: x.saved && { ...x.saved, blocks, voices: undefined, done: undefined, why: undefined, detail: undefined } }));
   if (now?.id === id) now.ctl.abort();
   void resume();
