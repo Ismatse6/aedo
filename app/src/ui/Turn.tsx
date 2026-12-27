@@ -59,7 +59,7 @@ export function Turn({ d, own, onClose }: { d: DocMeta; /** The language of the 
             </select>
           </label>
           <div className="row wrap end">
-            {d.tongue && now && !now.bad && <button className="btn" onClick={() => { void follow(d, d.tongue!.to, [d.position.chapter, 0], true).catch(() => {}); onClose(); }}>{t('turnWhole')}</button>}
+            {d.tongue && now && !now.bad && <button className="btn" onClick={() => { void follow(d, d.tongue!.to, [d.position.chapter, 0], 'whole').catch(() => {}); onClose(); }}>{t('turnWhole')}</button>}
             <button className="btn main" disabled={!langs.some((x) => x.l === to)} onClick={() => { void turnTo(d.id, to); onClose(); }}><Icon name="translate" size={19} />{t('translate')}</button>
           </div>
         </>

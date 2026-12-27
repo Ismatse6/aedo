@@ -3,6 +3,7 @@
 import io
 import json
 import re
+import sys
 import tarfile
 import threading
 import time
@@ -17,6 +18,7 @@ from aedo_server.config import Store
 from aedo_server.engines import EngineError, Manager
 from aedo_server.hardware import Gpu
 from aedo_server.mind import Busy, Mind
+from aedo_server.shelf import notes_of
 from aedo_server.translate import Translation, clean, good
 
 HERMES, IRIS = registry.BY_ID["hermes"], registry.BY_ID["iris"]
@@ -288,20 +290,107 @@ def test_with_no_room_for_both_the_small_one_translates(tmp_path, monkeypatch):
     assert mind.translator() is HERMES
 
 
-def test_the_model_waits_while_someone_listens(tmp_path, monkeypatch):
+@pytest.fixture
+def shared(tmp_path, monkeypatch):
+    """Una tarjeta en la que la voz y el modelo no caben a la vez, y un modelo que se cierra nada más arrancar."""
     m = Manager(Store(tmp_path))
     mind = Mind(m)
+    have(m, HERMES)
+    program = m.dir(HERMES) / "bin" / "llama-server"
+    program.parent.mkdir()
+    program.write_text("#!/bin/sh\nexit 1\n")
+    program.chmod(0o755)
     m.worker = FakeWorker(registry.recommended(TOWER))
+    m.used = m.heard = -1e9
     monkeypatch.setattr(mind_module, "gpu", lambda: LAPTOP)
+    launched = []
+    launch = mind._launch
+    monkeypatch.setattr(mind, "_launch", lambda *a: launched.append(m.current()) or launch(*a))
+    yield m, mind, launched
+    m.shutdown()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="usa un programa de Unix")
+def test_the_model_waits_while_someone_listens(shared):
+    m, mind, launched = shared
     m.heard = time.monotonic()
     with pytest.raises(Busy):
         mind.chat(HERMES, "hola")
-    assert m.current()
+    assert m.current() and not launched
     # Cuando nadie escucha, la voz deja el sitio.
     m.heard = -1e9
     with pytest.raises(EngineError):
         mind.chat(HERMES, "hola")
-    assert not m.current()
+    assert launched == [None] and not m.current()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="usa un programa de Unix")
+def test_the_model_never_cuts_a_sentence(shared):
+    m, mind, launched = shared
+    voice = m.worker
+    voice.gate.clear()
+    job = m.submit("una frase para una descarga", voice.spec.id, {"id": "x"}, "es", 50)
+    until = time.monotonic() + 3
+    while not voice.calls and time.monotonic() < until:
+        time.sleep(0.01)
+    with pytest.raises(Busy):
+        mind.chat(HERMES, "hola", patience=0)
+    voice.gate.set()
+    assert job.done.wait(3) and job.error is None and not launched
+    # Entre una frase y la siguiente de la misma descarga tampoco.
+    with pytest.raises(Busy):
+        mind.chat(HERMES, "hola", patience=0)
+
+
+def test_nothing_starts_while_a_voice_is_loading_or_the_server_is_closing(shared):
+    m, mind, launched = shared
+    with m.swap, pytest.raises(Busy):
+        mind.chat(HERMES, "hola")
+    mind.close()
+    with pytest.raises(Busy):
+        mind.chat(HERMES, "hola")
+    assert not launched and m.current()
+
+
+def test_a_job_that_breaks_does_not_stop_the_others(able, linked):  # noqa: F811
+    c, t = able
+    m = linked[2]
+    t.answer = lambda text, schema: 1 / 0
+    c.post("/api/text/roto", json={"lang": "en", "blocks": book()})
+    assert gather(c, "roto")[1]["error"]
+    # Se ha quitado el modelo con trabajo pendiente.
+    t.answer = None
+    t.gate.clear()
+    c.post("/api/text/uno", json={"lang": "en", "blocks": book(6, 6), "whole": True})
+    (m.dir(HERMES) / "ready.json").unlink()
+    t.gate.set()
+    assert "no model" in gather(c, "uno")[1]["error"]
+    have(m, HERMES)
+    c.post("/api/text/dos", json={"lang": "en", "blocks": book()})
+    assert len(gather(c, "dos")[0]) == 12
+
+
+def test_titles_are_translated_even_when_reading_ahead(able, monkeypatch):
+    monkeypatch.setattr(translate, "AHEAD", 300)
+    c, _ = able
+    blocks = [[n, -1, f"capítulo {n}"] for n in range(3)] + book()
+    c.post("/api/text/libro", json={"lang": "en", "blocks": blocks, "at": [1, 2]})
+    items, _ = gather(c, until=9)
+    assert items[0] == [1, -1, "CAPÍTULO 1"] and items[1][:2] == [1, 2]
+    assert {tuple(i[:2]) for i in items} >= {(0, -1), (2, -1)}
+
+
+def test_the_most_forgotten_job_makes_room(able):
+    c, _ = able
+    for n in range(22):
+        assert c.post(f"/api/text/l{n}", json={"lang": "en", "blocks": book(1, 1)}).status_code == 200
+    assert c.get("/api/text/l0/0").status_code == 404 and c.get("/api/text/l21/0").status_code == 200
+
+
+def test_a_note_on_a_translation_keeps_its_place():
+    place = {"chapter": 1, "block": 2, "from": 5, "last": 2, "to": 9, "lang": "en", "part": 0.25, "partTo": 7}
+    [n] = notes_of([{"id": "a", "at": 1, "text": "hola", "place": place, "quote": "x"}])
+    assert n["place"] == {**place, "partTo": 1}
 
 
 def test_a_text_model_needs_no_python(tmp_path, monkeypatch):

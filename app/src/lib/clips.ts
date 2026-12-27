@@ -20,7 +20,7 @@ export function hash(s: string): string {
 }
 
 /** The server is left out: the same voice from another computer sounds the same, so its audio is still good. */
-export const clipKey = (doc: string, v: VoiceRef, text: string, pause: number) => `${doc}:${hash(`${v.engine}|${v.id}|${pause}|${text}`)}`;
+export const clipKey = (doc: string, v: VoiceRef, text: string, pause: number, /** Of a translation: the same words sound different in another language. */ to?: string) => `${doc}:${hash(`${v.engine}|${v.id}|${pause}|${text}${to ? `|${to}` : ''}`)}`;
 
 export function measure(blob: Blob): Promise<number> {
   return new Promise((ok, fail) => {
@@ -53,6 +53,7 @@ export interface ClipRequest {
   text: string;
   pause: number;
   lang: string;
+  to?: string;
   priority: number;
   keep?: boolean;
   signal?: AbortSignal;
@@ -77,7 +78,7 @@ async function deviceClip(key: string, r: ClipRequest): Promise<AudioClip> {
 
 /** Audio for one sentence: from this device if it was heard before, otherwise from the server. */
 export async function clip(r: ClipRequest): Promise<AudioClip> {
-  const key = clipKey(r.doc, r.voice, r.text, r.pause);
+  const key = clipKey(r.doc, r.voice, r.text, r.pause, r.to);
   const running = pending.get(key);
   if (running) return running;
   const job = (async () => {
@@ -122,4 +123,4 @@ export async function clip(r: ClipRequest): Promise<AudioClip> {
   }
 }
 
-export const isSaved = (doc: string, v: VoiceRef, text: string, pause: number) => hasClip(clipKey(doc, v, text, pause)).catch(() => false);
+export const isSaved = (doc: string, v: VoiceRef, text: string, pause: number, to?: string) => hasClip(clipKey(doc, v, text, pause, to)).catch(() => false);

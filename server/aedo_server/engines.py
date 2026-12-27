@@ -20,6 +20,7 @@ import threading
 import time
 import zipfile
 import zlib
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -194,6 +195,7 @@ class Manager:
         self.jobs: dict[tuple, Job] = {}
         self.wake = threading.Condition(self.lock)
         self.used = time.monotonic()
+        self.speaking = False  # hay una frase a medias
         self.heard = -1e9  # la última frase que alguien pidió para oírla, y no para descargarla
         self.awake = Awake()
         self.mind = None  # el modelo de lenguaje, que comparte la tarjeta con la voz
@@ -416,7 +418,7 @@ class Manager:
     def _download(self, spec: Spec, f: registry.File, before: int, total: int, tries: int = 6) -> None:
         dest = self.dir(spec) / f.name
         step = tr("Descargando el modelo", "Downloading the model")
-        if dest.exists() and dest.stat().st_size == f.size:
+        if dest.exists() and dest.stat().st_size == f.size and (not f.sha256 or sha256_of(dest) == f.sha256):
             return
         part = dest.with_suffix(dest.suffix + ".part")
         for attempt in range(tries):
@@ -588,6 +590,31 @@ class Manager:
             if old:
                 old.close()
 
+    @contextlib.contextmanager
+    def lend(self, alone: Callable[[], bool], patience: float):
+        """La tarjeta, para que arranque el modelo de lenguaje: mientras tanto no se carga ninguna voz.
+
+        Si no caben los dos (`alone`), la voz se va. Da False si alguien la está usando o la va a usar.
+        """
+        if not self.swap.acquire(blocking=False):
+            yield False  # se está cargando una voz
+            return
+        try:
+            old, free = None, True
+            if alone():
+                with self.lock:
+                    now = time.monotonic()
+                    free = not self.speaking and not self.queue
+                    if free and self.current():
+                        free = now - self.heard >= patience and now - self.used >= 3
+                        if free:
+                            old, self.worker = self.worker, None
+            if old:
+                old.close()
+            yield free
+        finally:
+            self.swap.release()
+
     def shutdown(self) -> None:
         with self.lock:
             self.stopped = True
@@ -654,6 +681,7 @@ class Manager:
                 if self.stopped:
                     return
                 job = heapq.heappop(self.queue) if self.queue else None
+                self.speaking = job is not None
             if job is None:
                 self.unload()
                 continue
@@ -680,8 +708,9 @@ class Manager:
             finally:
                 with self.lock:
                     self.jobs.pop(job.key, None)
+                    self.speaking = False
+                    self.used = time.monotonic()
                 job.done.set()
-                self.used = time.monotonic()
 
     def _idle(self) -> bool:
         """Lleva mucho rato sin hablar y ocupa la tarjeta gráfica, que puede hacer falta para otra cosa."""

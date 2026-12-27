@@ -151,6 +151,8 @@ export interface DocMeta {
   hasOriginal: boolean;
   /** Voice chosen for this document only. */
   voice?: VoiceRef;
+  /** Where the reading of its translation is: its sentences change as it arrives. */
+  spot?: Place;
   /** Its translation: into what language, whether it is the one shown, and the voice chosen for it. */
   tongue?: { to: string; on: boolean; voice?: VoiceRef };
   form?: DocForm;
@@ -220,6 +222,8 @@ export interface Saved {
   detail?: string;
   /** The translation that was downloaded. Without it, the original. */
   to?: string;
+  /** Until all of it is translated, the sentences of `parts` are not settled: from and up to what paragraph of each chapter. */
+  blocks?: Record<number, [number, number]>;
 }
 
 export interface Waiting {

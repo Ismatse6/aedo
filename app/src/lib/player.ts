@@ -11,7 +11,7 @@ import { activeServer, settings } from './settings';
 import { PAGE, pageAt, pagesOf } from './pages';
 import { refreshServer, resolveVoice, sameVoice, serverOf, standInVoice, status, voiceOf, wake } from './speech';
 import { Store } from './store';
-import { arrived, closest, contentOf, faceOf, follow, into, isTurned, look, stamp, translating, unfollow } from './tongue';
+import { arrived, closest, contentOf, faceOf, follow, into, isTurned, look, seat, shownIn, stamp, translating, turned, unfollow } from './tongue';
 import type { Chapter, DocContent, DocMeta, Mark, Place, Segment, VoiceRef } from './types';
 
 export interface PlayerState {
@@ -174,11 +174,15 @@ export async function openDoc(id: string): Promise<boolean> {
   const content = own && (await contentOf(own));
   if (!own || !content) return false;
   const doc = faceOf(own, content);
-  if (player.get().doc?.id !== id) stop();
-  const chapter = Math.min(doc.position.chapter, content.chapters.length - 1);
+  if (player.get().doc?.id !== id) {
+    leave();
+    stop();
+  }
+  const at = seat(own, content);
+  const chapter = Math.min(at.chapter, content.chapters.length - 1);
   const segments = segmentsOf(doc, content, chapter);
   player.set({
-    doc, content, chapter, segments, index: Math.min(doc.position.segment, Math.max(0, segments.length - 1)), problem: null,
+    doc, content, chapter, segments, index: Math.min(at.segment, Math.max(0, segments.length - 1)), problem: null,
     voice: voiceOf(doc) ?? standInVoice(doc.lang), standIn: false, ended: false,
   });
   if (doc.progress > 0.003) moveLast();
@@ -189,9 +193,14 @@ export async function openDoc(id: string): Promise<boolean> {
   return true;
 }
 
-export function closeDoc() {
+/** The open document no longer needs to be translated for reading. */
+function leave() {
   const { doc } = player.get();
-  if (doc?.tongue) unfollow(doc.id, doc.tongue.to);
+  if (doc?.tongue) unfollow(doc.id, doc.tongue.to, 'read');
+}
+
+export function closeDoc() {
+  leave();
   stop();
   player.set({ doc: null, content: null, segments: [], index: 0, chapter: 0, problem: null, ended: false, sleep: null });
 }
@@ -205,8 +214,9 @@ async function savePosition(now = false) {
     if (!doc || !content) return;
     const latest = library.get().docs.find((d) => d.id === doc.id);
     if (!latest) return;
-    if (doc.tongue?.on) look(doc.id, doc.tongue.to, [chapter, segments[index]?.block ?? 0]);
-    const next: DocMeta = { ...latest, position: { chapter, segment: index }, progress: ended ? 1 : progressAt(doc, content, chapter, segments[index]), openedAt: Date.now(), page: pageAt(latest, content, chapter, segments[index]) };
+    const here = segments[index];
+    if (doc.tongue?.on) look(doc.id, doc.tongue.to, [chapter, here?.block ?? 0], isRaw(content, chapter, here));
+    const next: DocMeta = { ...latest, position: { chapter, segment: index }, spot: doc.tongue?.on && here ? stamp({ chapter, block: here.block, from: here.from }, content, doc) : undefined, progress: ended ? 1 : progressAt(doc, content, chapter, segments[index]), openedAt: Date.now(), page: pageAt(latest, content, chapter, segments[index]) };
     // PDFs added before their pages were counted.
     if (!next.pages && content.chapters.some((c) => c.blocks.some((b) => b.lines))) next.pages = pagesOf(latest, content);
     if (ended) next.finishedAt = Date.now();
@@ -519,7 +529,7 @@ async function handBack(text: string, pause: number): Promise<VoiceRef | null> {
   const { doc } = player.get();
   const main = doc && voiceOf(doc);
   if (!main || main.source === 'device') return null;
-  if (await isSaved(doc.id, main, text, pause)) return main;
+  if (await isSaved(doc.id, main, text, pause, shownIn(doc))) return main;
   // Its server no longer has it: it can only repeat what was downloaded.
   if (!sameVoice(resolveVoice(doc.lang, doc.voice), main)) return null;
   if (status.get().state === 'online') return Date.now() < tryAgainAt ? null : main;
@@ -533,7 +543,7 @@ async function handBack(text: string, pause: number): Promise<VoiceRef | null> {
 /** The voice with this sentence downloaded, when it has to be that one and not the current one. */
 async function downloaded(doc: DocMeta, voice: VoiceRef, standIn: boolean, text: string, pause: number): Promise<VoiceRef | null> {
   const s = doc.saved!;
-  const here = await isSaved(doc.id, s.voice, text, pause);
+  const here = await isSaved(doc.id, s.voice, text, pause, shownIn(doc));
   if (sameVoice(voice, s.voice)) {
     if (here) return null;
     // The download ends here, and perhaps its server is another one now.
@@ -587,7 +597,7 @@ async function speak() {
   if (isLive(voice)) return speakDevice(text, voice, mine);
   const spare = voice.source !== 'device' && standInVoice(doc.lang);
   // Known to be off: without this, a phone away from home would wait minutes for an answer.
-  if (spare && status.get().state === 'offline' && !(await isSaved(doc.id, voice, text, pause))) return void (mine === run && takeOver(status.get().problem ?? 'unreachable'));
+  if (spare && status.get().state === 'offline' && !(await isSaved(doc.id, voice, text, pause, shownIn(doc)))) return void (mine === run && takeOver(status.get().problem ?? 'unreachable'));
   if (mine !== run) return;
 
   ahead.abort();
@@ -605,7 +615,7 @@ async function speak() {
     const since = Date.now();
     for (let attempt = 0; ; attempt++) {
       try {
-        c = await clip({ doc: doc.id, voice, text, pause, lang: doc.lang, priority: 0, signal: ahead.signal });
+        c = await clip({ doc: doc.id, voice, text, pause, lang: doc.lang, to: shownIn(doc), priority: 0, signal: ahead.signal });
         break;
       } catch (e) {
         if (mine !== run) return;
@@ -717,7 +727,7 @@ function prepare(delay = 500) {
     // Only on the user's own server: others may charge for each sentence.
     if (voice.source !== 'device' && (status.get().state !== 'online' || serverOf(voice)?.kind !== 'aedo')) return;
     const text = spoken(segments[index], opts());
-    if (text) void clip({ doc: doc.id, voice, text, pause: rest(segments, index, content!.chapters[chapter].blocks), lang: doc.lang, priority: 1, signal }).catch(() => {});
+    if (text) void clip({ doc: doc.id, voice, text, pause: rest(segments, index, content!.chapters[chapter].blocks), lang: doc.lang, to: shownIn(doc), priority: 1, signal }).catch(() => {});
   }, delay);
 }
 
@@ -742,7 +752,7 @@ function prefetch(mine: number) {
       if (!text) continue;
       const pause = rest(segs, index, content!.chapters[chapter].blocks);
       try {
-        const c = await clip({ doc: doc.id, voice, text, pause, lang: doc.lang, priority: n, signal });
+        const c = await clip({ doc: doc.id, voice, text, pause, lang: doc.lang, to: shownIn(doc), priority: n, signal });
         // Where the voice may have to change, that is looked at between one sentence and the next.
         const same = !(standIn && segs[index].block !== from) && !(doc.saved && !sameVoice(voice, doc.saved.voice));
         // The other player may still be ending the previous one.
@@ -946,17 +956,21 @@ export async function turnTo(id: string, to: string | null) {
   if (!before) return;
   const was = open ? s.doc! : faceOf(own, before);
   const chapter = Math.min(open ? s.chapter : own.position.chapter, before.chapters.length - 1);
-  const seg = segmentsOf(was, before, chapter)[open ? s.index : own.position.segment];
+  const seg = segmentsOf(was, before, chapter)[open ? s.index : seat(own, before).segment];
   const place = stamp({ chapter, block: seg?.block ?? 0, from: seg?.from ?? 0 }, before, was);
-  if (own.tongue && own.tongue.to !== to) unfollow(id, own.tongue.to);
-  const next: DocMeta = { ...own, tongue: to ? { ...(own.tongue?.to === to && own.tongue), to, on: true } : own.tongue && { ...own.tongue, on: false } };
-  const content = (await contentOf(next))!;
+  if (own.tongue) unfollow(id, own.tongue.to, 'read');
+  const content = (await contentOf(turned(own, to ?? undefined)))!;
+  // Something may have changed meanwhile: a bookmark, a download that ends, or another book that has been opened.
+  const latest = library.get().docs.find((d) => d.id === id);
+  if (!latest) return;
+  const next = turned(latest, to ?? undefined);
   const face = faceOf(next, content);
   const segments = segmentsOf(face, content, chapter);
   const index = Math.max(0, segmentAt(segments, into(place, content, face)));
-  const done: DocMeta = { ...next, position: { chapter, segment: index } };
+  const s2 = segments[index];
+  const done: DocMeta = { ...next, position: { chapter, segment: index }, spot: to && s2 ? stamp({ chapter, block: s2.block, from: s2.from }, content, face) : undefined };
   library.set((l) => ({ docs: l.docs.map((d) => (d.id === id ? done : d)) }));
-  if (open) {
+  if (open && player.get().doc?.id === id) {
     halt();
     const doc = faceOf(done, content);
     player.set({ doc, content, chapter, segments, index, voice: voiceOf(doc) ?? standInVoice(doc.lang), standIn: false, problem: null });

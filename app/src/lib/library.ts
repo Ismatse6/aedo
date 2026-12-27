@@ -1,5 +1,5 @@
 import { describe } from './books';
-import { addDoc, addWaiting, allDocs, allNotes, deleteDoc, deleteNotes, getContent, getFile, getCover } from './db';
+import { addDoc, addWaiting, allDocs, allNotes, allTexts, deleteDoc, deleteNotes, getContent, getFile, getCover, restoreTexts } from './db';
 import { t, uiLang } from './i18n';
 import { baseLang, detectLang } from './lang';
 import { decodeText, isPhoto, parseFile, ParseError, parseText } from './parse';
@@ -188,8 +188,9 @@ export async function importLink(link: string): Promise<DocMeta> {
 export async function removeDoc(id: string): Promise<() => Promise<void>> {
   const meta = library.get().docs.find((d) => d.id === id);
   const written = notesOf(id);
-  const [content, file, cover] = await Promise.all([getContent(id), getFile(id), getCover(id)]);
+  const [content, file, cover, texts] = await Promise.all([getContent(id), getFile(id), getCover(id), allTexts(id)]);
   if (meta?.saved) (await import('./offline')).forget(id);
+  if (meta?.tongue) (await import('./tongue')).abandon(id);
   // First from the list: whatever was being written about it would bring it back.
   library.set((l) => ({ docs: l.docs.filter((d) => d.id !== id) }));
   notes.set((s) => ({ list: s.list.filter((n) => n.doc !== id) }));
@@ -199,7 +200,7 @@ export async function removeDoc(id: string): Promise<() => Promise<void>> {
     // Its audio is gone for good, but it was wanted.
     if (meta.saved) meta.saved = { ...meta.saved, have: 0, seconds: 0, size: 0, done: undefined };
     const [f, c] = [file, cover].map((x) => x && new Blob([x.data], { type: x.mime }));
-    if (content) await addDoc(meta, content, f, c);
+    if (content) await addDoc(meta, content, f, c).then(() => restoreTexts(texts));
     else if (meta.waiting) await addWaiting([{ meta, file: f, cover: c }]);
     else return;
     library.set((l) => ({ docs: [...l.docs, meta] }));

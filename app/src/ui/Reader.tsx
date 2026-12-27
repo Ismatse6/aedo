@@ -431,7 +431,7 @@ function Toc({ onPick, audio, marks }: { onPick: () => void; audio?: () => void;
   const rate = useSettings((s) => s.rate);
   const ref = useRef<HTMLElement>(null);
   const [here, setHere] = useState<number[]>([]);
-  useEffect(() => void savedChapters(doc!).then(setHere), [doc!.saved?.done, doc!.saved?.voice.id, !doc!.saved]);
+  useEffect(() => void savedChapters(doc!).then(setHere), [doc!.saved?.done, doc!.saved?.voice.id, !doc!.saved, isTurned(doc)]);
   useEffect(() => {
     // Recent browsers return a promise here, and an effect must return nothing.
     void ref.current?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'center' });

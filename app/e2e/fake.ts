@@ -60,6 +60,8 @@ export interface Fake {
   chores: Record<string, { tag: string; lang: string; at: [number, number]; whole: boolean; blocks: [number, number, string][]; made: [number, number, string][] }>;
   turned: number;
   turnDelay: number;
+  /** How many paragraphs ahead of the reading it goes, unless it is asked for all of it. */
+  turnAhead: number;
   /** Why it cannot translate. */
   turnError: string | null;
   /** Every header with which it was called. */
@@ -107,7 +109,7 @@ export interface Shelf {
 
 /** A voice server that lives inside the test. */
 export async function fakeServer(page: Page, o: Partial<Fake> = {}, base = SERVER): Promise<Fake> {
-  const f: Fake = { spoken: [], seconds: 0.4, fail: 0, mute: '', delay: 0, resting: false, pages: [], reader: null, batch: true, orders: {}, bundle: 5, shelf: null, home: null, open: false, down: false, stranger: false, arrivals: [], update: null, turns: null, chores: {}, turned: 3, turnDelay: 0, turnError: null, heard: [], addresses: [], devices: [{ id: 'd1', name: 'Este', created: 1766600000, seen: 1766600000, me: true }], ...o };
+  const f: Fake = { spoken: [], seconds: 0.4, fail: 0, mute: '', delay: 0, resting: false, pages: [], reader: null, batch: true, orders: {}, bundle: 5, shelf: null, home: null, open: false, down: false, stranger: false, arrivals: [], update: null, turns: null, chores: {}, turned: 3, turnDelay: 0, turnAhead: Infinity, turnError: null, heard: [], addresses: [], devices: [{ id: 'd1', name: 'Este', created: 1766600000, seen: 1766600000, me: true }], ...o };
   const me = randomUUID();
   const person = (d: string) => f.home?.people.find((p) => p.id === f.home!.who[d]);
   const sure = (d: string) => !f.home?.unsure.includes(d);
@@ -197,7 +199,8 @@ export async function fakeServer(page: Page, o: Partial<Fake> = {}, base = SERVE
       if (f.turnDelay) await new Promise((x) => setTimeout(x, f.turnDelay));
       const left = o.blocks.filter((b) => !o.made.includes(b));
       const ahead = left.filter(([c, b]) => c > o.at[0] || (c === o.at[0] && b >= o.at[1]));
-      if (!f.turnError) o.made.push(...[...ahead, ...left.filter((b) => !ahead.includes(b))].slice(0, f.turned));
+      if (!f.turnError) o.made.push(...(o.whole || f.turnAhead === Infinity ? [...ahead, ...left.filter((b) => !ahead.includes(b))] : ahead.filter((b) => b[1] < o.at[1] + f.turnAhead)).slice(0, f.turned));
+      for (let i = 0; i < 20 && o.made.length <= Number(from) && !f.turnError; i++) await new Promise((x) => setTimeout(x, 50));
       const items = o.made.slice(Number(from)).map(([c, b, text]) => [c, b, text.replace(/(^|[.?!…] )(\p{Lu})/gu, `$1${o.lang.toUpperCase()} $2`)]);
       return json(r, { tag: o.tag, total: 1, done: 1, next: Number(from) + items.length, over: o.made.length === o.blocks.length, waits: false, error: f.turnError, items }).catch(() => {});
     }

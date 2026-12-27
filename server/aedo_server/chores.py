@@ -5,6 +5,7 @@ Nada de esto llega al disco: ni el texto ni lo que sale de él. Si el servidor s
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from dataclasses import dataclass, field
@@ -14,6 +15,7 @@ from .engines import EngineError
 from .mind import Busy, Mind
 from .text import localized, said, tr
 
+log = logging.getLogger("aedo")
 PER_DEVICE = 20
 KEEP = 86400  # lo que espera un trabajo sin que nadie lo recoja
 PIECE = 400  # resultados que se entregan cada vez
@@ -46,6 +48,7 @@ class Chore:
     error: str | None = None
     closed: bool = False
     resting: bool = False
+    falls: int = 0  # tropiezos seguidos
     waits: bool = False  # la voz está usando la tarjeta
 
     @property
@@ -65,8 +68,9 @@ class Chores:
         self.drop(owner, name)
         c = Chore(owner, tag, work)
         with self.news:
-            if sum(o == owner for o, _ in self.all) >= PER_DEVICE:
-                raise EngineError(tr("Hay demasiados trabajos a la vez.", "There are too many jobs at once."))
+            # El más olvidado deja su sitio: quien lo quiera lo volverá a pedir.
+            while len(mine := [k for k in self.all if k[0] == owner]) >= PER_DEVICE:
+                self.all.pop(min(mine, key=lambda k: self.all[k].seen)).closed = True
             self.all[owner, name] = c
             if not self.thread:
                 self.thread = threading.Thread(target=self._loop, daemon=True)
@@ -135,7 +139,6 @@ class Chores:
         return max(ready, key=lambda c: (c.work.urgent(), c.seen), default=None)
 
     def _loop(self) -> None:
-        streak = 0
         while True:
             with self.news:
                 if self.stopped:
@@ -151,19 +154,24 @@ class Chores:
             except Busy:
                 with self.news:
                     c.waits = True
-                    self.news.wait(2)
+                    if not self.stopped:
+                        self.news.wait(2)
                 continue
-            except EngineError as e:
-                # Un tropiezo no estropea un libro; tres seguidos son una avería.
-                streak += 1
-                if streak >= 3 and not self.stopped:
-                    streak = 0
-                    with self.news:
-                        c.error = said(e)
+            except Exception as e:  # noqa: BLE001  un libro que falla no deja sin traducir a los demás
+                known = isinstance(e, EngineError)
+                if not known:
+                    log.exception("Un trabajo con texto ha fallado")
+                with self.news:
+                    # Un tropiezo no estropea un libro; tres seguidos son una avería.
+                    c.falls += 1
+                    if c.falls >= 3:
+                        c.error = said(e) if known else tr("El modelo de lenguaje ha fallado.", "The language model failed.")
                         self.news.notify_all()
+                    elif not self.stopped:
+                        self.news.wait(0.5)
                 continue
-            streak = 0
             with self.news:
+                c.falls = 0
                 c.waits = False
                 c.resting = made is None
                 c.made += made or []

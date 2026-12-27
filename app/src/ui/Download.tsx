@@ -143,13 +143,13 @@ export function Download({ id, onClose }: { id: string; onClose: () => void }) {
   const shown = d && shownIn(d);
   useEffect(() => void (d && contentOf(d).then((x) => setC(x ?? null))), [id, shown]);
   const done = !!d?.saved?.done;
-  useEffect(() => void (d && savedChapters(d).then((l) => setWhole(l.length > 0 && l.every((n) => n >= 1)))), [done]);
+  useEffect(() => void (d && savedChapters(d).then((l) => setWhole(l.length > 0 && l.every((n) => n >= 1)))), [done, shown]);
   if (!d) return null;
   return (
     <Sheet wide calm title={t('downloadAudio')} onClose={onClose}>
       <p className="hint">{t('downloadHint')}</p>
       {d.saved && <State d={d} />}
-      {c && !(done && whole) && <Choose d={faceOf(d, c)} c={c} />}
+      {c && !(done && whole && d.saved?.to === shown) && <Choose d={faceOf(d, c)} c={c} />}
     </Sheet>
   );
 }

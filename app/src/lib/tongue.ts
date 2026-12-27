@@ -1,6 +1,6 @@
 import { getContent, getTexts, putTexts, type Translated } from './db';
 import { baseLang } from './lang';
-import { segmentBlocks } from './segment';
+import { segmentAt, segmentBlocks } from './segment';
 import { collectText, dropText, moveText, orderText, ServerError, type ServerProblem, type TextBlock } from './server';
 import { activeServer, settings } from './settings';
 import { refreshServer, status } from './speech';
@@ -95,7 +95,9 @@ export function into<P extends Place>(p: P, c: DocContent, d: DocMeta): P {
   const to = shownIn(d);
   const blocks = c.chapters[p.chapter]?.blocks ?? [];
   // Counted before its paragraph was translated, it is no longer there.
-  if (p.lang === to && (!to || Math.abs((p.part ?? 0) * (blocks[p.block]?.text.length ?? 0) - p.from) < 2)) return p;
+  const still = (b: number, at: number, share = 0) => Math.abs(share * (blocks[b]?.text.length ?? 0) - at) < 2;
+  const s = 'to' in p ? (p as unknown as Stretch) : null;
+  if (p.lang === to && (!to || (still(p.block, p.from, p.part) && (!s || still(s.last, s.to, s.partTo))))) return p;
   const lang = to ?? d.lang;
   const part = (b: number, at: number, known?: number) => (p.lang ? (known ?? 0) : at / Math.max(1, blocks[b]?.was ?? blocks[b]?.text.length ?? 1));
   const near = (b: number, share: number, side: 'from' | 'to', after = -1) => {
@@ -104,12 +106,19 @@ export function into<P extends Place>(p: P, c: DocContent, d: DocMeta): P {
   };
   const { lang: _, part: from, ...rest } = p;
   const out = { ...rest, from: near(p.block, part(p.block, p.from, from), 'from') } as unknown as P;
-  if ('to' in p) {
-    const s = p as unknown as Stretch;
+  if (s) {
     Object.assign(out, { to: near(s.last, part(s.last, s.to, s.partTo), 'to', s.last === s.block ? out.from : -1) });
     delete (out as unknown as Stretch).partTo;
   }
   return stamp(out, c, d);
+}
+
+/** The sentence where the reading is. In a translation, the one kept by its number may be another by now. */
+export function seat(d: DocMeta, c: DocContent): DocMeta['position'] {
+  const { spot } = d;
+  if (!spot || spot.lang !== shownIn(d) || spot.chapter !== d.position.chapter) return d.position;
+  const segs = segmentBlocks(c.chapters[spot.chapter]?.blocks ?? [], shownIn(d));
+  return { chapter: spot.chapter, segment: segs.length ? segmentAt(segs, into(spot, c, d)) : 0 };
 }
 
 // Asking for it
@@ -122,7 +131,9 @@ export const arrived = new Store<{ id: string; to: string; blocks: TextBlock[] }
 /** The languages the server in use translates into. */
 export const canTurn = () => (status.get().state === 'online' ? (status.get().info?.translate ?? []) : []);
 
-interface Follower { ctl: AbortController; whole: boolean; at: [number, number]; done: Promise<void> }
+/** Who wants it: the reading, only what comes next; a download, or the person, all of it. */
+type Reason = 'read' | 'save' | 'whole';
+interface Follower { ctl: AbortController; why: Set<Reason>; at: [number, number]; /** The server knows the two above. */ told: boolean; done: Promise<void> }
 const followers = new Map<string, Follower>();
 const chore = (id: string, to: string) => `t.${to}.${id}`;
 
@@ -144,40 +155,66 @@ export const isWhole = async (id: string, to: string) => {
   return !!c && !missing(c, await getTexts(id, to)).length;
 };
 
-/**
- * Brings the translation as the server makes it, from where the reading is. It goes on until all of it is here or
- * someone stops it. `whole`: not only what is about to be read.
- */
-export function follow(d: DocMeta, to: string, at: [number, number], whole = false): Promise<void> {
+const whole = (f: Follower) => f.why.has('save') || f.why.has('whole');
+
+/** Brings the translation as the server makes it, from where the reading is, until all of it is here or nobody wants it. */
+export function follow(d: DocMeta, to: string, at: [number, number], why: Reason = 'read'): Promise<void> {
   const key = chore(d.id, to);
   const old = followers.get(key);
   if (old) {
-    old.whole ||= whole;
-    look(d.id, to, at);
+    const more = !old.why.has(why);
+    old.why.add(why);
+    if (more || why === 'read') tell(key, old, at, more);
     return old.done;
   }
-  const f: Follower = { ctl: new AbortController(), whole, at, done: Promise.resolve() };
+  const f: Follower = { ctl: new AbortController(), why: new Set([why]), at, told: false, done: Promise.resolve() };
   followers.set(key, f);
-  f.done = bring(d, to, f).finally(() => followers.delete(key));
+  f.done = bring(d, to, f).finally(() => followers.get(key) === f && followers.delete(key));
   return f.done;
 }
 
-/** The reading has moved: what comes next there goes first. */
-export function look(id: string, to: string, at: [number, number]) {
-  const f = followers.get(chore(id, to));
-  const s = activeServer(settings.get());
-  if (!f || (f.at[0] === at[0] && Math.abs(f.at[1] - at[1]) < 3)) return;
+/** Tells the server what goes first. If it does not hear, `bring` tells it again. */
+function tell(name: string, f: Follower, at: [number, number], anyway = false) {
+  if (!anyway && f.told && f.at[0] === at[0] && f.at[1] === at[1]) return;
   f.at = at;
-  if (s?.kind === 'aedo' && status.get().state === 'online') void moveText(s, chore(id, to), { at, whole: f.whole }).catch(() => {});
+  f.told = false;
+  const s = activeServer(settings.get());
+  if (s?.kind !== 'aedo' || status.get().state !== 'online') return;
+  void moveText(s, name, { at, whole: whole(f) }).then(() => (f.told ||= f.at === at), () => {});
 }
 
-export function unfollow(id: string, to: string, forget = false) {
-  const f = followers.get(chore(id, to));
-  // A download still needs it.
-  if (f?.whole && !forget) return;
-  f?.ctl.abort();
+/** The reading has moved: what comes next there goes first. `now`: it is waiting for it. */
+export function look(id: string, to: string, at: [number, number], now = false) {
+  const key = chore(id, to);
+  const f = followers.get(key);
+  // The server goes well ahead: there is no need to tell it every paragraph.
+  if (f && (now || f.at[0] !== at[0] || at[1] < f.at[1] || at[1] >= f.at[1] + 3)) tell(key, f, at);
+}
+
+/** Someone no longer needs it. It goes on if there is anyone else. */
+export function unfollow(id: string, to: string, why: Reason) {
+  const key = chore(id, to);
+  const f = followers.get(key);
+  if (!f?.why.delete(why)) return;
+  if (f.why.size) return tell(key, f, f.at, true);
+  f.ctl.abort();
+  followers.delete(key);
+  if (why !== 'read') drop(key);
+}
+
+const drop = (name: string) => {
   const s = activeServer(settings.get());
-  if (forget && s?.kind === 'aedo') void dropText(s, chore(id, to)).catch(() => {});
+  if (s?.kind === 'aedo') void dropText(s, name).catch(() => {});
+};
+
+/** The document leaves: nobody goes on with any of its translations. */
+export function abandon(id: string) {
+  for (const [key, f] of followers)
+    if (key.endsWith(`.${id}`)) {
+      f.ctl.abort();
+      followers.delete(key);
+      drop(key);
+    }
 }
 
 const pause = (ms: number, signal: AbortSignal) =>
@@ -216,18 +253,30 @@ async function bring(d: DocMeta, to: string, f: Follower) {
     }
     try {
       if (translating.get().id !== d.id || translating.get().state === 'idle' || translating.get().state === 'off') say('working');
+      // It may be at it since another day: first, where the reading is now.
+      if (!f.told) {
+        const { at } = f;
+        const all = whole(f);
+        const known = await moveText(s, name, { at, whole: all }, signal).then(() => true, (e) => { if (e instanceof ServerError && e.status === 404) return false; throw e; });
+        f.told = f.at === at && whole(f) === all;
+        if (!known) from = 0;
+      }
       const r = await collectText(s, name, from, signal);
+      if (signal.aborted) break;
       if (!r || r.tag !== to || (r.over && !r.items.length)) {
         // It never knew of it, or it was restarted.
         if (++orders > 4) throw new ServerError('failed');
-        await orderText(s, name, { tag: to, lang: to, title: d.title, author: d.author ?? '', at: f.at, whole: f.whole, blocks: left }, signal);
+        const { at } = f;
+        const all = whole(f);
+        await orderText(s, name, { tag: to, lang: to, title: d.title, author: d.author ?? '', at, whole: all, blocks: left }, signal);
+        f.told = f.at === at && whole(f) === all;
         from = 0;
         continue;
       }
       if (r.error) throw new ServerError('failed', r.error);
       const items = r.items.filter((b) => size.has(`${b[0]}:${b[1]}`));
       if (items.length) {
-        await putTexts(d.id, to, items);
+        if (!(await putTexts(d.id, to, items))) return;
         orders = 0;
         const here = new Set(items.map((b) => `${b[0]}:${b[1]}`));
         left = left.filter((b) => !here.has(`${b[0]}:${b[1]}`));

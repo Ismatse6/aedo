@@ -41,7 +41,7 @@ Cómo se ve (`LibraryView`) son tres datos: `group`, `sort` y `layout`. Los de l
 Una traducción es el mismo documento, párrafo a párrafo, y no otro libro. En la base de datos solo se guarda el texto que cambia (`texts`, por idioma y capítulo), y `tongue.ts` compone la **cara** que se ve: su texto, su idioma y su voz. El reproductor, las notas y las descargas trabajan con esa cara y no saben cuál de las dos es.
 
 - Un sitio del libro es un párrafo y un punto dentro de él. Lo apuntado en una traducción lleva su idioma y qué parte del párrafo es (`stamp`). Al mirarlo en el otro texto, es la frase que empieza más cerca de ese punto (`into`).
-- El servidor traduce desde donde se lee, hasta 40 000 caracteres por delante, y sigue cuando la lectura avanza (`translate.py`). Para descargar el audio se traduce antes el libro entero.
+- El servidor traduce desde donde se lee, hasta 40 000 caracteres por delante (un documento más corto, entero), y sigue cuando la lectura avanza (`translate.py`). Para descargar el audio se traduce antes el libro entero.
 - Un párrafo que aún no ha llegado se ve en gris, en su idioma. Si la voz lo alcanza, espera y sigue sola.
 - `chores.py` lleva los encargos en memoria: nada del texto llega al disco del servidor. El móvil los recoge por partes, y si el servidor se reinicia pide solo lo que le falta.
 - `mind.py` pone en marcha el modelo con llama.cpp cuando hay trabajo y lo apaga a los cinco minutos. Si no cabe en la tarjeta con la voz, se turnan: la voz siempre va delante, y mientras alguien escucha traduce el modelo pequeño si está instalado.

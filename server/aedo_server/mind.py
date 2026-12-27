@@ -36,6 +36,7 @@ class Mind:
         self.proc: subprocess.Popen | None = None
         self.http: httpx.Client | None = None
         self.log = None
+        self.stopped = False  # el servidor se apaga: ya no arranca nada más
         self.moved = False  # se ha cerrado a propósito, para dejar sitio a la voz
         self.used = 0.0
         self.timer: threading.Timer | None = None
@@ -112,13 +113,11 @@ class Mind:
         return choice["message"].get("content") or "", [(x["token"], x["logprob"]) for x in seen]
 
     def _ready(self, spec: Spec, patience: float) -> None:
+        if self.stopped:
+            raise Busy
         if self.current() is spec:
             return
         self._drop()
-        if self.apart(spec) and self.manager.current():
-            if time.monotonic() - self.manager.heard < patience:
-                raise Busy
-            self.manager.unload()
         home = self.manager.dir(spec)
         name = "llama-server.exe" if WINDOWS else "llama-server"
         program = next((home / "bin").rglob(name), None)
@@ -128,17 +127,10 @@ class Mind:
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
         key = secrets.token_hex(16)
-        self.moved = False
-        self.log = open(self.manager.logs / f"{spec.id}.log", "w", encoding="utf-8", errors="replace")  # noqa: SIM115
-        self.proc = subprocess.Popen(
-            self._command(program, home, spec, port),
-            env={**os.environ, "LLAMA_API_KEY": key},
-            stdin=subprocess.DEVNULL,
-            stdout=self.log,
-            stderr=self.log,
-            **NO_WINDOW,
-        )
-        self.spec = spec
+        with self.manager.lend(lambda: self.apart(spec), patience) as free:
+            if not free or self.stopped:
+                raise Busy
+            self._launch(self._command(program, home, spec, port), spec, key)
         self.http = httpx.Client(
             base_url=f"http://127.0.0.1:{port}", headers={"Authorization": f"Bearer {key}"}, timeout=600, trust_env=False
         )
@@ -164,6 +156,23 @@ class Mind:
             # Lo que no quepa en la tarjeta va al procesador, en vez de no arrancar.
             "--fit-target", "256",
         ]  # fmt: skip
+
+    def _launch(self, command: list[str], spec: Spec, key: str) -> None:
+        self.moved = False
+        try:
+            self.log = open(self.manager.logs / f"{spec.id}.log", "w", encoding="utf-8", errors="replace")  # noqa: SIM115
+            self.proc = subprocess.Popen(
+                command,
+                env={**os.environ, "LLAMA_API_KEY": key},
+                stdin=subprocess.DEVNULL,
+                stdout=self.log,
+                stderr=self.log,
+                **NO_WINDOW,
+            )
+        except OSError as e:
+            self._drop()
+            raise EngineError(tr("El modelo de lenguaje no ha arrancado.", "The language model did not start.")) from e
+        self.spec = spec
 
     # Dejar sitio
 
@@ -203,6 +212,7 @@ class Mind:
         """Con `spec`, solo si es ese el que está en marcha."""
         if spec and self.spec is not spec:
             return
+        self.stopped = self.stopped or not spec
         if proc := self.proc:
             self.moved = True
             proc.kill()  # la pregunta a medias termina ya

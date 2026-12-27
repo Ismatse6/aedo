@@ -9,8 +9,9 @@ from __future__ import annotations
 import json
 import re
 
+from .engines import EngineError
 from .mind import Mind
-from .text import split
+from .text import split, tr
 
 AHEAD = 40_000  # caracteres que se traducen por delante de la lectura si no se ha pedido el libro entero
 GROUP = 1800  # lo que se traduce de una vez
@@ -48,14 +49,16 @@ class Translation:
         self.lang, self.title, self.author = lang, title, author
         self.at, self.whole = at, whole
         self.out: dict[int, str] = {}
+        self.titles = {c: i for i, (c, b, _) in enumerate(blocks) if b < 0}
         self.total = sum(len(t) for *_, t in blocks)
+        self.short = self.total <= AHEAD  # un artículo se traduce entero
         self.done = 0
 
     def over(self) -> bool:
         return len(self.out) >= len(self.blocks)
 
     def move(self, at: tuple[int, int], whole: bool) -> None:
-        self.at, self.whole = at, whole or self.whole
+        self.at, self.whole = at, whole
 
     def _start(self) -> int:
         return next((i for i, (c, b, _) in enumerate(self.blocks) if (c, b) >= self.at), 0)
@@ -63,6 +66,9 @@ class Translation:
     def _next(self) -> tuple[int | None, int]:
         """El primer párrafo sin traducir desde donde se lee, y cuántos caracteres hay hasta él."""
         n, start = len(self.blocks), self._start()
+        # El título del capítulo que se lee está antes que su texto, pero se ve arriba.
+        if (title := self.titles.get(self.at[0])) is not None and title not in self.out:
+            return title, 0
         far = 0
         for k in range(n):
             i = (start + k) % n
@@ -73,13 +79,22 @@ class Translation:
 
     def urgent(self) -> bool:
         i, far = self._next()
-        return i is not None and i >= self._start() and far < 1500
+        return i is not None and self._ahead(i) and far < 1500
+
+    def _ahead(self, i: int) -> bool:
+        return i >= self._start() or i == self.titles.get(self.at[0])
 
     def step(self, mind: Mind) -> list | None:
         first, far = self._next()
-        if first is None or (not self.whole and (far > AHEAD or first < self._start())):
+        if first is None:
             return None
         spec = mind.translator()
+        if not spec:
+            raise EngineError(tr("No hay ningún modelo para traducir.", "There is no model to translate with."))
+        if not (self.whole or self.short) and (far > AHEAD or not self._ahead(first)):
+            # Lo de delante ya está. Los demás títulos se ven en el índice, y son cortos.
+            left = [i for i in self.titles.values() if i not in self.out]
+            return self._make(mind, spec, left[: 12 if spec.extra.get("cast") else 1], 90) if left else None
         big = bool(spec and spec.extra.get("cast"))
         room = FIRST if far < 300 else GROUP
         group = [first]
@@ -87,13 +102,17 @@ class Translation:
         while (
             big and (i := group[-1] + 1) < len(self.blocks) and i not in self.out and self.blocks[i][0] == self.blocks[first][0]
         ):
+            if first < self._start() and i < self._start():
+                break  # el título, y el principio del capítulo ya ha quedado atrás
             if sum(len(self.blocks[g][2]) for g in group) + len(self.blocks[i][2]) > room:
                 break
             group.append(i)
-        texts = [self.blocks[i][2] for i in group]
-        patience = 8 if self.urgent() else 90
+        return self._make(mind, spec, group, 8 if self.urgent() else 90)
+
+    def _make(self, mind: Mind, spec, group: list[int], patience: float) -> list:
+        texts, before = [self.blocks[i][2] for i in group], self._before(group[0])
         ask = Asker(mind, spec, self, patience)
-        done = ask.many(texts, *self._before(first)) if len(texts) > 1 else [ask.one(texts[0], *self._before(first))]
+        done = ask.many(texts, *before) if len(texts) > 1 else [ask.one(texts[0], *before)]
         for i, t in zip(group, done, strict=True):
             self.out[i] = t
             self.done += len(self.blocks[i][2])

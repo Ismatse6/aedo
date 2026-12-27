@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import { expect, test } from 'vitest';
 import { deleteDoc, getTexts, putDoc, putTexts } from '../src/lib/db';
 import { segmentBlocks } from '../src/lib/segment';
-import { faceOf, into, isTurned, merge, shownIn, stamp, turned, wanted } from '../src/lib/tongue';
+import { faceOf, into, isTurned, merge, seat, shownIn, stamp, turned, wanted } from '../src/lib/tongue';
 import type { DocContent, DocMeta, Place, Stretch } from '../src/lib/types';
 
 const one = 'Llegó el invierno a la aldea sin avisar a nadie. Nadie había guardado leña para el fuego. Los lobos bajaron del monte aquella misma noche.';
@@ -75,8 +75,28 @@ test('cada idioma se guarda aparte, se completa por partes y se borra con el lib
   await putTexts('d', 'en', [[0, 0, 'One'], [1, -1, 'Two']]);
   await putTexts('d', 'en', [[0, 1, 'Winter']]);
   await putTexts('d', 'fr', [[0, 0, 'Un']]);
+  await putDoc({ ...doc, id: 'otro' });
   await putTexts('otro', 'en', [[0, 0, 'Other']]);
   expect((await getTexts('d', 'en')).map((x) => x.blocks)).toEqual([{ 0: 'One', 1: 'Winter' }, { [-1]: 'Two' }]);
   await deleteDoc('d');
   expect([(await getTexts('d', 'en')).length, (await getTexts('d', 'fr')).length, (await getTexts('otro', 'en')).length]).toEqual([0, 0, 1]);
+  // What was on its way does not bring back a deleted book.
+  expect(await putTexts('d', 'en', [[0, 0, 'One']])).toBe(false);
+  expect(await getTexts('d', 'en')).toEqual([]);
+});
+
+test('una nota sobre un párrafo sin traducir se ajusta cuando llega, también por el final', () => {
+  const before = merge(content, []);
+  const p = stamp<Stretch>({ chapter: 0, block: 1, from: 0, last: 1, to: one.length }, before, en);
+  const there = into(p, merge(content, texts), en);
+  expect(eno.slice(there.from, there.to)).toBe(eno);
+});
+
+test('la lectura vuelve a su frase aunque hayan llegado párrafos de delante', () => {
+  const two = { ...content, chapters: [{ title: '', blocks: [{ type: 'p', text: one }, { type: 'p', text: one }] }] } as unknown as DocContent;
+  const before = merge(two, []);
+  const spot = stamp<Place>({ chapter: 0, block: 1, from: one.indexOf('Los lobos') }, before, en);
+  const after = merge(two, [{ ...texts[0], blocks: { 0: 'A single short sentence instead of three.' } }]);
+  const at = seat({ ...en, position: { chapter: 0, segment: 5 }, spot }, after);
+  expect(segmentBlocks(after.chapters[0].blocks, 'en')[at.segment]).toMatchObject({ block: 1, text: 'Los lobos bajaron del monte aquella misma noche.' });
 });

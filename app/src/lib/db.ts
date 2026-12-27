@@ -72,15 +72,25 @@ export async function deleteNotes(ids: string[]) {
 }
 
 export const getTexts = async (doc: string, to: string) => (await (await open()).getAllFromIndex('texts', 'doc', doc)).filter((x) => x.to === to);
-export async function putTexts(doc: string, to: string, list: [number, number, string][]) {
-  const tx = (await open()).transaction('texts', 'readwrite');
+/** False when the document is no longer here: what was on its way would stay for ever. */
+export async function putTexts(doc: string, to: string, list: [number, number, string][]): Promise<boolean> {
+  const tx = (await open()).transaction(['docs', 'texts'], 'readwrite');
+  const store = tx.objectStore('texts');
+  if (!(await tx.objectStore('docs').getKey(doc))) return false;
   for (const chapter of new Set(list.map((x) => x[0]))) {
     const key = `${doc}:${to}:${chapter}`;
-    const blocks = { ...(await tx.store.get(key))?.blocks };
+    const blocks = { ...(await store.get(key))?.blocks };
     for (const [c, b, text] of list) if (c === chapter) blocks[b] = text;
-    await tx.store.put({ key, doc, to, chapter, blocks });
+    await store.put({ key, doc, to, chapter, blocks });
   }
   await tx.done;
+  return true;
+}
+/** All its translations, to be able to put them back. */
+export const allTexts = async (doc: string) => (await open()).getAllFromIndex('texts', 'doc', doc);
+export async function restoreTexts(list: Translated[]) {
+  const tx = (await open()).transaction('texts', 'readwrite');
+  await Promise.all([...list.map((x) => tx.store.put(x)), tx.done]);
 }
 
 export const allDocs = async () => (await open()).getAll('docs');

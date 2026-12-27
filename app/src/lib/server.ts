@@ -163,6 +163,8 @@ async function send(s: { url: string; token?: string; kind?: ServerConfig['kind'
       }
       if (!j.signs) throw new ServerError('old', detail);
     }
+    // Another computer at the same address knows nothing of it either: that is not a reason to send it everything again.
+    if (r.status === 404 && signed && !r.mine && !s.loose) throw new ServerError('not-aedo', detail);
     if (r.status === 401 || r.status === 403) throw new ServerError('auth', detail);
     if (r.status === 429 || r.status === 503) throw new ServerError('busy', detail);
     throw new ServerError('failed', detail || `HTTP ${r.status}`, r.status);
@@ -351,7 +353,7 @@ export type TextBlock = [number, number, string];
 const textUrl = (name: string, part?: string | number) => `/api/text/${encodeURIComponent(name)}${part === undefined ? '' : `/${part}`}`;
 export const orderText = (s: ServerConfig, name: string, o: { tag: string; lang: string; title: string; author: string; at: [number, number]; whole: boolean; blocks: TextBlock[] }, signal?: AbortSignal) =>
   call(s, textUrl(name), { body: o, signal, timeout: 120000 });
-export const moveText = (s: ServerConfig, name: string, o: { at: [number, number]; whole: boolean }) => call(s, textUrl(name, 'at'), { body: o });
+export const moveText = (s: ServerConfig, name: string, o: { at: [number, number]; whole: boolean }, signal?: AbortSignal) => call(s, textUrl(name, 'at'), { body: o, signal });
 export const dropText = (s: ServerConfig, name: string) => call(s, textUrl(name), { method: 'DELETE' });
 
 export interface TextDelivery<T = TextBlock> {

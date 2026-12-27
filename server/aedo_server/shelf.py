@@ -141,6 +141,10 @@ def notes_of(raw) -> list[dict]:
         keys = ("chapter", "block", "from", "last", "to")
         if isinstance(place, dict) and all(number(place.get(k)) and place[k] >= 0 for k in keys):
             note["place"] = {k: int(place[k]) for k in keys}
+            # Escrita sobre una traducción: en cuál, y qué parte del párrafo es.
+            if lang := plain(place.get("lang"), 12):
+                parts = {k: min(1, max(0, place[k])) for k in ("part", "partTo") if number(place.get(k))}
+                note["place"] |= {"lang": lang, **parts}
             note["quote"] = plain(n.get("quote"), MAX_NOTE)
         out.append(note)
     return out

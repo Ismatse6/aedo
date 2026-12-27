@@ -85,7 +85,7 @@ test('un marcador puesto en un idioma está en el otro', async ({ page }) => {
 });
 
 test('descarga la traducción entera y se oye sin servidor', async ({ page }) => {
-  const f = await start(page, { turned: 4, turnDelay: 150, seconds: 0.2, bundle: 200 });
+  const f = await start(page, { turned: 4, turnDelay: 150, turnAhead: 2, seconds: 0.2, bundle: 200 });
   await translate(page);
   await page.getByRole('button', { name: 'Más opciones' }).first().click();
   await page.getByRole('menuitem', { name: 'Descargar audio' }).click();
@@ -124,4 +124,41 @@ test('sin un modelo, dice dónde instalarlo; un servidor antiguo no lo ofrece', 
   await page.getByText('El aedo ciego').first().click();
   await expect(heading(page)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Traducir', exact: true })).toHaveCount(0);
+});
+
+test('al volver atrás, lo que falta se traduce primero', async ({ page }) => {
+  const f = await start(page, { turnAhead: 3 });
+  await page.locator('.sheet .s').last().click();
+  await page.getByRole('button', { name: 'Pausar' }).click();
+  await translate(page);
+  await expect(page.locator('.s.on')).toContainText('EN ');
+  await expect(heading(page)).toHaveText('El aedo ciego');
+  await heading(page).locator('.s').click();
+  await expect(heading(page)).toHaveText('EN El aedo ciego');
+  await expect.poll(() => f.spoken.at(-1)?.text).toContain('EN ');
+});
+
+test('retoma el encargo que dejó a medias, por donde se lee ahora', async ({ page }) => {
+  const f = await start(page, { turnAhead: 1 });
+  await translate(page);
+  await expect(heading(page)).toHaveText('EN El aedo ciego');
+  await page.getByRole('button', { name: 'Ver el original' }).click();
+  await page.locator('.sheet .s').last().click();
+  await page.getByRole('button', { name: 'Pausar' }).click();
+  const [job] = Object.values(f.chores);
+  await page.getByRole('button', { name: 'Ver la traducción' }).click();
+  await expect(page.locator('.sheet .s').last()).toContainText('EN ');
+  expect(Object.values(f.chores)).toEqual([job]);
+});
+
+test('deshacer el borrado devuelve también la traducción', async ({ page }) => {
+  const f = await start(page);
+  await translate(page);
+  await expect(page.locator('.s.raw')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Más opciones' }).first().click();
+  await page.getByRole('menuitem', { name: 'Eliminar' }).click();
+  await page.getByRole('button', { name: 'Deshacer' }).click();
+  f.turns = [];
+  await page.getByText('El aedo ciego').first().click();
+  await expect(heading(page)).toHaveText('EN El aedo ciego');
 });
