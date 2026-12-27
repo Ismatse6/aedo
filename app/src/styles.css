@@ -399,6 +399,9 @@ dialog > .body { padding: 8px 22px 22px; overflow-y: auto; display: grid; grid-a
 .bar { display: flex; align-items: center; gap: 4px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--bg); position: relative; z-index: 5; }
 .bar h1 { flex: 1; font-size: 15px; font-weight: 560; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 8px; }
 .bar h1 small { color: var(--ink-2); font-weight: 400; font-size: 14px; margin-inline-start: 8px; }
+.turning { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; padding: 8px 14px; font-size: 14px; color: var(--ink-2); background: var(--side); border-bottom: 1px solid var(--line); }
+.turning.bad { color: var(--wine-text); }
+.text .s.raw { opacity: 0.5; }
 .findbar { display: flex; align-items: center; gap: 4px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--side); }
 .findbar .field { min-height: 38px; max-width: 420px; }
 .findbar output { color: var(--ink-2); font-size: 14px; padding: 0 8px; white-space: nowrap; }

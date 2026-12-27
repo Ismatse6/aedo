@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from 'react';
-import { getContent } from '../lib/db';
 import { bytes, duration, t as tr, useT, type Key } from '../lib/i18n';
 import { library } from '../lib/library';
 import { chapterParts, download, offline, removeDownload, retry, savedChapters, stopDownload, stretch, voiceFor } from '../lib/offline';
@@ -8,6 +7,7 @@ import { useSettings } from '../lib/settings';
 import { originalOf } from '../lib/shared';
 import { sameVoice, status } from '../lib/speech';
 import { useStore } from '../lib/store';
+import { contentOf, faceOf, isTurned, shownIn } from '../lib/tongue';
 import type { DocContent, DocMeta } from '../lib/types';
 import { Icon } from './icons';
 import { Segmented, Sheet, Slider } from './kit';
@@ -22,7 +22,7 @@ export function useSaving(d: DocMeta): string | null {
   const job = useStore(offline, (s) => s.jobs[d.id]);
   if (d.saved?.why) return t('savingStopped');
   if (!job) return null;
-  return t(job.state === 'making' ? 'saving' : job.state === 'queued' ? 'savingQueued' : 'savingWaits', { p: Math.floor(job.p * 100) });
+  return t(job.state === 'translating' ? 'savingTurns' : job.state === 'making' ? 'saving' : job.state === 'queued' ? 'savingQueued' : 'savingWaits', { p: Math.floor(job.p * 100) });
 }
 
 function State({ d }: { d: DocMeta }) {
@@ -82,7 +82,7 @@ function Choose({ d, c }: { d: DocMeta; c: DocContent }) {
   useEffect(() => void navigator.storage?.estimate?.().then((e) => e.quota && setRoom(e.quota - (e.usage ?? 0)), () => {}), []);
 
   if (!voice) return st.state === 'none' ? <button className="choice" onClick={() => go('/connect')}><Icon name="server" size={24} /><span><b>{t('connect')}</b><small>{t('saveNeeds')}</small></span></button> : <p className="hint">{t('saveNeeds')}</p>;
-  const other = d.saved && !sameVoice(d.saved.voice, voice);
+  const other = d.saved && !(sameVoice(d.saved.voice, voice) && d.saved.to === shownIn(d));
   const start = () => {
     void download(d.id, mode === 'hours' ? some.parts : chapterParts(mode === 'chapters' ? picked : c.chapters.map((_, i) => i)), voice);
     pick([]);
@@ -124,6 +124,7 @@ function Choose({ d, c }: { d: DocMeta; c: DocContent }) {
       <p className="hint">{[mode !== 'hours' && chars > 0 && t('about', { t: duration(chars / CPS / rate, t) }), chars > 0 && t('weighs', { v: bytes(weight) }), t('withVoice', { v: voice.name })].filter(Boolean).join(' · ')}</p>
       {other && d.saved!.have > 0 && <p className="hint">{t('replaces', { v: d.saved!.voice.name })}</p>}
       {weight > room && <p className="err">{t('noRoom')}</p>}
+      {isTurned(d) && c.chapters.some((x) => x.blocks.some((b) => b.raw)) && <p className="hint">{t('saveTurns')}</p>}
       {st.state === 'offline' && <p className="hint">{t('saveLater')}</p>}
       {st.state === 'online' && !st.info?.batch && <p className="hint">{t(st.info ? 'oldServer' : 'savingAwake')}</p>}
       <div className="row sticky">
@@ -139,7 +140,8 @@ export function Download({ id, onClose }: { id: string; onClose: () => void }) {
   const d = useStore(library, (s) => s.docs.find((x) => x.id === id));
   const [c, setC] = useState<DocContent | null>(null);
   const [whole, setWhole] = useState(false);
-  useEffect(() => void getContent(id).then((x) => setC(x ?? null)), [id]);
+  const shown = d && shownIn(d);
+  useEffect(() => void (d && contentOf(d).then((x) => setC(x ?? null))), [id, shown]);
   const done = !!d?.saved?.done;
   useEffect(() => void (d && savedChapters(d).then((l) => setWhole(l.length > 0 && l.every((n) => n >= 1)))), [done]);
   if (!d) return null;
@@ -147,7 +149,7 @@ export function Download({ id, onClose }: { id: string; onClose: () => void }) {
     <Sheet wide calm title={t('downloadAudio')} onClose={onClose}>
       <p className="hint">{t('downloadHint')}</p>
       {d.saved && <State d={d} />}
-      {c && !(done && whole) && <Choose d={d} c={c} />}
+      {c && !(done && whole) && <Choose d={faceOf(d, c)} c={c} />}
     </Sheet>
   );
 }

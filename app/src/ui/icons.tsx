@@ -5,6 +5,7 @@ const P: Record<string, ReactNode> = {
   voice: <path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10.500v3" />,
   settings: <><path d="M4 7h9M17 7h3M4 17h3M11 17h9" /><circle cx="15" cy="7" r="2.200" /><circle cx="9" cy="17" r="2.200" /></>,
   plus: <path d="M12 5v14M5 12h14" />,
+  translate: <><path d="M4 6h10M9 4v2M12 6c-1 4.500-4 7.500-8 9M6.500 9.500c1.500 3 4 5 6.500 6" /><path d="m12.500 20 4-10 4 10M14 16.500h5" /></>,
   search: <><circle cx="11" cy="11" r="6.500" /><path d="m16 16 4.500 4.500" /></>,
   more: <><circle cx="5" cy="12" r="1" fill="currentColor" /><circle cx="12" cy="12" r="1" fill="currentColor" /><circle cx="19" cy="12" r="1" fill="currentColor" /></>,
   close: <path d="m6 6 12 12M18 6 6 18" />,

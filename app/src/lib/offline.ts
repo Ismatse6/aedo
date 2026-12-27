@@ -1,5 +1,5 @@
 import { clip, clipKey, isSaved } from './clips';
-import { clearAudio, clipKeys, dropClips, getClip, getContent, putClip, putClips, type AudioClip } from './db';
+import { clearAudio, clipKeys, dropClips, getClip, putClip, putClips, type AudioClip } from './db';
 import { update } from './enrich';
 import { t } from './i18n';
 import { library, toast } from './library';
@@ -12,6 +12,7 @@ import { collectBatch, dropBatch, orderBatch, ServerError } from './server';
 import { settings } from './settings';
 import { refreshServer, resolveVoice, sameVoice, serverOf, status } from './speech';
 import { Store } from './store';
+import { contentOf, faceOf, follow, isWhole, shownIn, translating, turned } from './tongue';
 import type { DocContent, DocMeta, Saved, ServerConfig, VoiceRef } from './types';
 
 /**
@@ -24,7 +25,7 @@ export interface Job {
   /** From 0 to 1. */
   p: number;
   /** Waiting: the server does not answer, or another download goes first. */
-  state: 'making' | 'queued' | 'waiting';
+  state: 'making' | 'queued' | 'waiting' | 'translating';
   /** Seconds until it ends, once there is a way to know. */
   left?: number;
 }
@@ -50,6 +51,12 @@ interface Line {
 }
 
 const docOf = (id: string) => library.get().docs.find((d) => d.id === id);
+/** A document and its text in the language that was downloaded, which may not be the one it is shown in now. */
+async function faceIn(d: DocMeta, to?: string): Promise<{ d: DocMeta; c: DocContent } | null> {
+  const it = turned(d, to);
+  const c = await contentOf(it);
+  return c ? { d: faceOf(it, c), c } : null;
+}
 
 /** What has to be said of a document, or of a part of it. */
 function lines(d: DocMeta, c: DocContent, voice: VoiceRef, parts?: Saved['parts']): Line[] {
@@ -92,11 +99,13 @@ export function join(a: Saved['parts'], b: Saved['parts']): Saved['parts'] {
 
 /** Of each chapter, how much is downloaded: 1 is all of it. */
 export async function savedChapters(d: DocMeta): Promise<number[]> {
-  const c = await getContent(d.id);
-  if (!c || !d.saved) return [];
+  const own = docOf(d.id);
+  const face = own?.saved && (await faceIn(own, own.saved.to));
+  if (!face || !own?.saved) return [];
+  const { c } = face;
   const { kept } = await clipKeys(d.id);
   const [all, here] = [c.chapters.map(() => 0), c.chapters.map(() => 0)];
-  for (const l of lines(d, c, d.saved.voice)) {
+  for (const l of lines(face.d, c, own.saved.voice)) {
     all[l.chapter]++;
     if (kept.has(l.key)) here[l.chapter]++;
   }
@@ -113,25 +122,26 @@ export function voiceFor(d: DocMeta): VoiceRef | null {
 
 export async function download(id: string, parts: Saved['parts'], voice: VoiceRef) {
   const d = docOf(id);
-  const c = await getContent(id);
-  if (!d || !c) return;
+  const to = d && shownIn(d);
+  const face = d && (await faceIn(d, to));
+  if (!d || !face) return;
   // The browser may otherwise throw it away when the phone runs out of room.
   void navigator.storage?.persist?.().catch(() => false);
   if (isNative) void native.controls().catch(() => {});
-  const old = d.saved && sameVoice(d.saved.voice, voice) ? d.saved : undefined;
+  const old = d.saved && sameVoice(d.saved.voice, voice) && d.saved.to === to ? d.saved : undefined;
   if (d.saved && !old) forget(id);
   // Asked for more while it was at it: it starts over, knowing everything it has to bring.
   else if (now?.id === id) now.ctl.abort();
   const all = old ? join(old.parts, parts) : parts;
-  const total = lines(d, c, voice, all).length;
+  const total = lines(face.d, face.c, voice, all).length;
   // The document keeps this voice: another one would not find its audio.
-  await update(id, () => ({ voice, saved: { voice, parts: all, total, have: old?.have ?? 0, seconds: old?.seconds ?? 0, size: old?.size ?? 0, at: old && !old.done ? old.at : Date.now() } }));
+  await update(id, (x) => ({ ...(to ? { tongue: { ...x.tongue!, voice } } : { voice }), saved: { to, voice, parts: all, total, have: old?.have ?? 0, seconds: old?.seconds ?? 0, size: old?.size ?? 0, at: old && !old.done ? old.at : Date.now() } }));
   void resume();
 }
 
 export const downloadAll = (id: string) => {
   const d = docOf(id);
-  const voice = d && voiceFor(d);
+  const voice = d && voiceFor(faceOf(d));
   if (d && voice) return download(id, chapterParts(d.chapterOffsets.map((_, i) => i)), voice);
   toast(t('noVoiceYet'), 'error');
 };
@@ -149,12 +159,12 @@ export async function stopDownload(id: string) {
   forget(id);
   if (!d.saved.have) return removeDownload(id);
   const stopped = update(id, (x) => ({ saved: x.saved && { ...x.saved, why: undefined, detail: undefined, done: true } }));
-  const [c] = await Promise.all([getContent(id), stopped]);
+  const [face] = await Promise.all([faceIn(d, d.saved.to), stopped]);
   const { kept } = await clipKeys(id);
   const parts: Saved['parts'] = {};
   // The card says what there is, not what was wanted.
   for (const k of Object.keys(d.saved.parts).map(Number)) {
-    const has = c ? lines(d, c, d.saved.voice, { [k]: d.saved.parts[k] }).filter((l) => kept.has(l.key)).length : 0;
+    const has = face ? lines(face.d, face.c, d.saved.voice, { [k]: d.saved.parts[k] }).filter((l) => kept.has(l.key)).length : 0;
     if (has) parts[k] = d.saved.parts[k];
   }
   await update(id, (x) => ({ saved: x.saved && { ...x.saved, parts, total: x.saved.have } }));
@@ -254,10 +264,12 @@ async function attempt(d: DocMeta): Promise<boolean> {
   try {
     if (status.get().state !== 'online') await refreshServer();
     // The same narrator in the server that answers today is just as good.
-    const ref = resolveVoice(d.lang, before.voice);
+    const ref = resolveVoice(before.to ?? d.lang, before.voice);
     if (status.get().state !== 'online') throw new ServerError(status.get().problem ?? 'unreachable');
     const server = sameVoice(ref, before.voice) ? serverOf(ref!) : null;
     if (!server) throw new ServerError('failed', t('voiceGone', { v: before.voice.name }));
+    if (before.to && !(await isWhole(id, before.to))) await translateFirst(d, before.to, ctl.signal);
+    if (ctl.signal.aborted) return true;
     await fetchAll(id, server, { ...before.voice, source: server.id }, ctl.signal);
     if (ctl.signal.aborted) return true;
     const done = docOf(id);
@@ -280,15 +292,34 @@ async function attempt(d: DocMeta): Promise<boolean> {
   }
 }
 
+/** The audio of a translation needs all of it: the order of a sentence depends on those around it. */
+async function translateFirst(d: DocMeta, to: string, signal: AbortSignal) {
+  const say = () => {
+    const { id, done, total, state } = translating.get();
+    if (id === d.id) setJob(d.id, { state: state === 'off' ? 'waiting' : 'translating', p: total ? done / total : 0, left: undefined });
+  };
+  const off = translating.subscribe(say);
+  setJob(d.id, { state: 'translating', p: 0, left: undefined });
+  try {
+    await Promise.race([follow(d, to, [d.position.chapter, 0], true), new Promise<void>((done) => signal.addEventListener('abort', () => done()))]);
+  } finally {
+    off();
+  }
+  if (!signal.aborted) setJob(d.id, { state: 'making', p: 0 });
+}
+
 /** Everything the card asks for that is not here yet. */
 async function fetchAll(id: string, server: ServerConfig, voice: VoiceRef, signal: AbortSignal) {
-  const c = await getContent(id);
-  if (!c) throw new ServerError('failed');
+  const own = docOf(id);
+  const face = own?.saved && (await faceIn(own, own.saved.to));
+  if (!face) throw new ServerError('failed');
+  const { c } = face;
+  const { lang } = face.d;
   const bad = new Set<string>();
   for (;;) {
     const d = docOf(id);
     if (!d?.saved || signal.aborted) return;
-    const wanted = lines(d, c, voice, d.saved.parts);
+    const wanted = lines({ ...d, lang }, c, voice, d.saved.parts);
     // What is about to be heard goes first.
     const from = d.finishedAt ? 0 : d.position.chapter;
     const list = [...wanted.filter((l) => l.chapter >= from), ...wanted.filter((l) => l.chapter < from)];
@@ -330,8 +361,8 @@ async function fetchAll(id: string, server: ServerConfig, voice: VoiceRef, signa
       for (const x of clips) kept.add(x.key);
       await count({ seconds: clips.reduce((n, x) => n + x.duration, 0), size: clips.reduce((n, x) => n + x.size, 0) });
     };
-    if (server.kind === 'aedo' && status.get().info?.batch) await viaBatch(id, server, voice, d.lang, missing, bad, store, progress, signal);
-    else await oneByOne(id, voice, d.lang, missing, bad, store, progress, signal);
+    if (server.kind === 'aedo' && status.get().info?.batch) await viaBatch(id, server, voice, lang, missing, bad, store, progress, signal);
+    else await oneByOne(id, voice, lang, missing, bad, store, progress, signal);
   }
 }
 
@@ -417,10 +448,11 @@ async function oneByOne(id: string, voice: VoiceRef, lang: string, missing: Line
 }
 
 export async function exportMp3(id: string) {
-  const d = library.get().docs.find((x) => x.id === id);
-  if (!d) return;
-  const voice = d.saved?.voice ?? voiceFor(d);
-  const content = await getContent(id);
+  const own = docOf(id);
+  if (!own) return;
+  const face = await faceIn(own, own.saved ? own.saved.to : shownIn(own));
+  const voice = own.saved?.voice ?? (face && voiceFor(face.d));
+  const { d, c: content } = face ?? { d: own, c: undefined };
   if (!voice || !content) return toast(t('noVoiceYet'), 'error');
   const list = lines(d, content, voice);
   const titles = content.chapters.map((ch) => ch.title);

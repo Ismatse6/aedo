@@ -17,6 +17,15 @@ export interface AudioClip {
   keep: 0 | 1;
 }
 
+/** What there is of a chapter in another language. The title of the chapter is the block -1. */
+export interface Translated {
+  key: string;
+  doc: string;
+  to: string;
+  chapter: number;
+  blocks: Record<number, string>;
+}
+
 interface Schema extends DBSchema {
   docs: { key: string; value: DocMeta };
   content: { key: string; value: DocContent };
@@ -24,11 +33,12 @@ interface Schema extends DBSchema {
   covers: { key: string; value: { id: string; data: ArrayBuffer; mime: string } };
   audio: { key: string; value: AudioClip; indexes: { doc: string; usedAt: number; use: [number, number, number] } };
   notes: { key: string; value: Note };
+  texts: { key: string; value: Translated; indexes: { doc: string } };
 }
 
 let db: Promise<IDBPDatabase<Schema>> | undefined;
 const open = () =>
-  (db ??= openDB<Schema>('aedo', 3, {
+  (db ??= openDB<Schema>('aedo', 4, {
     upgrade(d, from, _to, tx) {
       if (from < 1) {
         d.createObjectStore('docs', { keyPath: 'id' });
@@ -42,6 +52,7 @@ const open = () =>
       // Holds what the clean-up needs, so that it does not have to read hundreds of megabytes of audio.
       if (from < 2) tx.objectStore('audio').createIndex('use', ['keep', 'usedAt', 'size']);
       if (from < 3) d.createObjectStore('notes', { keyPath: 'id' });
+      if (from < 4) d.createObjectStore('texts', { keyPath: 'key' }).createIndex('doc', 'doc');
     },
     // A newer version in another tab needs this one to let go.
     blocking() {
@@ -58,6 +69,18 @@ export async function putNotes(list: Note[]) {
 export async function deleteNotes(ids: string[]) {
   const tx = (await open()).transaction('notes', 'readwrite');
   await Promise.all([...ids.map((id) => tx.store.delete(id)), tx.done]);
+}
+
+export const getTexts = async (doc: string, to: string) => (await (await open()).getAllFromIndex('texts', 'doc', doc)).filter((x) => x.to === to);
+export async function putTexts(doc: string, to: string, list: [number, number, string][]) {
+  const tx = (await open()).transaction('texts', 'readwrite');
+  for (const chapter of new Set(list.map((x) => x[0]))) {
+    const key = `${doc}:${to}:${chapter}`;
+    const blocks = { ...(await tx.store.get(key))?.blocks };
+    for (const [c, b, text] of list) if (c === chapter) blocks[b] = text;
+    await tx.store.put({ key, doc, to, chapter, blocks });
+  }
+  await tx.done;
 }
 
 export const allDocs = async () => (await open()).getAll('docs');
@@ -105,14 +128,15 @@ export const dropFile = async (id: string) => (await open()).delete('files', id)
 
 export async function deleteDoc(id: string) {
   const d = await open();
-  const tx = d.transaction(['docs', 'content', 'files', 'covers', 'audio'], 'readwrite');
-  const keys = await tx.objectStore('audio').index('doc').getAllKeys(id);
+  const tx = d.transaction(['docs', 'content', 'files', 'covers', 'audio', 'texts'], 'readwrite');
+  const [keys, texts] = await Promise.all([tx.objectStore('audio').index('doc').getAllKeys(id), tx.objectStore('texts').index('doc').getAllKeys(id)]);
   await Promise.all([
     tx.objectStore('docs').delete(id),
     tx.objectStore('content').delete(id),
     tx.objectStore('files').delete(id),
     tx.objectStore('covers').delete(id),
     ...keys.map((k) => tx.objectStore('audio').delete(k)),
+    ...texts.map((k) => tx.objectStore('texts').delete(k)),
     tx.done,
   ]);
 }

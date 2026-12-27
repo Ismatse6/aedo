@@ -36,6 +36,17 @@ Cómo se ve (`LibraryView`) son tres datos: `group`, `sort` y `layout`. Los de l
 - Las notas abiertas viajan todas juntas en cada `POST /api/library/{libro}/notes`, que sustituye las de ese dispositivo y devuelve las de los demás. El servidor las guarda en `notes.json`, en la carpeta del libro, y deja de dar las de un dispositivo que ya no está enlazado.
 - `readAt` (`notes.ts`) dice dónde podrían leer los demás una nota: en el libro, si está en el servidor, o en el perfil, si se enseñan los libros. Estas últimas viajan con la ficha del libro en `POST /api/family/show`. Si en ninguno, no se pregunta. Al subir el libro, `startNotes` las lleva con él.
 
+## Traducir
+
+Una traducción es el mismo documento, párrafo a párrafo, y no otro libro. En la base de datos solo se guarda el texto que cambia (`texts`, por idioma y capítulo), y `tongue.ts` compone la **cara** que se ve: su texto, su idioma y su voz. El reproductor, las notas y las descargas trabajan con esa cara y no saben cuál de las dos es.
+
+- Un sitio del libro es un párrafo y un punto dentro de él. Lo apuntado en una traducción lleva su idioma y qué parte del párrafo es (`stamp`). Al mirarlo en el otro texto, es la frase que empieza más cerca de ese punto (`into`).
+- El servidor traduce desde donde se lee, hasta 40 000 caracteres por delante, y sigue cuando la lectura avanza (`translate.py`). Para descargar el audio se traduce antes el libro entero.
+- Un párrafo que aún no ha llegado se ve en gris, en su idioma. Si la voz lo alcanza, espera y sigue sola.
+- `chores.py` lleva los encargos en memoria: nada del texto llega al disco del servidor. El móvil los recoge por partes, y si el servidor se reinicia pide solo lo que le falta.
+- `mind.py` pone en marcha el modelo con llama.cpp cuando hay trabajo y lo apaga a los cinco minutos. Si no cabe en la tarjeta con la voz, se turnan: la voz siempre va delante, y mientras alguien escucha traduce el modelo pequeño si está instalado.
+- Cada respuesta se comprueba (`good`): ni vacía, ni con repeticiones, ni con párrafos de más. Si falla tres veces, el párrafo se queda en su idioma.
+
 ## Avisos de versiones nuevas
 
 La app de Android no viene de una tienda, así que se cuida sola. Una vez al día, aunque esté cerrada, `Updates.java` lee `dl/app.json` en la web. Si hay una versión nueva, deja una notificación, una sola vez por versión. Al tocarla se abre la hoja con las novedades (`Update.tsx`), y su botón descarga el APK, comprueba su huella SHA-256 y se lo da al instalador de Android.
@@ -137,6 +148,10 @@ Después de cambiar algo de esto, instala cada motor desde cero en una carpeta d
 ### Licencias de otros
 
 `app/notices.ts` reúne al compilar los avisos de todo lo que la app lleva dentro y los deja en `licenses.json`, que se lee en **Acerca de Aedo**, **Licencias**. Si una dependencia no trae su licencia, la compilación falla. Lo que no viene de npm está en `app/licenses`: hay que actualizarlo a mano si cambian las bibliotecas de Android o el motor de voz. `server/LICENSE` y `server/LICENSE-EXCEPTIONS.md` son copias de los de la raíz, porque el paquete del servidor solo puede llevar archivos de su carpeta.
+
+## La beta
+
+`scripts/beta.sh N` prepara en `beta/` una aplicación y un servidor que viven junto a los normales: otro identificador de Android, otra orden (`aedo-server-beta`), otro puerto (7334) y otra carpeta. No avisa de versiones ni la ven los demás. Todo sale de `BETA` en `config.py` y de `VITE_BETA` en la app.
 
 ## Órdenes
 

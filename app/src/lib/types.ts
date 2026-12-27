@@ -20,6 +20,9 @@ export interface Block {
   type: BlockType;
   text: string;
   lines?: PdfLine[];
+  /** In a translation: how long the original is, and whether this is still it. */
+  was?: number;
+  raw?: boolean;
 }
 
 export interface Chapter {
@@ -43,6 +46,9 @@ export interface Place {
   block: number;
   /** Characters from the beginning of the block. */
   from: number;
+  /** The translation it was counted in, and how far into the block it is, from 0 to 1. Without them, the original. */
+  lang?: string;
+  part?: number;
 }
 
 /** A bookmark. Only the person puts it and takes it away. */
@@ -55,6 +61,7 @@ export interface Stretch extends Place {
   /** The block where it ends, and up to what character of it. */
   last: number;
   to: number;
+  partTo?: number;
 }
 
 export interface Note {
@@ -144,6 +151,8 @@ export interface DocMeta {
   hasOriginal: boolean;
   /** Voice chosen for this document only. */
   voice?: VoiceRef;
+  /** Its translation: into what language, whether it is the one shown, and the voice chosen for it. */
+  tongue?: { to: string; on: boolean; voice?: VoiceRef };
   form?: DocForm;
   year?: number;
   publisher?: string;
@@ -209,6 +218,8 @@ export interface Saved {
   /** Why it stopped, when it needs the person. */
   why?: string;
   detail?: string;
+  /** The translation that was downloaded. Without it, the original. */
+  to?: string;
 }
 
 export interface Waiting {
@@ -333,6 +344,10 @@ export interface ServerInfo {
   engines: EngineInfo[];
   /** Reads scanned pages. Older servers do not have it. */
   ocr?: EngineInfo;
+  /** The language models, the languages they translate into today, and whether they recognise characters. */
+  texts?: EngineInfo[];
+  translate?: string[];
+  cast?: boolean;
   default_engine: string | null;
   addresses?: string[];
   /** Prepares a whole book on its own and hands it over later. Older servers do not. */

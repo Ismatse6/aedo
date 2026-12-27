@@ -344,6 +344,39 @@ export async function collectBatch(s: ServerConfig, name: string, from: number, 
   return { ...head, clips: items.map(([key, size, seconds]) => ({ key, seconds, data: size ? buf.slice(at, (at += size)) : null })) };
 }
 
+// What is done with the text of a book
+
+/** Chapter, block and text. The title of a chapter is its block -1. */
+export type TextBlock = [number, number, string];
+const textUrl = (name: string, part?: string | number) => `/api/text/${encodeURIComponent(name)}${part === undefined ? '' : `/${part}`}`;
+export const orderText = (s: ServerConfig, name: string, o: { tag: string; lang: string; title: string; author: string; at: [number, number]; whole: boolean; blocks: TextBlock[] }, signal?: AbortSignal) =>
+  call(s, textUrl(name), { body: o, signal, timeout: 120000 });
+export const moveText = (s: ServerConfig, name: string, o: { at: [number, number]; whole: boolean }) => call(s, textUrl(name, 'at'), { body: o });
+export const dropText = (s: ServerConfig, name: string) => call(s, textUrl(name), { method: 'DELETE' });
+
+export interface TextDelivery<T = TextBlock> {
+  tag: string;
+  total: number;
+  done: number;
+  next: number;
+  /** There will be no more. */
+  over: boolean;
+  /** The voice is using the graphics card. */
+  waits: boolean;
+  error: string | null;
+  items: T[];
+}
+
+/** What is new since a point. With nothing yet, the server takes its time to answer. Null when it does not know of it. */
+export async function collectText<T = TextBlock>(s: ServerConfig, name: string, from: number, signal?: AbortSignal): Promise<TextDelivery<T> | null> {
+  try {
+    return (await (await call(s, textUrl(name, from), { signal, timeout: 60000 })).json()) as TextDelivery<T>;
+  } catch (e) {
+    if (e instanceof ServerError && e.status === 404) return null;
+    throw e;
+  }
+}
+
 /** Works with Kokoro-FastAPI, openedai-speech, LocalAI, Speaches and similar projects. */
 export async function openaiVoices(s: ServerConfig): Promise<Voice[]> {
   for (const path of ['/audio/voices', '/voices']) {

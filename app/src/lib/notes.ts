@@ -32,7 +32,7 @@ export function quoteOf(c: DocContent, p: Stretch): string {
 
 /** Someone else's copy may have been read from another file: the note goes where the same words are. */
 export function settle<N extends { place?: Stretch; quote?: string }>(n: N, c: DocContent): N {
-  if (!n.place || !n.quote || quoteOf(c, n.place) === n.quote) return n;
+  if (!n.place || !n.quote || n.place.lang || quoteOf(c, n.place) === n.quote) return n;
   const line = n.quote.split('\n')[0];
   for (let chapter = 0; line && chapter < c.chapters.length; chapter++)
     for (const [block, b] of c.chapters[chapter].blocks.entries()) {

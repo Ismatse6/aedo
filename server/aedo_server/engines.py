@@ -15,8 +15,10 @@ import shutil
 import struct
 import subprocess
 import sys
+import tarfile
 import threading
 import time
+import zipfile
 import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -194,6 +196,7 @@ class Manager:
         self.used = time.monotonic()
         self.heard = -1e9  # la última frase que alguien pidió para oírla, y no para descargarla
         self.awake = Awake()
+        self.mind = None  # el modelo de lenguaje, que comparte la tarjeta con la voz
         self.order = itertools.count()
         self.recent: collections.OrderedDict[tuple, tuple[np.ndarray, int]] = collections.OrderedDict()
         self.stopped = False
@@ -225,7 +228,7 @@ class Manager:
 
     def describe(self, specs: list[Spec] = registry.SPECS) -> list[dict]:
         g = gpu()
-        best = registry.recommended(g).id
+        best = registry.recommended(g, specs)
         out = []
         for s in specs:
             vram, disk = registry.needs(s, g)
@@ -233,14 +236,14 @@ class Manager:
                 busy = self.busy.get(s.id)
                 state = (
                     busy["state"] if busy
-                    else "ready" if self.current() == s.id
+                    else "ready" if self.current() == s.id or (self.mind and self.mind.current() is s)
                     else "error" if s.id in self.errors and self.installed(s)
                     else "installed" if self.installed(s)
                     else "available"
                 )  # fmt: skip
                 out.append({
                     "id": s.id, "name": s.name, "description": s.description, "tagline": "", "state": state,
-                    "recommended": s.id == best, "fits": registry.fits(s, g), "needs_gpu": s.gpu,
+                    "recommended": s is best, "fits": registry.fits(s, g), "needs_gpu": s.gpu,
                     "vram_mb": vram, "disk_mb": disk, "license": s.license, "languages": s.languages,
                     "progress": {"step": busy["step"], "percent": busy["percent"]} if busy else None,
                     "error": self.errors.get(s.id),
@@ -282,7 +285,7 @@ class Manager:
                 with self.lock:
                     self.busy.pop(spec.id, None)
                     self._tidy()
-            if load and spec is not registry.OCR:
+            if load and spec in registry.SPECS:
                 self.load(spec.id, background=False, quiet=background)
 
         if background:
@@ -313,6 +316,8 @@ class Manager:
                     f"The disk needs {(need - free) / 1000:.1f} GB more.",
                 )
             )
+        if spec.worker == "llama":
+            return self._install_text(spec)
         uv = uv_bin()
         self._step(spec, tr("Preparando Python", "Preparing Python"))
         self._run(spec, [uv, "venv", "--quiet", "--clear", "--python", python(), str(home / "venv")])
@@ -337,6 +342,28 @@ class Manager:
         if spec.worker == "qwen_ggml" and not torch:
             ready["library"] = library.sha256
         (home / "ready.json").write_text(json.dumps(ready))
+
+    def _install_text(self, spec: Spec) -> None:
+        """Un modelo de lenguaje: el programa que lo mueve, ya compilado, y el modelo. No necesita Python."""
+        home, program = self.dir(spec), registry.program()
+        if not program:
+            raise EngineError(tr("No hay una versión para este ordenador.", "There is no version for this computer."))
+        files = [program, *spec.files]
+        total, done = sum(f.size for f in files), 0
+        for f in files:
+            self._download(spec, f, done, total)
+            done += f.size
+        shutil.rmtree(home / "bin", ignore_errors=True)
+        packed = home / program.name
+        # La huella ya se ha comprobado, y aun así nada puede salir de su carpeta.
+        if packed.suffix == ".zip":
+            with zipfile.ZipFile(packed) as z:
+                z.extractall(home / "bin")
+        else:
+            with tarfile.open(packed) as t:
+                t.extractall(home / "bin", filter="data")
+        packed.unlink()
+        (home / "ready.json").write_text(json.dumps({"program": program.sha256, "installed": time.time()}))
 
     def _refresh(self, spec: Spec) -> None:
         """Al actualizar Aedo puede haber una biblioteca de voz más nueva. Sin internet, sigue la que hay."""
@@ -470,6 +497,8 @@ class Manager:
                 return
         if self.current() == spec.id:
             self.unload()
+        if self.mind:
+            self.mind.close(spec)
         self.errors.pop(spec.id, None)
         shutil.rmtree(self.dir(spec), ignore_errors=True)
         if self.store.read().engine == spec.id:
@@ -500,7 +529,7 @@ class Manager:
     def load(self, engine: str, *, background: bool = True, quiet: bool = False, keep: bool = True) -> None:
         """Con `keep`, es desde ahora el motor del servidor. Si no, solo se carga para quien lo ha pedido."""
         spec = self._spec(engine)
-        if spec is registry.OCR:
+        if spec not in registry.SPECS:
             return
         if not self.installed(spec):
             raise EngineError(tr(f"El motor {spec.name} no está instalado.", f"The {spec.name} engine is not installed."))
@@ -521,6 +550,8 @@ class Manager:
                         old, self.worker = self.worker, None
                     if old:
                         old.close()
+                    if self.mind:
+                        self.mind.make_room(spec)
                     self._refresh(spec)
                     worker = Worker(spec, self.python(spec), self.script(spec), self.options(spec), self.logs / f"{spec.id}.log")
                     worker.wait_ready(420)

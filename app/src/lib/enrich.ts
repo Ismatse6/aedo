@@ -4,6 +4,7 @@ import { getContent, getCover, putCover, putDoc } from './db';
 import { library } from './library';
 import { player } from './player';
 import { settings } from './settings';
+import { faceOf } from './tongue';
 import type { DocMeta } from './types';
 
 /** Fills in the card of each document in the background: first what its text says, then the catalogue. */
@@ -13,7 +14,7 @@ export async function update(id: string, change: (d: DocMeta) => Partial<DocMeta
   if (!d) return;
   const next = { ...d, ...change(d) };
   library.set((l) => ({ docs: l.docs.map((x) => (x.id === id ? next : x)) }));
-  if (player.get().doc?.id === id) player.set({ doc: next });
+  if (player.get().doc?.id === id) player.set((p) => ({ doc: faceOf(next, p.content) }));
   await putDoc(next);
 }
 

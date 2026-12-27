@@ -4,7 +4,7 @@ import { savedChapters } from '../lib/offline';
 import { library, toast } from '../lib/library';
 import { inOrder, notes, notesOf, notesServer, quoteOf, syncNotes, theirs } from '../lib/notes';
 import { pageAt } from '../lib/pages';
-import { addMark, away, dropMark, goPlace, goTo, openDoc, patchDoc, player, restoreMark, setArtwork, stayHere, step, stepBlock, toggle, CPS } from '../lib/player';
+import { addMark, away, dropMark, goPlace, goTo, openDoc, patchDoc, player, restoreMark, setArtwork, stayHere, step, stepBlock, toggle, turnTo, CPS } from '../lib/player';
 import { markHere, marksOf, quoteAt } from '../lib/marks';
 import { segmentAt } from '../lib/segment';
 import { settings, useSettings } from '../lib/settings';
@@ -12,6 +12,7 @@ import { shelf } from '../lib/shared';
 import { status } from '../lib/speech';
 import { useStore } from '../lib/store';
 import { mayScan } from '../lib/scan';
+import { into, isTurned } from '../lib/tongue';
 import { read, reading } from '../lib/waiting';
 import type { Block, DocContent, DocMeta, Note, Place, Segment, Stretch, TheirNote } from '../lib/types';
 import { Appearance } from './Appearance';
@@ -25,6 +26,7 @@ import { deleteWithUndo, docMenu } from './Library';
 import { bumpRate, PlayerBar } from './Player';
 import { go } from './router';
 import { Pages } from './Pages';
+import { Turn, useTurning, useTurns } from './Turn';
 import { useWord } from './word';
 
 const TAG = { h1: 'h2', h2: 'h3', h3: 'h4', p: 'p', li: 'p', quote: 'blockquote', code: 'pre' } as const;
@@ -37,7 +39,12 @@ export function useNotes(d: DocMeta): AnyNote[] {
   const mine = useStore(notes, (s) => s.list);
   const his = useStore(theirs, (s) => s);
   const books = useStore(shelf, (s) => s.books);
-  return useMemo(() => inOrder<AnyNote>([...notesOf(d.id, mine), ...(his.doc === d.id && notesServer(d) ? his.list : [])]).filter((n) => n.place), [d.id, mine, his, books]);
+  const content = useStore(player, (s) => (s.doc?.id === d.id ? s.content : null));
+  // They are written on the text or on its translation, and are seen in both.
+  return useMemo(
+    () => inOrder<AnyNote>([...notesOf(d.id, mine), ...(his.doc === d.id && notesServer(d) ? his.list : [])]).filter((n) => n.place).map((n) => (content ? { ...n, place: into(n.place!, content, d) } : n)),
+    [d.id, d.tongue?.on, d.tongue?.to, content, mine, his, books],
+  );
 }
 
 function Pin({ n }: { n: AnyNote }) {
@@ -52,7 +59,7 @@ const Para = memo(function Para({ block, segs, n, pins, marks }: { block: Block;
   const marked = new Set(marks?.map((from) => segs[segmentAt(segs, { block: n, from })]));
   for (const s of segs) {
     if (s.from > at) out.push(block.text.slice(at, s.from));
-    out.push(<span key={s.index} className="s" data-s={s.index} data-mk={marked.has(s) || undefined}>{s.text}</span>);
+    out.push(<span key={s.index} className={block.raw ? 's raw' : 's'} data-s={s.index} data-mk={marked.has(s) || undefined}>{s.text}</span>);
     for (const p of pins ?? []) if (p.place!.to > at && (p.place!.to <= s.to || s === segs[segs.length - 1])) out.push(<Pin key={p.id} n={p} />);
     at = s.to;
   }
@@ -558,6 +565,14 @@ function Unread({ d }: { d: DocMeta }) {
   );
 }
 
+/** While the paragraph where the reading is has not arrived, or when it cannot. The rest of the time it says nothing. */
+function Turning({ d, open }: { d: DocMeta; open: () => void }) {
+  const now = useTurning(d);
+  const raw = useStore(player, (s) => !!s.content?.chapters[s.chapter]?.blocks[s.segments[s.index]?.block]?.raw);
+  if (!now || !raw) return null;
+  return <button className={now.bad ? 'turning bad' : 'turning'} onClick={open} role="status">{!now.bad && <span className="spin" />}{now.text}</button>;
+}
+
 /** The sentence that is shaded. */
 function sentence(): { place: Stretch; quote: string } | null {
   const { chapter, segments, index } = player.get();
@@ -576,6 +591,8 @@ export function Reader({ id }: { id: string }) {
   const [card, setCard] = useState(false);
   const [audio, setAudio] = useState(false);
   const [marks, setMarks] = useState(false);
+  const [tongue, setTongue] = useState(false);
+  const turns = useTurns(doc);
   const [query, setQuery] = useState<string | null>(null);
   const [now, setNow] = useState(0);
   const [follow, setFollow] = useState(true);
@@ -684,11 +701,12 @@ export function Reader({ id }: { id: string }) {
         <h1>{doc.title}<small>{doc.author}</small></h1>
         {!narrow && <IconButton icon="search" label={t('findInDoc')} aria-pressed={query !== null} onClick={find} />}
         {doc.hasOriginal && <IconButton icon={original ? 'text' : 'page'} label={t(original ? 'textView' : 'original')} aria-pressed={original} onClick={() => { setOriginal(!original); setFollow(true); }} />}
+        {turns && <IconButton icon="translate" label={t(isTurned(doc) ? 'showOriginal' : doc.tongue ? 'showTranslation' : 'translate')} aria-pressed={isTurned(doc)} onClick={() => (doc.tongue ? void turnTo(doc.id, isTurned(doc) ? null : doc.tongue.to) : setTongue(true))} />}
         <MarkButton all={() => setMarks(true)} />
         <IconButton icon="type" label={t('appearance')} onClick={() => setLook(true)} />
         <MenuButton
           label={t('more')}
-          items={[...(narrow ? [{ label: t('findInDoc'), icon: 'search', run: find }] : []), { label: doc.marks?.length ? t('marksCount', { n: doc.marks.length }) : t('bookmarks'), icon: 'mark', run: () => setMarks(true) }, ...docMenu(doc, t, () => setCard(true), () => setAudio(true), hasServer)].map((i) => (i.danger ? { ...i, run: () => { go('/'); i.run(); } } : i))}
+          items={[...(narrow ? [{ label: t('findInDoc'), icon: 'search', run: find }] : []), { label: doc.marks?.length ? t('marksCount', { n: doc.marks.length }) : t('bookmarks'), icon: 'mark', run: () => setMarks(true) }, ...(doc.tongue ? [{ label: t('turnMenu'), icon: 'translate', run: () => setTongue(true) }] : []), ...docMenu(doc, t, () => setCard(true), () => setAudio(true), hasServer)].map((i) => (i.danger ? { ...i, run: () => { go('/'); i.run(); } } : i))}
         >
           <Icon name="more" />
         </MenuButton>
@@ -702,6 +720,7 @@ export function Reader({ id }: { id: string }) {
           <IconButton icon="close" label={t('close')} onClick={() => setQuery(null)} />
         </form>
       )}
+      {isTurned(doc) && <Turning d={doc} open={() => setTongue(true)} />}
       <div className="stage">
         {toc && many && <Toc marks={() => setMarks(true)} audio={hasServer || doc.saved ? () => setAudio(true) : undefined} onPick={() => innerWidth <= 760 && setToc(false)} />}
         {original ? <Pages follow={follow} setFollow={setFollow} /> : <Text hits={hits} now={now} follow={follow} setFollow={setFollow} onPick={setPicked} />}
@@ -714,15 +733,16 @@ export function Reader({ id }: { id: string }) {
       <PlayerBar />
       {look && (
         <Appearance onClose={() => setLook(false)}>
-          <label className="setrow">
+          {!isTurned(doc) && <label className="setrow">
             {t('lang')}
             <select className="field" style={{ width: 'auto' }} value={doc.lang} onChange={(e) => void patchDoc(doc.id, { lang: e.target.value })}>
               {[...new Set([doc.lang, ...LANGS])].map((l) => <option key={l} value={l}>{langName(l)}</option>)}
             </select>
-          </label>
+          </label>}
         </Appearance>
       )}
       {card && <Details id={doc.id} onClose={() => setCard(false)} />}
+      {tongue && <Turn d={doc} own={entry?.lang ?? doc.lang} onClose={() => setTongue(false)} />}
       {marks && <Marks onClose={() => setMarks(false)} />}
       {audio && <Download id={doc.id} onClose={() => setAudio(false)} />}
     </div>

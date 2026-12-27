@@ -24,12 +24,14 @@ from starlette.staticfiles import StaticFiles
 from . import __version__, registry, voices
 from .audio import MIME, encode
 from .batch import MAX_LINES, Batches
+from .chores import Chores
 from .config import OLD_SITE, SITE, Config, Store
 from .engines import EngineError, Job, Manager
 from .extract import FetchError, fetch
 from .family import USES, Family
 from .hardware import gpu
 from .keys import Keys
+from .mind import Mind
 from .news import News
 from .ocr import Reader
 from .pairing import Pairing
@@ -38,11 +40,13 @@ from .share import Tunnel, addresses
 from .shelf import LIMITS, NAME, PICTURES, VIEWS, BadBook, Full, Shelf, free, number
 from .speech import ask, finish
 from .text import SPANISH, clean, is_spanish, localized, said, tr
+from .translate import IRIS, LANGS, Translation
 
 WEB = Path(__file__).parent / "web"
 MAX_CHARS = 5000
 MAX_IMAGE = 15_000_000
 MAX_BATCH = 30_000_000
+MAX_TEXT = 40_000_000
 MAX_BOOK = 80_000_000
 MAX_NOTES = 10_000_000
 # Windows guarda estos tipos en el registro y a veces están mal: el navegador rechazaría la aplicación.
@@ -100,6 +104,8 @@ class Api:
         self.pairing = Pairing(store.root)
         self.reader = Reader(manager)
         self.batches = Batches(store.root, manager)
+        self.mind = Mind(manager)
+        self.chores = Chores(self.mind)
         self.shelf = Shelf(store.root, lambda: store.read().books_gb * 1e9)
         self.family = Family(store.root)
         self.admins: list[str] = []
@@ -291,6 +297,8 @@ class Api:
                 "device": {"name": g.name, "kind": g.kind, "vram_total_mb": g.vram_total_mb, "vram_used_mb": g.vram_used_mb},
                 "engines": self.manager.describe(),
                 "ocr": self.manager.describe([registry.OCR])[0],
+                "texts": self.manager.describe(registry.TEXTS),
+                **self._texts(),
                 "default_engine": cfg.engine,
                 "addresses": addresses(self.store),
                 # Sabe preparar un libro por su cuenta, y entregarlo cuando el móvil vuelva.
@@ -364,6 +372,8 @@ class Api:
             return fail(400, registry.problem(gpu()) or no_room)
         if eid == registry.OCR.id:
             await run_in_threadpool(self.reader.close)
+        if action == "unload" and registry.BY_ID[eid] in registry.TEXTS:
+            await run_in_threadpool(self.mind.close, registry.BY_ID[eid])
         # Quien abre un libro con una voz de otro motor lo necesita ya, pero no lo elige para todos.
         more = {"keep": False} if action == "load" and (await self.body(req)).get("keep") is False else {}
         await run_in_threadpool(partial(actions[action], eid, **more))
@@ -507,6 +517,63 @@ class Api:
         except FileNotFoundError:
             return fail(404, tr("No existe.", "Not found."))
         return Response(data, media_type="application/octet-stream", headers={"Cache-Control": "no-store"})
+
+    # Traducir y reconocer personajes
+
+    def _texts(self) -> dict:
+        """Lo que se puede hacer hoy con el texto de un libro."""
+        spec = self.mind.translator()
+        langs = [x for x in LANGS if spec.extra.get("cast") or x in IRIS] if spec else []
+        return {"translate": langs, "cast": bool(self.mind.reader())}
+
+    @staticmethod
+    def _place(x) -> tuple[int, int]:
+        ok = isinstance(x, list) and len(x) == 2 and all(isinstance(n, int) and not isinstance(n, bool) for n in x)
+        return (x[0], x[1]) if ok else (0, 0)
+
+    async def text_order(self, req: Request) -> Response:
+        """Encarga traducir un libro. Lo hecho se recoge por partes, y sigue aunque el móvil se vaya."""
+        b = await self.body(req, MAX_TEXT)
+        name, lang = req.path_params["name"][:80], str(b.get("lang") or "")[:12]
+        blocks = []
+        for x in b["blocks"] if isinstance(b.get("blocks"), list) else []:
+            if isinstance(x, list) and len(x) == 3 and isinstance(x[2], str) and all(type(n) is int for n in x[:2]):
+                blocks.append((x[0], x[1], x[2]))
+        if not blocks or len(blocks) > MAX_LINES:
+            return fail(400, tr("Falta el texto.", "The text is missing."))
+        can = await run_in_threadpool(self._texts)
+        if lang not in can["translate"]:
+            return fail(503, tr("Este servidor no traduce a ese idioma.", "This server does not translate into that language."))
+        work = Translation(
+            sorted(blocks),
+            lang,
+            str(b.get("title") or "")[:200],
+            str(b.get("author") or "")[:200],
+            self._place(b.get("at")),
+            b.get("whole") is True,
+        )
+        self.chores.add(self._owner(req), name, str(b.get("tag") or "")[:80], work)
+        return Json({"total": work.total})
+
+    async def text_job(self, req: Request) -> Response:
+        """Por dónde va la lectura, que es lo que se hace antes; o que ya no hace falta."""
+        owner, name = self._owner(req), req.path_params["name"][:80]
+        if req.method == "DELETE":
+            return Json({"ok": self.chores.drop(owner, name)})
+        chore = self.chores.get(owner, name)
+        if not chore:
+            return fail(404, tr("No existe.", "Not found."))
+        b = await self.body(req)
+        self.chores.move(chore, self._place(b.get("at")), b.get("whole") is True)
+        return Json({"ok": True})
+
+    async def text_collect(self, req: Request) -> Response:
+        chore = self.chores.get(self._owner(req), req.path_params["name"][:80])
+        if not chore:
+            return fail(404, tr("No existe.", "Not found."))
+        start = req.path_params["start"]
+        await run_in_threadpool(self.chores.wait, chore, start, 20)
+        return Json(self.chores.take(chore, start, speaks_spanish.get()))
 
     # Quién lo usa
 
@@ -984,6 +1051,7 @@ def create(store: Store, manager: Manager, *, web: Path = WEB, tunnel: bool = Fa
             app.state.tunnel.close()
         await run_in_threadpool(api.batches.close)
         await run_in_threadpool(api.reader.close)
+        await run_in_threadpool(api.chores.close)
         await run_in_threadpool(manager.shutdown)
 
     routes = [
@@ -1003,6 +1071,10 @@ def create(store: Store, manager: Manager, *, web: Path = WEB, tunnel: bool = Fa
         Route("/api/batch/{name}", g(api.order), methods=["POST"]),
         Route("/api/batch/{name}", g(api.collect), methods=["DELETE"]),
         Route("/api/batch/{name}/{start:int}", g(api.collect)),
+        Route("/api/text/{name}", g(api.text_order), methods=["POST"]),
+        Route("/api/text/{name}", g(api.text_job), methods=["DELETE"]),
+        Route("/api/text/{name}/at", g(api.text_job), methods=["POST"]),
+        Route("/api/text/{name}/{start:int}", g(api.text_collect)),
         Route("/api/library", shared(api.books), methods=["GET", "POST"]),
         Route("/api/library/{book}", shared(api.book), methods=["POST", "DELETE"]),
         Route("/api/library/{book}/notes", shared(api.book_notes), methods=["GET", "POST"]),

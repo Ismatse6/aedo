@@ -104,7 +104,9 @@ def tailscale_on(port: int) -> str:
             )
         )
     # Si falta activar HTTPS en la cuenta, este comando espera a que se haga: por eso el límite.
-    p = subprocess.Popen([ts, "serve", "--bg", "--yes", f"--https={DOOR}", str(port)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    p = subprocess.Popen(
+        [ts, "serve", "--bg", "--yes", f"--https={DOOR}", str(port)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+    )
     try:
         out, _ = p.communicate(timeout=20)
     except subprocess.TimeoutExpired:

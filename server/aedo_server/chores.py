@@ -1,0 +1,170 @@
+"""Trabajos con el texto de un libro: traducirlo o averiguar quién habla. Siguen aunque el móvil se vaya.
+
+Nada de esto llega al disco: ni el texto ni lo que sale de él. Si el servidor se reinicia, el móvil vuelve a pedir lo que le falte.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from dataclasses import dataclass, field
+from typing import Protocol
+
+from .engines import EngineError
+from .mind import Busy, Mind
+from .text import localized, said, tr
+
+PER_DEVICE = 20
+KEEP = 86400  # lo que espera un trabajo sin que nadie lo recoja
+PIECE = 400  # resultados que se entregan cada vez
+
+
+class Work(Protocol):
+    """Lo que hay que hacer, por partes que duran segundos."""
+
+    total: int
+    done: int
+
+    def over(self) -> bool: ...
+    def urgent(self) -> bool:
+        """Hay alguien esperando a leer justo lo siguiente."""
+
+    def step(self, mind: Mind) -> list | None:
+        """Una parte. None: por ahora no hace falta más, hasta que la lectura avance."""
+
+    def move(self, at: tuple[int, int], whole: bool) -> None: ...
+
+
+@dataclass
+class Chore:
+    owner: str
+    tag: str
+    work: Work
+    made: list = field(default_factory=list)
+    taken: int = 0  # los anteriores ya están en el móvil, y aquí se olvidan
+    seen: float = field(default_factory=time.time)
+    error: str | None = None
+    closed: bool = False
+    resting: bool = False
+    waits: bool = False  # la voz está usando la tarjeta
+
+    @property
+    def over(self) -> bool:
+        return self.closed or self.error is not None or self.work.over()
+
+
+class Chores:
+    def __init__(self, mind: Mind):
+        self.mind = mind
+        self.all: dict[tuple[str, str], Chore] = {}
+        self.news = threading.Condition()
+        self.stopped = False
+        self.thread: threading.Thread | None = None
+
+    def add(self, owner: str, name: str, tag: str, work: Work) -> Chore:
+        self.drop(owner, name)
+        c = Chore(owner, tag, work)
+        with self.news:
+            if sum(o == owner for o, _ in self.all) >= PER_DEVICE:
+                raise EngineError(tr("Hay demasiados trabajos a la vez.", "There are too many jobs at once."))
+            self.all[owner, name] = c
+            if not self.thread:
+                self.thread = threading.Thread(target=self._loop, daemon=True)
+                self.thread.start()
+            self.news.notify_all()
+        return c
+
+    def get(self, owner: str, name: str) -> Chore | None:
+        with self.news:
+            if c := self.all.get((owner, name)):
+                c.seen = time.time()
+            return c
+
+    def move(self, c: Chore, at: tuple[int, int], whole: bool) -> None:
+        with self.news:
+            c.work.move(at, whole)
+            c.resting = False
+            self.news.notify_all()
+
+    def drop(self, owner: str, name: str) -> bool:
+        with self.news:
+            c = self.all.pop((owner, name), None)
+            if c:
+                c.closed = True
+                self.news.notify_all()
+            return c is not None
+
+    def wait(self, c: Chore, start: int, seconds: float) -> None:
+        until = time.monotonic() + seconds
+        start = max(start, c.taken)
+        with self.news:
+            while not self.stopped and not c.over and c.taken + len(c.made) <= start and (left := until - time.monotonic()) > 0:
+                self.news.wait(left)
+
+    def take(self, c: Chore, start: int, spanish: bool = True) -> dict:
+        """Lo que hay desde un punto. Pedirlo confirma que lo anterior ha llegado."""
+        with self.news:
+            start = min(c.taken + len(c.made), max(start, c.taken))
+            del c.made[: start - c.taken]
+            c.taken = start
+            items = c.made[:PIECE]
+            return {
+                "tag": c.tag,
+                "total": c.work.total,
+                "done": c.work.done,
+                "next": start + len(items),
+                "over": c.work.over() and len(items) == len(c.made),
+                "waits": c.waits,
+                "error": localized(c.error, spanish),
+                "items": items,
+            }
+
+    def close(self) -> None:
+        with self.news:
+            self.stopped = True
+            self.news.notify_all()
+        self.mind.close()
+        if self.thread:
+            self.thread.join(5)
+
+    # El trabajo
+
+    def _next(self) -> Chore | None:
+        """Primero quien espera para leer, y después el que alguien ha mirado hace menos."""
+        ready = [c for c in self.all.values() if not c.over and not c.resting]
+        return max(ready, key=lambda c: (c.work.urgent(), c.seen), default=None)
+
+    def _loop(self) -> None:
+        streak = 0
+        while True:
+            with self.news:
+                if self.stopped:
+                    return
+                for k in [k for k, x in self.all.items() if time.time() - x.seen > KEEP]:
+                    self.all.pop(k).closed = True
+                c = self._next()
+                if not c:
+                    self.news.wait(600)
+                    continue
+            try:
+                made = c.work.step(self.mind)
+            except Busy:
+                with self.news:
+                    c.waits = True
+                    self.news.wait(2)
+                continue
+            except EngineError as e:
+                # Un tropiezo no estropea un libro; tres seguidos son una avería.
+                streak += 1
+                if streak >= 3 and not self.stopped:
+                    streak = 0
+                    with self.news:
+                        c.error = said(e)
+                        self.news.notify_all()
+                continue
+            streak = 0
+            with self.news:
+                c.waits = False
+                c.resting = made is None
+                c.made += made or []
+                self.news.notify_all()
