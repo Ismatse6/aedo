@@ -420,6 +420,42 @@ def test_opening_a_book_does_not_cut_who_listens_with_another_voice(linked, load
     assert until(lambda: m.current() == HOMERO.id)
 
 
+def test_what_is_prepared_changes_an_idle_voice_and_not_one_that_starts(linked, loads, monkeypatch):  # noqa: F811
+    c, _, m = linked
+    have(m, HOMERO)
+    w, asked = m.worker, []
+
+    def crowded(*_):  # alguien empieza a escuchar justo mientras se mira la memoria
+        asked.append(1)
+        m.heard = time.monotonic()
+        return False
+
+    monkeypatch.setattr(Mind, "crowded", crowded)
+    m.load(HOMERO.id, background=False, keep=False, spare=True)
+    assert asked and m.worker is w
+    monkeypatch.setattr(Mind, "crowded", lambda *_: False)
+    m.heard = -1e9
+    say = {"text": "Hola.", "engine": HOMERO.id, "priority": 30}
+    assert c.post("/api/speech", json=say).status_code == 200 and m.current() == HOMERO.id
+
+
+def test_if_someone_wants_to_hear_it_meanwhile_it_is_read(linked, loads, monkeypatch):  # noqa: F811
+    _, _, m = linked
+    have(m, HOMERO)
+    load, tries = m.load, []
+
+    def late(engine, **k):
+        tries.append(k["spare"])
+        if len(tries) == 2:
+            job.priority = 0
+        return None if k["spare"] else load(engine, **k)
+
+    monkeypatch.setattr(m, "load", late)
+    with m.lock:
+        job = m.submit("Hola.", HOMERO.id, {"id": "x"}, "es", 30)
+    assert job.done.wait(3) and not job.error and tries == [True, True, False]
+
+
 def test_it_closes_without_waiting_for_a_voice_that_loads(tmp_path, loads):
     SlowWorker.go.clear()
     m = Manager(Store(tmp_path))

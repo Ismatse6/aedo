@@ -540,15 +540,23 @@ class Manager:
             "warm": warm,
         }
 
-    def _taken(self, spec: Spec) -> bool:
-        """Cargar esa voz le quitaría la tarjeta a quien escucha con otra, o a un trabajo."""
-        with self.lock:
-            other = self.current() not in (None, spec.id)
-            if other and (self.speaking or self.queue or self.listened()):
-                return True
-        return bool(self.mind and self.mind.crowded(spec))
+    def _in_use(self, spec: Spec, job: Job | None) -> bool:
+        """Alguien usa otra voz, sin contar la frase que pide esta (`job`). Hay que tener el cerrojo."""
+        now = self.current()
+        if now in (None, spec.id):
+            return False
+        return (self.speaking and not job) or self.listened() or any(j.key[0] == now for j in self.queue)
 
-    def load(self, engine: str, *, background: bool = True, quiet: bool = False, keep: bool = True, spare: bool = False) -> None:
+    def load(
+        self,
+        engine: str,
+        *,
+        background: bool = True,
+        quiet: bool = False,
+        keep: bool = True,
+        spare: bool = False,
+        job: Job | None = None,
+    ) -> None:
         """Con `keep`, es desde ahora el motor del servidor. Si no, solo se carga para quien lo ha pedido.
 
         Con `spare` es por si acaso: si alguien está usando la tarjeta, no se carga.
@@ -571,13 +579,15 @@ class Manager:
             worker = None
             try:
                 with self.swap:
-                    if spare and self._taken(spec):
+                    if spare and self.mind and self.mind.crowded(spec):
                         return
                     with self.lock:
+                        if spare and self._in_use(spec, job):
+                            return
                         old, self.worker = self.worker, None
                     if old:
                         old.close()
-                    if self.mind:
+                    if self.mind and not spare:
                         self.mind.make_room(spec)
                     self._refresh(spec)
                     options = self.options(spec)
@@ -604,7 +614,8 @@ class Manager:
                     raise EngineError(said(e)) from e
             finally:
                 with self.lock:
-                    self.starting = None
+                    if self.starting is worker:  # ya puede haber otro cargándose
+                        self.starting = None
                     self.busy.pop(spec.id, None)
                     self.wake.notify_all()
 
@@ -786,7 +797,7 @@ class Manager:
     def _worker_for(self, job: Job) -> Worker | None:
         """El motor pedido, listo para hablar. Lo carga o espera a que termine de cargarse."""
         engine = job.key[0]
-        for _ in range(3):
+        for tries in range(4):
             with self.lock:
                 while engine in self.busy and not self.stopped:
                     if self.busy[engine]["state"] == "installing":
@@ -796,6 +807,8 @@ class Manager:
                     return None
                 if self.current() == engine:
                     return self.worker
+            if tries == 3:
+                break
             # Mientras tanto alguien ha podido pedir esa misma frase para oírla.
-            self.load(engine, background=False, keep=False, spare=SPARE <= job.priority < BEHIND)
+            self.load(engine, background=False, keep=False, spare=SPARE <= job.priority < BEHIND, job=job)
         raise EngineError(self.errors.get(engine) or tr("El motor no está disponible.", "The engine is not available."))
