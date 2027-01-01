@@ -380,16 +380,18 @@ export interface TextDelivery<T = TextBlock> {
   next: number;
   /** There will be no more. */
   over: boolean;
-  /** The voice is using the graphics card. */
-  waits: boolean;
+  /** It is at it, the voice is using the graphics card, another one goes first, or there is no need for more yet. */
+  state: 'working' | 'voice' | 'queued' | 'resting';
+  /** Changes with what is shown of it. */
+  mark: string;
   error: string | null;
   items: T[];
 }
 
-/** What is new since a point. With nothing yet, the server takes its time to answer. Null when it does not know of it. */
-export async function collectText<T = TextBlock>(s: ServerConfig, name: string, from: number, signal?: AbortSignal): Promise<TextDelivery<T> | null> {
+/** What is new since a point. With nothing yet, and while it is still at `mark`, the server takes its time to answer. Null when it does not know of it. */
+export async function collectText<T = TextBlock>(s: ServerConfig, name: string, from: number, mark: string, signal?: AbortSignal): Promise<TextDelivery<T> | null> {
   try {
-    return (await (await call(s, textUrl(name, from), { signal, timeout: 60000 })).json()) as TextDelivery<T>;
+    return (await (await call(s, `${textUrl(name, from)}?mark=${mark}`, { signal, timeout: 60000 })).json()) as TextDelivery<T>;
   } catch (e) {
     if (e instanceof ServerError && e.status === 404) return null;
     throw e;

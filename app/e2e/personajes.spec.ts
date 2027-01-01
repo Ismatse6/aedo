@@ -36,10 +36,12 @@ const menu = async (page: Page, name: string) => {
   await page.getByRole('button', { name: 'Más opciones' }).click();
   await page.getByRole('menuitem', { name, exact: true }).click();
 };
+/** The masks next to the lyre. */
+const roles = (page: Page) => page.locator('.castbtn').click();
 const sheet = (page: Page) => page.getByRole('dialog', { name: 'Personajes' });
 const close = (page: Page) => page.keyboard.press('Escape');
 const analyse = async (page: Page) => {
-  await menu(page, 'Analizar personajes');
+  await roles(page);
   await sheet(page).getByRole('button', { name: 'Analizar personajes' }).click();
   await expect(sheet(page).getByRole('switch', { name: 'Leer con las voces' })).toBeChecked();
 };
@@ -74,9 +76,17 @@ test('en la barra pone quién habla', async ({ page }) => {
   await analyse(page);
   await close(page);
   await page.locator('.s', { hasText: 'El camino estaba cortado' }).click();
-  await expect(page.locator('.player').getByRole('button', { name: '¿Quién habla? Tomás' })).toBeVisible();
+  await expect(page.locator('.castbtn')).toHaveAccessibleName(/^Personajes\. Ahora habla Tomás/);
+  // The lyre always chooses the narrator, and whoever speaks is corrected from the characters.
+  await page.locator('.voicebtn').first().click();
+  await expect(page.getByRole('dialog', { name: 'Elegir voz' })).toBeVisible();
+  await close(page);
+  await roles(page);
+  await sheet(page).getByRole('button', { name: 'Cambiar' }).click();
+  await expect(page.getByRole('dialog', { name: '¿Quién habla?' })).toContainText('El camino estaba cortado');
+  await close(page);
   await page.locator('.s', { hasText: 'Los dos se quedaron' }).click();
-  await expect(page.locator('.player').getByRole('button', { name: 'Elegir voz' })).toBeVisible();
+  await expect(page.locator('.castbtn')).toHaveAccessibleName('Personajes');
 });
 
 test('donde no está claro quién habla hay una marca, y se corrige con un toque', async ({ page }) => {
@@ -107,7 +117,7 @@ test('se puede cambiar la voz de un personaje, y volver a una sola voz sin perde
   await close(page);
   await page.locator('.s', { hasText: 'El camino estaba cortado' }).click();
   await expect.poll(() => heard(f)).toMatchObject({ 'El camino estaba cortado': 'em_alex~90' });
-  await menu(page, 'Personajes');
+  await roles(page);
   await sheet(page).getByRole('switch', { name: 'Leer con las voces' }).click();
   await close(page);
   // The whole paragraph is one sentence again, and the reading is still there.
@@ -136,7 +146,7 @@ test('un análisis a medias sigue otro día por donde iba', async ({ page }) => 
   await page.reload();
   await expect.poll(() => Object.values(f.novels)[0]?.people?.length).toBe(2);
   expect(Object.values(f.novels)[0].who!.length).toBeGreaterThan(0);
-  await menu(page, 'Personajes');
+  await roles(page);
   await expect(sheet(page).getByRole('button', { name: 'Volver a analizar' })).toBeVisible({ timeout: 12000 });
   await expect(sheet(page).locator('.role', { hasText: 'Marta' })).toContainText('2 intervenciones');
 });
@@ -174,7 +184,7 @@ test('si el análisis falla, la descarga no sigue sin él hasta que la persona l
   expect(f.orders).toEqual({});
   await close(page);
   // Left for another day, the narrator reads what is not known.
-  await menu(page, 'Personajes');
+  await roles(page);
   await sheet(page).getByRole('button', { name: 'Dejarlo por ahora' }).click();
   await close(page);
   await menu(page, 'Audio descargado');
@@ -189,7 +199,7 @@ test('cambiar de narrador no estropea lo descargado', async ({ page }) => {
   await expect(down.getByRole('status')).toHaveText('Descargado', { timeout: 15000 });
   await close(page);
   const pick = async (name: string) => {
-    await page.locator('.voicebtn').click();
+    await page.locator('.voicebtn').first().click();
     await page.getByRole('dialog', { name: 'Elegir voz' }).getByRole('button', { name: new RegExp(`^${name} español`, 'i') }).click();
     await close(page);
   };
@@ -213,7 +223,7 @@ test('lo ya descargado con una sola voz se sigue oyendo hasta que se sabe todo',
   const down = await download(page);
   await expect(down.getByRole('status')).toHaveText('Descargado', { timeout: 15000 });
   await close(page);
-  await menu(page, 'Analizar personajes');
+  await roles(page);
   await sheet(page).getByRole('button', { name: 'Analizar personajes' }).click();
   await expect(sheet(page)).toContainText('Se usarán en cuanto termine el análisis');
   await close(page);
@@ -237,7 +247,7 @@ test('al acabar el análisis con el libro cerrado, no se pierde el sitio', async
   await close(page);
   await page.locator('.s', { hasText: 'No digas nada' }).click();
   await page.getByRole('button', { name: 'Pausar' }).click();
-  await menu(page, 'Analizar personajes');
+  await roles(page);
   await sheet(page).getByRole('button', { name: 'Analizar personajes' }).click();
   await expect(sheet(page)).toContainText('Se usarán en cuanto termine el análisis');
   await close(page);
@@ -254,7 +264,7 @@ test('al acabar el análisis con el libro cerrado, no se pierde el sitio', async
 
 test('lo descargado a medio analizar se rehace al terminar', async ({ page }) => {
   const f = await start(page, { turned: 1, turnDelay: 700, seconds: 0.3 });
-  await menu(page, 'Analizar personajes');
+  await roles(page);
   await sheet(page).getByRole('button', { name: 'Analizar personajes' }).click();
   await expect(sheet(page).getByRole('switch', { name: 'Leer con las voces' })).toBeChecked();
   await sheet(page).getByRole('button', { name: 'Dejarlo por ahora' }).click();
@@ -262,7 +272,7 @@ test('lo descargado a medio analizar se rehace al terminar', async ({ page }) =>
   const down = await download(page);
   await expect(down.getByRole('status')).toHaveText('Descargado', { timeout: 15000 });
   await close(page);
-  await menu(page, 'Personajes');
+  await roles(page);
   await sheet(page).getByRole('button', { name: 'Seguir analizando' }).click();
   await expect(page.getByText('Ya están los personajes de «El puerto»')).toBeVisible({ timeout: 15000 });
   await close(page);
@@ -306,7 +316,7 @@ test('un análisis que espera a la traducción sigue después de cerrar la aplic
   const f = await start(page, { turns: ['es', 'en'], turned: 1, turnDelay: 500 }, ['It was raining when they came to the harbour that night, and nobody was there to meet them.', '“I told you so,” said Marta. “Nobody will come tonight.”', 'The water was rising slowly over the old stone stairs of the pier.', 'She waited there until the lamp went out and the last boat had gone.', 'Nobody ever knew what she had been looking for in that harbour.'].join('\n\n'));
   await page.getByRole('button', { name: 'Traducir', exact: true }).click();
   await page.getByRole('dialog', { name: 'Traducir' }).getByRole('button', { name: 'Traducir', exact: true }).click();
-  await menu(page, 'Analizar personajes');
+  await roles(page);
   await sheet(page).getByRole('button', { name: 'Analizar personajes' }).click();
   await expect(sheet(page).getByRole('status')).toContainText('Primero se termina de traducir');
   await page.reload();
@@ -316,7 +326,7 @@ test('un análisis que espera a la traducción sigue después de cerrar la aplic
 
 test('sin diálogos lo dice, y sin Hermes explica qué hace falta', async ({ page }) => {
   await start(page, {}, 'La lluvia cayó durante toda la noche sobre el puerto vacío.\n\nPor la mañana salió el sol.');
-  await menu(page, 'Analizar personajes');
+  await roles(page);
   await sheet(page).getByRole('button', { name: 'Analizar personajes' }).click();
   await expect(sheet(page)).toContainText('No se han encontrado diálogos');
 });
@@ -342,4 +352,60 @@ test('una novela en otro idioma se analiza en su traducción', async ({ page }) 
   // The original is read as always.
   await page.getByRole('button', { name: 'Ver el original' }).click();
   await expect(page.locator('.s', { hasText: 'said Marta' })).toContainText('told you');
+});
+
+const LONG = (name: string) => Array.from({ length: 40 }, (_, i) => `—Esta es la frase número ${i} del libro que se llama ${name} —dijo Marta mientras miraba por la ventana.`).join('\n\n');
+/** What the sheet says of the analysis, several times in a row. */
+const shares = async (page: Page, times = 12) => {
+  const seen: number[] = [];
+  for (let i = 0; i < times; i++) {
+    seen.push(Number((await sheet(page).getByRole('status').textContent())?.match(/(\d+) %/)?.[1] ?? NaN));
+    await page.waitForTimeout(150);
+  }
+  return seen;
+};
+
+test('con dos libros a la vez, cada uno enseña siempre su porcentaje', async ({ page }) => {
+  await start(page, { turned: 1, turnDelay: 400 }, LONG('Uno'));
+  await roles(page);
+  await sheet(page).getByRole('button', { name: 'Analizar personajes' }).click();
+  await close(page);
+  await page.getByRole('button', { name: 'Volver' }).click();
+  await page.getByRole('button', { name: 'Añadir', exact: true }).first().click();
+  await page.locator('input[type=file][accept]').first().setInputFiles({ name: 'Dos.txt', mimeType: 'text/plain', buffer: Buffer.from(LONG('Dos')) });
+  await expect(page.locator('.sheet .s').first()).toContainText('Dos');
+  await roles(page);
+  await sheet(page).getByRole('button', { name: 'Analizar personajes' }).click();
+  await expect(sheet(page).getByRole('status')).toContainText('%');
+  const seen = await shares(page);
+  expect(seen).toEqual([...seen].sort((a, b) => a - b));
+  await expect(sheet(page).getByRole('button', { name: 'Analizar personajes' })).toHaveCount(0);
+  await close(page);
+  await expect(page.locator('.castbtn .ring')).toBeVisible();
+  await expect(page.locator('.castbtn')).toHaveAccessibleName(/Averiguando quién habla: \d+ %/);
+});
+
+test('al volver a abrir la app, el análisis sigue por su porcentaje y no vuelve a empezar', async ({ page }) => {
+  const f = await start(page, { turned: 1, turnDelay: 250 }, LONG('Uno'));
+  await roles(page);
+  await sheet(page).getByRole('button', { name: 'Analizar personajes' }).click();
+  await expect.poll(async () => (await shares(page, 1))[0], { timeout: 15000 }).toBeGreaterThan(20);
+  const { tag } = Object.values(f.novels)[0];
+  await page.reload();
+  await roles(page);
+  await expect(sheet(page).getByRole('status')).toContainText('%');
+  // The server still has it, and is not asked to do it again.
+  expect(Object.values(f.novels)[0].tag).toBe(tag);
+});
+
+test('la barra cabe en un teléfono estrecho', async ({ page }) => {
+  for (const width of [320, 360, 412]) {
+    await page.setViewportSize({ width, height: 700 });
+    if (width === 320) await start(page, { seconds: 30 });
+    const all = await page.locator('.ctl button:visible').evaluateAll((l) => l.map((b) => b.getBoundingClientRect()).map((r) => [r.left, r.right]));
+    expect(Math.min(...all.map((x) => x[0]))).toBeGreaterThanOrEqual(0);
+    expect(Math.max(...all.map((x) => x[1]))).toBeLessThanOrEqual(width);
+    const order = all.sort((a, b) => a[0] - b[0]);
+    order.slice(1).forEach((x, i) => expect(x[0], `${width}`).toBeGreaterThanOrEqual(order[i][1] - 0.5));
+  }
 });

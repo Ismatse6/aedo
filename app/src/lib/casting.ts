@@ -5,18 +5,20 @@ import { t } from './i18n';
 import { library, toast } from './library';
 import { follows } from './offline';
 import { player, reseat } from './player';
-import { collectText, dropText, moveText, orderCast, ServerError, type CastItem, type CastOrder, type ServerProblem } from './server';
+import { collectText, dropText, moveText, orderCast, ServerError, type CastItem, type CastOrder } from './server';
 import { activeServer, settings } from './settings';
 import { refreshServer, status, voiceOf } from './speech';
 import { Store } from './store';
-import { aborted, faceOf, follow, isWhole, merge, pause, shownIn, translating, turned, unfollow } from './tongue';
+import { aborted, faceOf, follow, isWhole, merge, pause, shownIn, translating, turned, turningOf, unfollow, type Going } from './tongue';
 import type { Cast, DocContent, DocMeta } from './types';
 
 /**
  * Finding out who speaks in a novel. The server reads it all to know its characters, and then goes scene by scene,
  * starting where the reading is. What arrives is used at once; meanwhile the narrator reads the rest.
  */
-export const casting = new Store<{ key: string; done: number; total: number; state: 'idle' | 'translating' | 'meeting' | 'sharing' | 'waiting' | 'off' | 'failed'; problem?: ServerProblem; detail?: string }>({ key: '', done: 0, total: 0, state: 'idle' });
+type Casting = Going<'translating' | 'meeting' | 'sharing' | 'queued' | 'waiting' | 'off' | 'failed'>;
+/** How each analysis is going: there may be several, and each one is seen in its book. */
+export const casting = new Store<Record<string, Casting | undefined>>({});
 
 const running = new Map<string, { ctl: AbortController; at: [number, number]; done: Promise<void> }>();
 const chore = (key: string) => `c.${key}`;
@@ -65,7 +67,7 @@ function stop(key: string) {
   running.delete(key);
   const s = activeServer(settings.get());
   if (s?.kind === 'aedo') void dropText(s, chore(key)).catch(() => {});
-  if (casting.get().key === key) casting.set({ state: 'idle' });
+  casting.set({ [key]: undefined });
 }
 
 /** The person leaves it for another time. What is known stays. */
@@ -106,29 +108,31 @@ export function blocksOf(c: DocContent): CastOrder['blocks'] {
 
 async function run(d: DocMeta, to: string | undefined, key: string, job: { ctl: AbortController; at: [number, number] }, again: boolean) {
   const { signal } = job.ctl;
-  const say = (state: ReturnType<typeof casting.get>['state'], more: { done?: number; total?: number; problem?: ServerProblem; detail?: string } = {}) => {
-    const { key: was, done, total } = casting.get();
-    if (!signal.aborted) casting.set({ ...(was === key ? { done, total } : { done: 0, total: 0 }), key, problem: undefined, detail: undefined, state, ...more });
+  const say = (state: Casting['state'], more: Partial<Casting> = {}) => {
+    const { done, total } = casting.get()[key] ?? { done: 0, total: 0 };
+    if (!signal.aborted) casting.set({ [key]: { done, total, state, ...more } });
   };
   const fail = (e: unknown): never => {
     say('failed', { problem: e instanceof ServerError ? e.problem : 'failed', detail: e instanceof ServerError && !/^HTTP|^failed$/.test(e.message) ? e.message : undefined });
     throw e;
   };
   say('meeting', { done: 0, total: 0 });
-  // Written down before anything else, to go on from here another day. Another analysis keeps the one there was until it knows the characters.
+  // Written down before anything else, to go on from here another day: with the same mark, the server goes on with what it had.
+  // Another analysis keeps the one there was until it knows the characters.
   const start = Date.now();
   const rec = await change(key, (c) => {
-    if (c && !c.done && !again) return { ...c, paused: undefined };
+    if (c && !c.done && !again) return { ...c, at: c.at || start, paused: undefined };
     return { ...(c ?? { key, doc: d.id, people: [], narrator: null, who: {}, fixed: {}, voices: {}, on: false }), at: start, done: undefined, paused: undefined, renew: true };
   });
+  if (!rec && !signal.aborted) casting.set({ [key]: undefined });
   if (!rec || signal.aborted) return;
   const tag = rec.at;
   let fresh = !!rec.renew;
   // Half a translation would be half a novel.
   if (to && !(await isWhole(d.id, to))) {
     const tell = () => {
-      const x = translating.get();
-      if (x.id === d.id) say(x.state === 'off' ? 'off' : 'translating', { done: x.done, total: x.total });
+      const x = turningOf(d.id, to);
+      if (x) say(x.state === 'off' || x.state === 'queued' || x.state === 'waiting' ? x.state : 'translating', { done: x.done, total: x.total });
     };
     const off = translating.subscribe(tell);
     say('translating');
@@ -143,7 +147,9 @@ async function run(d: DocMeta, to: string | undefined, key: string, job: { ctl: 
     }
   }
   const own = await getContent(d.id);
+  if (!own && !signal.aborted) casting.set({ [key]: undefined });
   if (!own || signal.aborted) return;
+  say('meeting', { done: 0, total: 0 });
   const content = to ? merge(own, await getTexts(d.id, to)) : own;
   const blocks = blocksOf(content);
   if (!blocks.some((b) => b[2].some((p) => p[0] !== null))) {
@@ -153,6 +159,8 @@ async function run(d: DocMeta, to: string | undefined, key: string, job: { ctl: 
 
   let from = 0;
   let orders = 0;
+  let mark = '';
+  let told = false;
   const name = chore(key);
   while (!signal.aborted) {
     const s = activeServer(settings.get());
@@ -164,10 +172,13 @@ async function run(d: DocMeta, to: string | undefined, key: string, job: { ctl: 
       continue;
     }
     try {
-      const r = await collectText<CastItem>(s, name, from, signal);
+      // The server does one book at a time: first, the one in sight.
+      if (!told && player.get().doc?.id === d.id) await moveText(s, name, { at: job.at, whole: true, rev: ++rev }, signal).catch((e: unknown) => { if (!(e instanceof ServerError && e.status === 404)) throw e; });
+      told = true;
+      const r = await collectText<CastItem>(s, name, from, mark, signal);
       if (signal.aborted) return;
-      if (!r || r.tag !== String(tag)) {
-        // It never knew of it, or it was restarted: it goes on from what is here.
+      if (!r || r.tag !== String(tag) || (r.error && !orders)) {
+        // It never knew of it, it was restarted, or it failed another day: it goes on from what is here.
         if (++orders > 4) throw new ServerError('failed');
         const before = fresh ? undefined : await getCast(key);
         const known = before && { people: before.people, narrator: before.narrator, who: Object.entries(before.who).flatMap(([c, by]) => Object.entries(by).map(([b, row]) => [Number(c), Number(b), row.map((x) => x[0])] as [number, number, number[]])) };
@@ -183,11 +194,12 @@ async function run(d: DocMeta, to: string | undefined, key: string, job: { ctl: 
           fresh = false;
         }
         const rows = r.items.filter((x) => x[0] === 'who');
-        if (rows.length && !(await change(key, (c) => c && share(c, rows)))) return;
+        if (rows.length && !(await change(key, (c) => c && share(c, rows)))) return casting.set({ [key]: undefined });
       }
       from = r.next;
+      mark = r.mark;
       if (r.over) break;
-      say(r.waits ? 'waiting' : fresh ? 'meeting' : 'sharing', { done: r.done, total: r.total });
+      say(r.state === 'voice' ? 'waiting' : r.state === 'queued' ? 'queued' : fresh ? 'meeting' : 'sharing', { done: r.done, total: r.total });
     } catch (e) {
       if (signal.aborted) return;
       if (e instanceof ServerError && ['unreachable', 'busy'].includes(e.problem)) {
@@ -205,7 +217,7 @@ async function run(d: DocMeta, to: string | undefined, key: string, job: { ctl: 
   if (s?.kind === 'aedo') void dropText(s, name).catch(() => {});
   // What was downloaded before follows the voices it has now.
   await switching(d.id, to, () => change(key, (c) => c && { ...c, done: true, on: c.on || !!c.later, later: undefined }), true);
-  say('idle');
+  casting.set({ [key]: undefined });
   toast(t('castReady', { t: d.title }));
 }
 

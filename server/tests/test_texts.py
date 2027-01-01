@@ -103,7 +103,7 @@ def test_it_starts_where_the_reader_is(able):
 def test_it_only_goes_a_little_ahead_until_the_reader_moves(able, monkeypatch):
     monkeypatch.setattr(translate, "AHEAD", 300)
     wait = Chores.wait
-    monkeypatch.setattr(Chores, "wait", lambda self, chore, start, _: wait(self, chore, start, 0.5))
+    monkeypatch.setattr(Chores, "wait", lambda self, chore, start, *_: wait(self, chore, start, 0.5))
     c, _ = able
     c.post("/api/text/libro", json={"lang": "en", "blocks": book(10, 6)})
     items, last = gather(c, until=5)
@@ -224,7 +224,26 @@ def test_the_voice_goes_first(able, monkeypatch):
     time.sleep(0.05)
     monkeypatch.setattr("aedo_server.chores.Chores.wait", lambda *_: None)
     j = c.get("/api/text/libro/0").json()
-    assert j["waits"] and not j["error"] and not j["items"]
+    assert j["state"] == "voice" and not j["error"] and not j["items"]
+
+
+def test_two_books_go_one_after_the_other(able):
+    c, t = able
+    t.gate.clear()
+    c.post("/api/text/uno", json={"lang": "en", "blocks": book(), "whole": True})
+    c.post("/api/text/dos", json={"lang": "en", "blocks": book(), "whole": True})
+    until = time.monotonic() + 3
+    states = ()
+    while states != ("working", "queued") and time.monotonic() < until:
+        # Sin nada que recoger, `mark` hace que conteste en cuanto cambia lo que se enseña.
+        states = tuple(c.get(f"/api/text/{n}/0?mark=").json()["state"] for n in ("uno", "dos"))
+    assert states == ("working", "queued")
+    # El que se abre pasa delante, y el otro no se queda sin terminar.
+    c.post("/api/text/dos/at", json={"at": [0, 0], "whole": True})
+    t.gate.set()
+    assert gather(c, "dos")[1]["over"] and gather(c, "uno")[1]["over"]
+    first = [a for a in t.asked]
+    assert len(first) > 2
 
 
 def test_whoever_waits_to_read_goes_first(tmp_path, talker):
@@ -425,7 +444,7 @@ def test_moving_while_it_decides_to_rest_wakes_it_up(tmp_path):
 
     work = Slow()
     chore = SimpleNamespace(
-        work=work, over=False, resting=False, waits=False, seen=time.time(), falls=0, rev=0, moves=0, made=[], taken=0
+        work=work, over=False, resting=False, waits=False, seen=time.time(), falls=0, rev=0, moves=0, made=[], taken=0, touched=0
     )
     chores.all["a", "b"] = chore
     chores.thread = threading.Thread(target=chores._loop, daemon=True)

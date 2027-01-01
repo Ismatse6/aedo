@@ -12,7 +12,7 @@ import { activeServer, settings } from './settings';
 import { PAGE, pageAt, pagesOf } from './pages';
 import { refreshServer, resolveVoice, sameVoice, serverOf, standInVoice, status, voiceOf, wake } from './speech';
 import { Store } from './store';
-import { arrived, closest, contentOf, faceOf, follow, into, isTurned, isWhole, look, seat, shownIn, stamp, translating, turned, unfollow } from './tongue';
+import { arrived, closest, contentOf, faceOf, follow, into, isTurned, isWhole, look, seat, shownIn, stamp, translating, turned, turningOf, unfollow } from './tongue';
 import type { Chapter, DocContent, DocMeta, Mark, Place, Segment, VoiceRef } from './types';
 
 export interface PlayerState {
@@ -909,7 +909,8 @@ function bring() {
 
 /** The voice has got to what is not translated yet. It goes on by itself as soon as it is. */
 function untranslated() {
-  const { state, problem } = translating.get();
+  const { doc } = player.get();
+  const { state, problem } = (doc && turningOf(doc.id, shownIn(doc))) ?? {};
   loaded = null;
   forget();
   if (state === 'failed' || state === 'off') {
@@ -957,9 +958,9 @@ arrived.subscribe(() => {
   else if (!playing) prepare(0);
 });
 translating.subscribe(() => {
-  const { id, state, problem } = translating.get();
   const { doc, content, chapter, segments, index, playing, waiting } = player.get();
-  if (doc?.id === id && playing && waiting && state === 'failed' && isRaw(content, chapter, segments[index])) fail(problem ?? 'failed');
+  const { state, problem } = (doc && turningOf(doc.id, shownIn(doc))) ?? {};
+  if (playing && waiting && state === 'failed' && isRaw(content, chapter, segments[index])) fail(problem ?? 'failed');
 });
 
 let turning = 0;

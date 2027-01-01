@@ -16,7 +16,7 @@ import { into, isTurned, shownIn } from '../lib/tongue';
 import { read, reading } from '../lib/waiting';
 import type { Block, Cast, DocContent, DocMeta, Note, Place, Segment, Stretch, TheirNote } from '../lib/types';
 import { Appearance } from './Appearance';
-import { Characters, nameOf, useCasts, WhoSpeaks } from './Cast';
+import { Characters, nameOf, WhoSpeaks } from './Cast';
 import { Cover, useCover } from './Cover';
 import { Icon, Lyre } from './icons';
 import { IconButton, MenuButton, Sheet } from './kit';
@@ -631,9 +631,7 @@ export function Reader({ id }: { id: string }) {
   const [audio, setAudio] = useState(false);
   const [marks, setMarks] = useState(false);
   const [tongue, setTongue] = useState(false);
-  const [roles, setRoles] = useState(false);
   const turns = useTurns(doc);
-  const casts = useCasts(doc?.id === id ? doc : null);
   const [query, setQuery] = useState<string | null>(null);
   const [now, setNow] = useState(0);
   const [follow, setFollow] = useState(true);
@@ -747,7 +745,7 @@ export function Reader({ id }: { id: string }) {
         <IconButton icon="type" label={t('appearance')} onClick={() => setLook(true)} />
         <MenuButton
           label={t('more')}
-          items={[...(narrow ? [{ label: t('findInDoc'), icon: 'search', run: find }] : []), { label: doc.marks?.length ? t('marksCount', { n: doc.marks.length }) : t('bookmarks'), icon: 'mark', run: () => setMarks(true) }, ...(doc.tongue ? [{ label: t('turnMenu'), icon: 'translate', run: () => setTongue(true) }] : []), ...(casts.can ? [{ label: t(casts.cast?.people.length ? 'castTitle' : 'castStart'), icon: 'cast', run: () => setRoles(true) }] : []), ...docMenu(doc, t, () => setCard(true), () => setAudio(true), hasServer)].map((i) => (i.danger ? { ...i, run: () => { go('/'); i.run(); } } : i))}
+          items={[...(narrow ? [{ label: t('findInDoc'), icon: 'search', run: find }] : []), { label: doc.marks?.length ? t('marksCount', { n: doc.marks.length }) : t('bookmarks'), icon: 'mark', run: () => setMarks(true) }, ...(doc.tongue ? [{ label: t('turnMenu'), icon: 'translate', run: () => setTongue(true) }] : []), ...docMenu(doc, t, () => setCard(true), () => setAudio(true), hasServer)].map((i) => (i.danger ? { ...i, run: () => { go('/'); i.run(); } } : i))}
         >
           <Icon name="more" />
         </MenuButton>
@@ -784,7 +782,6 @@ export function Reader({ id }: { id: string }) {
       )}
       {card && <Details id={doc.id} onClose={() => setCard(false)} />}
       {tongue && <Turn d={doc} own={entry?.lang ?? doc.lang} onClose={() => setTongue(false)} />}
-      {roles && <Characters d={doc} onClose={() => setRoles(false)} />}
       {marks && <Marks onClose={() => setMarks(false)} />}
       {audio && <Download id={doc.id} onClose={() => setAudio(false)} />}
     </div>

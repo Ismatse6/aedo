@@ -6,12 +6,12 @@ import { segmentBlocks } from '../lib/segment';
 import { settings, useSettings } from '../lib/settings';
 import { status } from '../lib/speech';
 import { useStore } from '../lib/store';
-import type { Block, Segment } from '../lib/types';
+import type { Block, DocMeta, Segment } from '../lib/types';
 import { Icon, Lyre } from './icons';
 import { IconButton, MenuButton, Slider, Sheet } from './kit';
 import { go } from './router';
 import { speakerOf } from '../lib/cast';
-import { Characters, nameOf, WhoSpeaks } from './Cast';
+import { Characters, nameOf, useCasting, useCasts, WhoSpeaks } from './Cast';
 import { VoicePicker } from './VoicePicker';
 
 const RATES = [0.8, 1, 1.15, 1.25, 1.5, 1.75, 2, 2.5];
@@ -129,6 +129,33 @@ function slide(rail: HTMLElement, held: { current: boolean }, move: (f: number |
   };
 }
 
+/** The characters, next to the voice. A ring around it says how their analysis is going. */
+function CastButton({ d, speaker, voice, open }: { d: DocMeta; speaker?: string; voice?: string; open: () => void }) {
+  const t = useT();
+  const now = useCasting(d);
+  const busy = !!now && !now.bad;
+  const label = [t('castTitle'), speaker && t('castNow', { n: speaker }), now?.text].filter(Boolean).join('. ');
+  return (
+    <button className="voicebtn castbtn" aria-label={label} title={label} onClick={open}>
+      <span className="mask">
+        {busy && (
+          <svg className={now.share === undefined ? 'ring idle' : 'ring'} viewBox="0 0 40 40" aria-hidden="true">
+            <circle cx="20" cy="20" r="18" />
+            <circle cx="20" cy="20" r="18" pathLength="100" strokeDasharray={`${Math.max(4, (now.share ?? 0.25) * 100)} 100`} />
+          </svg>
+        )}
+        <Icon name="cast" size={23} />
+      </span>
+      {(speaker || busy) && (
+        <span className="who">
+          <b>{speaker ?? t('castTitle')}</b>
+          <small>{speaker ? voice : now?.share === undefined ? '…' : t('percent', { n: Math.floor(now.share * 100) })}</small>
+        </span>
+      )}
+    </button>
+  );
+}
+
 export function PlayerBar() {
   const t = useT();
   const s = useStore(player, (x) => x);
@@ -138,6 +165,7 @@ export function PlayerBar() {
   const [asked, ask] = useState<{ chapter: number; seg: Segment } | null>(null);
   const [roles, setRoles] = useState(false);
   const casts = useStore(status, (x) => x.cast);
+  const { can } = useCasts(s.doc);
   const { doc, content, chapter, segments, index, playing, waiting, problem, voice, ended } = s;
 
   const ticks = useMemo(
@@ -198,13 +226,16 @@ export function PlayerBar() {
         <span className="left">{ended ? t('finishedLabel') : total * (1 - f) < 30 ? '< 1 min' : `−${duration(total * (1 - f), t)}`}</span>
       </div>
       <div className="ctl">
-        <button className="voicebtn" aria-label={speaker ? `${t('castWho')} ${speaker}` : t('chooseVoice')} title={t(speaker ? 'castWho' : 'chooseVoice')} onClick={() => (speaker ? ask({ chapter, seg: segments[index] }) : setVoices(true))}>
-          <Lyre size={30} live={playing && !waiting} />
-          <span>
-            <b>{speaker ?? itsVoice ?? t('chooseVoice')}</b>
-            <small>{waiting ? t('generating') : speaker && itsVoice ? itsVoice : voice ? (voice.source === 'device' ? t(s.standIn ? 'standIn' : 'deviceVoices') : voice.lang && voice.lang !== 'multi' ? langName(voice.lang) : langName(doc.lang)) : ''}</small>
-          </span>
-        </button>
+        <div className="voices2">
+          <button className="voicebtn" aria-label={t('chooseVoice')} title={t('chooseVoice')} onClick={() => setVoices(true)}>
+            <Lyre size={30} live={playing && !waiting} />
+            <span>
+              <b>{voice?.name ?? t('chooseVoice')}</b>
+              <small>{waiting ? t('generating') : voice ? (voice.source === 'device' ? t(s.standIn ? 'standIn' : 'deviceVoices') : voice.lang && voice.lang !== 'multi' ? langName(voice.lang) : langName(doc.lang)) : ''}</small>
+            </span>
+          </button>
+          {can && <CastButton d={doc} speaker={speaker} voice={itsVoice} open={() => setRoles(true)} />}
+        </div>
         <div className="mid">
           <IconButton className="para" icon="back2" label={t('prevPara')} onClick={() => stepBlock(-1)} />
           <IconButton icon="prev" label={t('prevSentence')} onClick={() => void step(-1)} />
@@ -220,7 +251,7 @@ export function PlayerBar() {
         </div>
       </div>
       {asked && <WhoSpeaks d={doc} {...asked} quote={turnText(content.chapters[asked.chapter]?.blocks[asked.seg.block], asked.seg)} onClose={() => ask(null)} all={() => { ask(null); setRoles(true); }} />}
-      {roles && <Characters d={doc} onClose={() => setRoles(false)} />}
+      {roles && <Characters d={doc} onClose={() => setRoles(false)} speaking={speaker ? { name: speaker, fix: () => { setRoles(false); ask({ chapter, seg: segments[index] }); } } : undefined} />}
       {voices && <VoicePicker lang={doc.lang} onClose={() => setVoices(false)} />}
     </footer>
   );

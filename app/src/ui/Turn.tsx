@@ -5,10 +5,10 @@ import { patchDoc, turnTo } from '../lib/player';
 import { useSettings, activeServer } from '../lib/settings';
 import { runs, speaks, status } from '../lib/speech';
 import { useStore } from '../lib/store';
-import { follow, translating, wanted } from '../lib/tongue';
+import { follow, translating, turningOf, wanted } from '../lib/tongue';
 import type { DocMeta } from '../lib/types';
 import { Icon } from './icons';
-import { Sheet } from './kit';
+import { Going, Sheet, type GoingProps } from './kit';
 import { go } from './router';
 
 /** Whether there is anything to offer: this server translates, could learn to, or the document already has a translation. */
@@ -18,13 +18,14 @@ export function useTurns(d: DocMeta | null): boolean {
 }
 
 /** How the translation of a document is going, in a few words. */
-export function useTurning(d: DocMeta): { text: string; share: number; bad?: boolean } | null {
+export function useTurning(d: DocMeta): GoingProps | null {
   const t = useT();
-  const s = useStore(translating, (x) => x);
-  if (s.id !== d.id || !d.tongue || s.state === 'idle' || !s.total) return null;
+  const s = useStore(translating, () => turningOf(d.id, d.tongue?.to));
+  if (!s?.total) return null;
   const share = s.done / s.total;
   if (s.state === 'failed') return { text: s.detail || t('turnFailed'), share, bad: true };
-  return { text: t(s.state === 'off' ? 'turnWaits' : s.state === 'waiting' ? 'turnVoice' : 'turning', { p: Math.floor(share * 100) }), share };
+  const key = ({ working: 'turning', resting: 'turnRests', queued: 'castQueue', waiting: 'turnVoice', off: 'turnWaits' } as const)[s.state];
+  return { text: `${t(key)}: ${Math.floor(share * 100)} %`, share };
 }
 
 /** Chooses the language, and says how it is going. */
@@ -43,12 +44,7 @@ export function Turn({ d, own, onClose }: { d: DocMeta; /** The language of the 
   return (
     <Sheet title={t('translate')} onClose={onClose} calm>
       <p className="hint">{t('turnHint')}</p>
-      {now && (
-        <div style={{ display: 'grid', gap: 8 }} role="status">
-          <div className="meter"><i style={{ width: `${Math.max(2, now.share * 100)}%` }} /></div>
-          <p className={now.bad ? 'err' : 'hint'}>{now.text}</p>
-        </div>
-      )}
+      {now && <Going {...now} />}
       {langs.length ? (
         <>
           <label className="setrow">

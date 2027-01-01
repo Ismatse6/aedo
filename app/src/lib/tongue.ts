@@ -134,8 +134,13 @@ export function seat(d: DocMeta, c: DocContent): DocMeta['position'] {
 
 // Asking for it
 
-/** What the translation of the open document is doing. */
-export const translating = new Store<{ id: string; done: number; total: number; state: 'idle' | 'working' | 'waiting' | 'off' | 'failed'; problem?: ServerProblem; detail?: string }>({ id: '', done: 0, total: 0, state: 'idle' });
+/** How something the server does with the text of a book is going. Without a total, it is not known yet. */
+export interface Going<S extends string> { done: number; total: number; state: S; problem?: ServerProblem; detail?: string }
+type Turning = Going<'working' | 'resting' | 'queued' | 'waiting' | 'off' | 'failed'>;
+const chore = (id: string, to: string) => `t.${to}.${id}`;
+/** What each translation is doing. There may be several at once: a download, the characters of another book. */
+export const translating = new Store<Record<string, Turning | undefined>>({});
+export const turningOf = (id: string, to?: string) => (to ? translating.get()[chore(id, to)] : undefined);
 /** Paragraphs that have just arrived. */
 export const arrived = new Store<{ id: string; to: string; blocks: TextBlock[] }>({ id: '', to: '', blocks: [] });
 
@@ -148,7 +153,6 @@ interface Follower { ctl: AbortController; why: Set<Reason>; at: [number, number
 /** Two changes sent in a row can arrive the other way round: the server keeps the newest. */
 let rev = Date.now();
 const followers = new Map<string, Follower>();
-const chore = (id: string, to: string) => `t.${to}.${id}`;
 
 function missing(c: DocContent, texts: Translated[]): TextBlock[] {
   const by = new Map(texts.map((x) => [x.chapter, x.blocks]));
@@ -216,6 +220,7 @@ export function unfollow(id: string, to: string, why: Reason) {
   if (f.why.size) return tell(key, f, f.at, true);
   f.ctl.abort();
   followers.delete(key);
+  translating.set({ [key]: undefined });
   if (why !== 'read') drop(key);
 }
 
@@ -230,6 +235,7 @@ export function abandon(id: string) {
     if (key.endsWith(`.${id}`)) {
       f.ctl.abort();
       followers.delete(key);
+      translating.set({ [key]: undefined });
       drop(key);
     }
 }
@@ -258,8 +264,10 @@ async function bring(d: DocMeta, to: string, f: Follower) {
   let left = missing(c, await getTexts(d.id, to));
   let from = 0;
   let orders = 0;
-  const say = (state: 'working' | 'waiting' | 'off' | 'failed', more: { problem?: ServerProblem; detail?: string } = {}) =>
-    translating.set({ id: d.id, total: all, done: all - left.reduce((n, b) => n + b[2].length, 0), state, problem: undefined, detail: undefined, ...more });
+  let mark = '';
+  const say = (state: Turning['state'], more: Partial<Turning> = {}) => {
+    if (!signal.aborted) translating.set({ [name]: { total: all, done: all - left.reduce((n, b) => n + b[2].length, 0), state, ...more } });
+  };
   while (left.length && !signal.aborted) {
     const s = activeServer(settings.get());
     if (s && status.get().state === 'online' && !canTurn().includes(to)) {
@@ -275,7 +283,7 @@ async function bring(d: DocMeta, to: string, f: Follower) {
       continue;
     }
     try {
-      if (translating.get().id !== d.id || translating.get().state === 'idle' || translating.get().state === 'off') say('working');
+      if (['off', undefined].includes(translating.get()[name]?.state)) say('working');
       // It may be at it since another day: first, where the reading is now.
       if (!f.told) {
         const { at } = f;
@@ -284,7 +292,7 @@ async function bring(d: DocMeta, to: string, f: Follower) {
         f.told = f.at === at && whole(f) === all;
         if (!known) from = 0;
       }
-      const r = await collectText(s, name, from, signal);
+      const r = await collectText(s, name, from, mark, signal);
       if (signal.aborted) break;
       if (!r || r.tag !== to || (r.over && !r.items.length)) {
         // It never knew of it, or it was restarted.
@@ -306,7 +314,8 @@ async function bring(d: DocMeta, to: string, f: Follower) {
         arrived.set({ id: d.id, to, blocks: items });
       }
       from = r.next;
-      say(r.waits ? 'waiting' : 'working');
+      mark = r.mark;
+      say(r.state === 'voice' ? 'waiting' : r.state);
     } catch (e) {
       if (signal.aborted) break;
       if (e instanceof ServerError && ['unreachable', 'busy'].includes(e.problem)) {
@@ -323,7 +332,7 @@ async function bring(d: DocMeta, to: string, f: Follower) {
   if (!left.length) {
     const s = activeServer(settings.get());
     if (s?.kind === 'aedo') void dropText(s, name).catch(() => {});
-    translating.set({ id: d.id, total: all, done: all, state: 'idle' });
+    translating.set({ [name]: undefined });
   }
 }
 
