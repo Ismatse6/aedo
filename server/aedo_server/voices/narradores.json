@@ -11,7 +11,7 @@
  },
  {
   "id": "anselmo",
-  "name": "Anselmo",
+  "name": "Píndaro",
   "lang": "es-ES",
   "gender": "m",
   "audio": "anselmo.flac",
@@ -21,7 +21,7 @@
  },
  {
   "id": "tomas",
-  "name": "Tomás",
+  "name": "Alceo",
   "lang": "es-ES",
   "gender": "m",
   "audio": "tomas.flac",
@@ -31,7 +31,7 @@
  },
  {
   "id": "gaspar",
-  "name": "Gaspar",
+  "name": "Teócrito",
   "lang": "es-ES",
   "gender": "m",
   "audio": "gaspar.flac",
@@ -41,7 +41,7 @@
  },
  {
   "id": "leandro",
-  "name": "Leandro",
+  "name": "Simónides",
   "lang": "es-ES",
   "gender": "m",
   "audio": "leandro.flac",
@@ -50,14 +50,44 @@
   "description_en": "Serene and intimate. Spain."
  },
  {
-  "id": "clio",
-  "name": "Clío",
-  "lang": "es-419",
+  "id": "safo",
+  "name": "Safo",
+  "lang": "es-ES",
   "gender": "f",
-  "audio": "clio.flac",
-  "text": "Mucho antes de que alguien las escribiera, las historias vivían en la voz. Cada noche, el relato era el mismo, y también era distinto.",
-  "description": "Clara y luminosa. Latinoamérica.",
-  "description_en": "Clear and bright. Latin America."
+  "audio": "safo.flac",
+  "text": "Hacia las doce, en la plaza, una anciana empezó a contar, con voz serena, la vieja canción del cazador. Nadie hizo ruido.",
+  "description": "Aguda y suave. España.",
+  "description_en": "High and soft. Spain."
+ },
+ {
+  "id": "anite",
+  "name": "Ánite",
+  "lang": "es-ES",
+  "gender": "f",
+  "audio": "anite.flac",
+  "text": "Hacia las doce, en la plaza, una anciana empezó a contar, con voz serena, la vieja canción del cazador. Nadie hizo ruido.",
+  "description": "Media y suave. España.",
+  "description_en": "Medium and soft. Spain."
+ },
+ {
+  "id": "erina",
+  "name": "Erina",
+  "lang": "es-ES",
+  "gender": "f",
+  "audio": "erina.flac",
+  "text": "Hacia las doce, en la plaza, una anciana empezó a contar, con voz serena, la vieja canción del cazador. Nadie hizo ruido.",
+  "description": "Grave y muy suave. España.",
+  "description_en": "Low and very soft. Spain."
+ },
+ {
+  "id": "corina",
+  "name": "Corina",
+  "lang": "es-ES",
+  "gender": "f",
+  "audio": "corina.flac",
+  "text": "Hacia las doce, en la plaza, una anciana empezó a contar, con voz serena, la vieja canción del cazador. Nadie hizo ruido.",
+  "description": "Media y clara. España.",
+  "description_en": "Medium and clear. Spain."
  },
  {
   "id": "talia",

@@ -27,7 +27,7 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="aedo" android:host="pair" />
+                <data android:scheme="${scheme}" android:host="pair" />
             </intent-filter>
 
             <!-- Open or share a document from any other app -->

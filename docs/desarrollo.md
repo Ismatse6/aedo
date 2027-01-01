@@ -36,6 +36,30 @@ Cómo se ve (`LibraryView`) son tres datos: `group`, `sort` y `layout`. Los de l
 - Las notas abiertas viajan todas juntas en cada `POST /api/library/{libro}/notes`, que sustituye las de ese dispositivo y devuelve las de los demás. El servidor las guarda en `notes.json`, en la carpeta del libro, y deja de dar las de un dispositivo que ya no está enlazado.
 - `readAt` (`notes.ts`) dice dónde podrían leer los demás una nota: en el libro, si está en el servidor, o en el perfil, si se enseñan los libros. Estas últimas viajan con la ficha del libro en `POST /api/family/show`. Si en ninguno, no se pregunta. Al subir el libro, `startNotes` las lleva con él.
 
+## Traducir
+
+Una traducción es el mismo documento, párrafo a párrafo, y no otro libro. En la base de datos solo se guarda el texto que cambia (`texts`, por idioma y capítulo), y `tongue.ts` compone la **cara** que se ve: su texto, su idioma y su voz. El reproductor, las notas y las descargas trabajan con esa cara y no saben cuál de las dos es.
+
+- Un sitio del libro es un párrafo y un punto dentro de él. Lo apuntado en una traducción lleva su idioma y qué parte del párrafo es (`stamp`). Al mirarlo en el otro texto, es la frase que empieza más cerca de ese punto (`into`).
+- El servidor traduce desde donde se lee, hasta 40 000 caracteres por delante (un documento más corto, entero), y sigue cuando la lectura avanza (`translate.py`). Para descargar el audio se traduce antes el libro entero.
+- Un párrafo que aún no ha llegado se ve en gris, en su idioma. Si la voz lo alcanza, espera y sigue sola.
+- `chores.py` lleva los encargos en memoria: nada del texto llega al disco del servidor. Los hace de uno en uno, empezando por el último que alguien ha abierto, y los demás esperan en cola. El móvil los recoge por partes, y si el servidor se reinicia pide solo lo que le falta.
+- `mind.py` pone en marcha el modelo con llama.cpp cuando hay trabajo y lo apaga en cuanto no queda. Una traducción que va al paso de la lectura prepara un buen trozo de una vez, suelta la tarjeta y vuelve cuando se ha leído la mitad. Si no cabe junto a la voz, se hace lo que eligió quien lo pidió (`how`): `turn`, turnarse con ella, que siempre va delante; `wait`, esperar a que haya sitio; o `small`, traducir con el modelo pequeño. Sin elegir, el pequeño si está instalado, y si no, por turnos.
+- `card.py` mira cómo está la tarjeta: lo que ocupa cada modelo de Aedo, lo que usan los demás programas y qué cabe todavía. En NVIDIA, y en AMD e Intel con Linux, son medidas del sistema; donde no las da, es lo que suele ocupar cada modelo y la app lo enseña como aproximado. También apunta en `ritmo.json` lo rápido que va cada trabajo en ese ordenador, para decir cuánto tardará antes de empezar.
+- La app lo enseña en Ajustes, Tarjeta gráfica (`GET /api/card`), y antes de cada encargo (`GET /api/plan/{cast|translate|voice}`). Lo ve cualquiera, sin los títulos de los demás; solo quien administra el servidor libera un modelo o para los trabajos (`POST /api/card`).
+- Cada respuesta se comprueba (`good`): ni vacía, ni con repeticiones, ni con párrafos de más. Si falla tres veces, el párrafo se queda en su idioma.
+
+## Los personajes de una novela
+
+Con sus voces, cada párrafo se divide entre lo que se dice y lo que se cuenta, y cada frase la lee una sola voz. Solo se ofrece para textos en español, también los traducidos.
+
+- `dialogue.ts` separa los turnos de un párrafo por sus rayas y comillas, sin saber de quién son. La división depende solo del texto: que llegue quién habla no cambia las frases, y la lectura no se mueve.
+- El servidor (`cast.py`) hace tres pasadas con Hermes: quién aparece en cada trozo, quién es quién una vez leído todo, y quién dice cada cosa, escena a escena y empezando por donde se lee. La respuesta se limita a los personajes que pueden estar ahí, y lo seguro que estaba el modelo de cada nombre es la probabilidad del peor de sus trozos. Por debajo de `SURE` se marca como dudoso.
+- La app guarda el resultado en `casts`, una ficha por documento e idioma: personajes, quién dice cada turno, lo que corrige la persona (`fixed`, que manda sobre lo demás) y la voz de cada uno en cada motor. `cast.ts` viste el texto con ella (`dress`) y reparte las voces (`fill`): las que le van a su sexo y edad, y lo más distintas posible de las que se oyen más. Las ya repartidas no cambian.
+- `casting.ts` recoge el análisis a medida que se hace, y guarda cómo va cada libro por separado: puede haber varios. Si el servidor se reinicia, se le manda lo que ya se sabía y sigue desde ahí; lo sabido cuenta en el porcentaje. Las descargas esperan a que acabe, y cualquier cambio de voces o de frases pasa por `follows`, que las pone al día.
+- Las voces son las de los narradores de España, más graves o más agudas: se remuestrea su muestra de referencia (`~90`, `~110`…) y el motor clona el resultado. Las de `CAST`, en `voices.py`, conservan el acento medido; las que lo perdían no están.
+- Con 88 intervenciones de *La Regenta* y *Fortunata y Jacinta* etiquetadas a mano, acierta 78 sin darle los personajes. Preguntar también a quién se dirige cada uno, o repasar la respuesta, no lo mejora y tarda el doble.
+
 ## Avisos de versiones nuevas
 
 La app de Android no viene de una tienda, así que se cuida sola. Una vez al día, aunque esté cerrada, `Updates.java` lee `dl/app.json` en la web. Si hay una versión nueva, deja una notificación, una sola vez por versión. Al tocarla se abre la hoja con las novedades (`Update.tsx`), y su botón descarga el APK, comprueba su huella SHA-256 y se lo da al instalador de Android.
@@ -137,6 +161,10 @@ Después de cambiar algo de esto, instala cada motor desde cero en una carpeta d
 ### Licencias de otros
 
 `app/notices.ts` reúne al compilar los avisos de todo lo que la app lleva dentro y los deja en `licenses.json`, que se lee en **Acerca de Aedo**, **Licencias**. Si una dependencia no trae su licencia, la compilación falla. Lo que no viene de npm está en `app/licenses`: hay que actualizarlo a mano si cambian las bibliotecas de Android o el motor de voz. `server/LICENSE` y `server/LICENSE-EXCEPTIONS.md` son copias de los de la raíz, porque el paquete del servidor solo puede llevar archivos de su carpeta.
+
+## La beta
+
+`scripts/beta.sh N` prepara en `beta/` una aplicación y un servidor que viven junto a los normales: otro identificador de Android, otra orden (`aedo-server-beta`), otro puerto (7334) y otra carpeta. No avisa de versiones ni la ven los demás. Todo sale de `BETA` en `config.py` y de `VITE_BETA` en la app.
 
 ## Órdenes
 

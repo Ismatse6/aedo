@@ -22,6 +22,7 @@ class Gpu:
     vram_used_mb: int = 0
     driver: int = 0  # versión principal del controlador; 0 si no se sabe
     arch: float = 0  # generación de la tarjeta: 6.x GTX 10, 7.5 RTX 20 y GTX 16, 8.6 RTX 30, 8.9 RTX 40, 12.0 RTX 50
+    busy: int = 0  # lo que está trabajando, de 0 a 100; 0 si no se sabe
     vulkan: bool = False  # la tarjeta también responde por Vulkan, que es lo que usan los motores
 
 
@@ -62,7 +63,7 @@ def _detect() -> Gpu:
     if smi := _smi():
         ask = "name,memory.total,memory.used,driver_version"
         # Los controladores antiguos no saben decir la generación, y con ella rechazan la pregunta entera.
-        out = run([smi, f"--query-gpu={ask},compute_cap", "--format=csv,noheader,nounits"]) or run(
+        out = run([smi, f"--query-gpu={ask},compute_cap,utilization.gpu", "--format=csv,noheader,nounits"]) or run(
             [smi, f"--query-gpu={ask}", "--format=csv,noheader,nounits"]
         )
         best: Gpu | None = None
@@ -111,7 +112,8 @@ def parse_smi(line: str) -> Gpu | None:
     except (IndexError, ValueError):
         arch = 0
     used = int(parts[2]) if parts[2].isdigit() else 0
-    return Gpu(parts[0], "cuda", int(parts[1]), used, int(driver) if driver.isdigit() else 0, arch)
+    busy = int(parts[5]) if len(parts) > 5 and parts[5].isdigit() else 0
+    return Gpu(parts[0], "cuda", int(parts[1]), used, int(driver) if driver.isdigit() else 0, arch, busy)
 
 
 def cpu_name() -> str:

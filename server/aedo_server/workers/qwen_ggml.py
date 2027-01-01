@@ -11,7 +11,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from base import serve  # noqa: E402
+from base import sample, serve  # noqa: E402
 from qwen import LANGS, Qwen  # noqa: E402
 
 ABI = 6
@@ -77,13 +77,7 @@ class Ggml(Qwen):
 
     def prompt(self, voice: dict) -> VoiceRef:
         if voice["id"] not in self.prompts:
-            import numpy as np
-            import soundfile as sf
-
-            x, rate = sf.read(voice["audio"], dtype="float32", always_2d=True)
-            if rate != 24000:
-                raise RuntimeError(f"La muestra de {voice['id']} debe estar a 24 kHz")
-            x = np.ascontiguousarray(x.mean(axis=1))
+            x = sample(voice)
             ref = VoiceRef()
             if self.lib.qt_extract_voice_ref(self.model, x.ctypes.data_as(C.POINTER(C.c_float)), len(x), C.byref(ref)):
                 raise RuntimeError(self.why())

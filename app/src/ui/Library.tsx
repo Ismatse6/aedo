@@ -73,7 +73,7 @@ export function docMenu(d: DocMeta, t: typeof tr, details: () => void, audio: ()
 
 async function reset(d: DocMeta) {
   if (player.get().doc?.id === d.id) closeDoc();
-  await patchDoc(d.id, { finishedAt: undefined, progress: 0, position: { chapter: 0, segment: 0 }, last: undefined });
+  await patchDoc(d.id, { finishedAt: undefined, progress: 0, position: { chapter: 0, segment: 0 }, spot: undefined, last: undefined });
 }
 
 function Card({ doc }: { doc: DocMeta }) {

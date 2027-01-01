@@ -5,6 +5,7 @@ const P: Record<string, ReactNode> = {
   voice: <path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10.500v3" />,
   settings: <><path d="M4 7h9M17 7h3M4 17h3M11 17h9" /><circle cx="15" cy="7" r="2.200" /><circle cx="9" cy="17" r="2.200" /></>,
   plus: <path d="M12 5v14M5 12h14" />,
+  translate: <><path d="M4 6h10M9 4v2M12 6c-1 4.500-4 7.500-8 9M6.500 9.500c1.500 3 4 5 6.500 6" /><path d="m12.500 20 4-10 4 10M14 16.500h5" /></>,
   search: <><circle cx="11" cy="11" r="6.500" /><path d="m16 16 4.500 4.500" /></>,
   more: <><circle cx="5" cy="12" r="1" fill="currentColor" /><circle cx="12" cy="12" r="1" fill="currentColor" /><circle cx="19" cy="12" r="1" fill="currentColor" /></>,
   close: <path d="m6 6 12 12M18 6 6 18" />,
@@ -46,7 +47,11 @@ const P: Record<string, ReactNode> = {
   music: <><circle cx="7.500" cy="17.500" r="2.500" /><circle cx="17" cy="15.500" r="2.500" /><path d="M10 17.500V6l9.500-2v11.500" /></>,
   copy: <><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V5a1 1 0 0 1 1-1h9" /></>,
   scan: <path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M8 12h8" />,
+  /** A graphics card, with its fan. */
+  chip: <><path d="M3 5v15M3 7h17a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H3M7 17v2.500h6V17" /><circle cx="14.500" cy="12" r="2.700" /><path d="M7 10.500v3" /></>,
   server: <><rect x="4" y="4" width="16" height="7" rx="1.500" /><rect x="4" y="13" width="16" height="7" rx="1.500" /><path d="M8 7.500h.01M8 16.500h.01" strokeWidth="2.400" /></>,
+  /** Two masks, one in front of the other. */
+  cast: <><path d="M3 5.500c3 1.200 6.500 1.200 9.500 0v5.200c0 3.300-2.100 5.600-4.750 6.800C5.100 16.300 3 14 3 10.700Z" /><path d="M6 9.500h.010M9.500 9.500h.010M6 12.800c1.100.9 2.400.9 3.500 0" /><path d="M15.500 8.200c1.900.200 3.700 0 5.500-.700v5.200c0 3.300-2.100 5.600-4.750 6.800-1.500-.700-2.800-1.700-3.700-3" /><path d="M18 11.700h.010M15.300 15.900c.9-.700 2-.800 3-.200" /></>,
   family: <><circle cx="8.500" cy="8.500" r="3" /><path d="M3 19c0-3.500 2.400-5.500 5.500-5.500S14 15.500 14 19" /><circle cx="16.500" cy="9.500" r="2.300" /><path d="M16.500 14c2.600 0 4.500 1.700 4.500 4.500" /></>,
   eyeOff: <><path d="M4 12s3-5.500 8-5.500S20 12 20 12s-3 5.500-8 5.500S4 12 4 12zM5 19 19 5" /></>,
   lock: <><rect x="5.500" y="10.500" width="13" height="9.500" rx="1.500" /><path d="M8.500 10.500V8a3.500 3.500 0 0 1 7 0v2.500" /></>,

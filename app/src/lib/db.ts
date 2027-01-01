@@ -1,6 +1,6 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import { Store } from './store';
-import type { DocContent, DocMeta, Note } from './types';
+import type { Cast, DocContent, DocMeta, Note } from './types';
 
 export interface AudioClip {
   key: string;
@@ -17,6 +17,15 @@ export interface AudioClip {
   keep: 0 | 1;
 }
 
+/** What there is of a chapter in another language. The title of the chapter is the block -1. */
+export interface Translated {
+  key: string;
+  doc: string;
+  to: string;
+  chapter: number;
+  blocks: Record<number, string>;
+}
+
 interface Schema extends DBSchema {
   docs: { key: string; value: DocMeta };
   content: { key: string; value: DocContent };
@@ -24,11 +33,13 @@ interface Schema extends DBSchema {
   covers: { key: string; value: { id: string; data: ArrayBuffer; mime: string } };
   audio: { key: string; value: AudioClip; indexes: { doc: string; usedAt: number; use: [number, number, number] } };
   notes: { key: string; value: Note };
+  texts: { key: string; value: Translated; indexes: { doc: string } };
+  casts: { key: string; value: Cast; indexes: { doc: string } };
 }
 
 let db: Promise<IDBPDatabase<Schema>> | undefined;
 const open = () =>
-  (db ??= openDB<Schema>('aedo', 3, {
+  (db ??= openDB<Schema>('aedo', 5, {
     upgrade(d, from, _to, tx) {
       if (from < 1) {
         d.createObjectStore('docs', { keyPath: 'id' });
@@ -42,6 +53,8 @@ const open = () =>
       // Holds what the clean-up needs, so that it does not have to read hundreds of megabytes of audio.
       if (from < 2) tx.objectStore('audio').createIndex('use', ['keep', 'usedAt', 'size']);
       if (from < 3) d.createObjectStore('notes', { keyPath: 'id' });
+      if (from < 4) d.createObjectStore('texts', { keyPath: 'key' }).createIndex('doc', 'doc');
+      if (from < 5) d.createObjectStore('casts', { keyPath: 'key' }).createIndex('doc', 'doc');
     },
     // A newer version in another tab needs this one to let go.
     blocking() {
@@ -58,6 +71,42 @@ export async function putNotes(list: Note[]) {
 export async function deleteNotes(ids: string[]) {
   const tx = (await open()).transaction('notes', 'readwrite');
   await Promise.all([...ids.map((id) => tx.store.delete(id)), tx.done]);
+}
+
+export const getTexts = async (doc: string, to: string) => (await (await open()).getAllFromIndex('texts', 'doc', doc)).filter((x) => x.to === to);
+/** False when the document is no longer here: what was on its way would stay for ever. */
+export async function putTexts(doc: string, to: string, list: [number, number, string][]): Promise<boolean> {
+  const tx = (await open()).transaction(['docs', 'texts'], 'readwrite');
+  const store = tx.objectStore('texts');
+  if (!(await tx.objectStore('docs').getKey(doc))) return false;
+  for (const chapter of new Set(list.map((x) => x[0]))) {
+    const key = `${doc}:${to}:${chapter}`;
+    const blocks = { ...(await store.get(key))?.blocks };
+    for (const [c, b, text] of list) if (c === chapter) blocks[b] = text;
+    await store.put({ key, doc, to, chapter, blocks });
+  }
+  await tx.done;
+  return true;
+}
+/** All its translations, to be able to put them back. */
+export const allTexts = async (doc: string) => (await open()).getAllFromIndex('texts', 'doc', doc);
+export async function restoreTexts(list: Translated[]) {
+  const tx = (await open()).transaction('texts', 'readwrite');
+  await Promise.all([...list.map((x) => tx.store.put(x)), tx.done]);
+}
+
+export const getCast = async (key: string) => (await open()).get('casts', key);
+/** False when the document is no longer here. */
+export async function putCast(c: Cast): Promise<boolean> {
+  const tx = (await open()).transaction(['docs', 'casts'], 'readwrite');
+  if (!(await tx.objectStore('docs').getKey(c.doc))) return false;
+  await Promise.all([tx.objectStore('casts').put(c), tx.done]);
+  return true;
+}
+export const allCasts = async (doc: string) => (await open()).getAllFromIndex('casts', 'doc', doc);
+export async function restoreCasts(list: Cast[]) {
+  const tx = (await open()).transaction('casts', 'readwrite');
+  await Promise.all([...list.map((x) => tx.store.put(x)), tx.done]);
 }
 
 export const allDocs = async () => (await open()).getAll('docs');
@@ -105,14 +154,16 @@ export const dropFile = async (id: string) => (await open()).delete('files', id)
 
 export async function deleteDoc(id: string) {
   const d = await open();
-  const tx = d.transaction(['docs', 'content', 'files', 'covers', 'audio'], 'readwrite');
-  const keys = await tx.objectStore('audio').index('doc').getAllKeys(id);
+  const tx = d.transaction(['docs', 'content', 'files', 'covers', 'audio', 'texts', 'casts'], 'readwrite');
+  const [keys, texts, casts] = await Promise.all([tx.objectStore('audio').index('doc').getAllKeys(id), tx.objectStore('texts').index('doc').getAllKeys(id), tx.objectStore('casts').index('doc').getAllKeys(id)]);
   await Promise.all([
     tx.objectStore('docs').delete(id),
     tx.objectStore('content').delete(id),
     tx.objectStore('files').delete(id),
     tx.objectStore('covers').delete(id),
     ...keys.map((k) => tx.objectStore('audio').delete(k)),
+    ...texts.map((k) => tx.objectStore('texts').delete(k)),
+    ...casts.map((k) => tx.objectStore('casts').delete(k)),
     tx.done,
   ]);
 }
@@ -130,10 +181,21 @@ export async function putClips(list: AudioClip[]) {
   const tx = (await open()).transaction('audio', 'readwrite');
   await Promise.all([...list.map((c) => tx.store.put(c)), tx.done]);
 }
-export const dropClips = async (keys: string[]) => {
+/** Says how much there was in them. */
+export async function dropClips(keys: string[]): Promise<{ seconds: number; size: number }> {
   const tx = (await open()).transaction('audio', 'readwrite');
-  await Promise.all([...keys.map((k) => tx.store.delete(k)), tx.done]);
-};
+  const gone = { seconds: 0, size: 0 };
+  // One at a time: each one comes with its audio.
+  for (const k of keys) {
+    const c = await tx.store.get(k);
+    if (!c) continue;
+    gone.seconds += c.duration;
+    gone.size += c.size;
+    await tx.store.delete(k);
+  }
+  await tx.done;
+  return gone;
+}
 /** The sentences of a document that are here, and which of them were downloaded on purpose. */
 export async function clipKeys(doc: string): Promise<{ all: Set<string>; kept: Set<string> }> {
   const s = (await open()).transaction('audio').store;

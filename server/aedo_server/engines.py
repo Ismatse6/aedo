@@ -15,9 +15,12 @@ import shutil
 import struct
 import subprocess
 import sys
+import tarfile
 import threading
 import time
+import zipfile
 import zlib
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -27,6 +30,7 @@ import numpy as np
 from . import registry
 from .audio import level, trim
 from .awake import Awake
+from .card import Pace
 from .config import Store
 from .hardware import gpu
 from .registry import Spec
@@ -35,6 +39,7 @@ from .text import said, tr
 WORKERS = Path(__file__).parent / "workers"
 WINDOWS = sys.platform == "win32"
 NO_WINDOW = {"creationflags": 0x08000000} if WINDOWS else {}
+SPARE = 30  # la de lo que se prepara por si acaso, al abrir un libro: nadie lo está escuchando todavía
 BEHIND = 60  # la prioridad de las descargas: por detrás de todo lo que alguien esté escuchando
 
 
@@ -183,6 +188,7 @@ class Manager:
         self.logs = store.root / "logs"
         self.logs.mkdir(exist_ok=True)
         self.worker: Worker | None = None
+        self.starting: Worker | None = None  # el que se está cargando
         self.lock = threading.RLock()  # protege el estado, nunca se retiene durante un trabajo largo
         self.swap = threading.Lock()  # un solo cambio de motor a la vez
         self.busy: dict[str, dict] = {}  # motor -> {"state", "step", "percent"}
@@ -192,8 +198,11 @@ class Manager:
         self.jobs: dict[tuple, Job] = {}
         self.wake = threading.Condition(self.lock)
         self.used = time.monotonic()
+        self.speaking = False  # hay una frase a medias
         self.heard = -1e9  # la última frase que alguien pidió para oírla, y no para descargarla
         self.awake = Awake()
+        self.pace = Pace(store.root)
+        self.mind = None  # el modelo de lenguaje, que comparte la tarjeta con la voz
         self.order = itertools.count()
         self.recent: collections.OrderedDict[tuple, tuple[np.ndarray, int]] = collections.OrderedDict()
         self.stopped = False
@@ -217,6 +226,12 @@ class Manager:
         except (OSError, ValueError):
             return registry.with_torch(gpu())
 
+    def vram(self, spec: Spec) -> int:
+        """Los MB de la tarjeta que ocupa: los de cómo se instaló, aunque hoy se instalara de otra manera."""
+        if self.installed(spec):
+            return spec.torch.vram_mb if self.uses_torch(spec) else spec.vram_mb
+        return registry.needs(spec, gpu())[0]
+
     def installed(self, spec: Spec) -> bool:
         return (self.dir(spec) / "ready.json").exists()
 
@@ -225,22 +240,24 @@ class Manager:
 
     def describe(self, specs: list[Spec] = registry.SPECS) -> list[dict]:
         g = gpu()
-        best = registry.recommended(g).id
+        best = registry.recommended(g, specs)
         out = []
         for s in specs:
             vram, disk = registry.needs(s, g)
+            if self.installed(s):
+                vram, disk = self.vram(s), s.torch.disk_mb if self.uses_torch(s) else s.disk_mb
             with self.lock:
                 busy = self.busy.get(s.id)
                 state = (
                     busy["state"] if busy
-                    else "ready" if self.current() == s.id
+                    else "ready" if self.current() == s.id or (self.mind and self.mind.current() is s)
                     else "error" if s.id in self.errors and self.installed(s)
                     else "installed" if self.installed(s)
                     else "available"
                 )  # fmt: skip
                 out.append({
                     "id": s.id, "name": s.name, "description": s.description, "tagline": "", "state": state,
-                    "recommended": s.id == best, "fits": registry.fits(s, g), "needs_gpu": s.gpu,
+                    "recommended": s is best, "fits": registry.fits(s, g), "needs_gpu": s.gpu,
                     "vram_mb": vram, "disk_mb": disk, "license": s.license, "languages": s.languages,
                     "progress": {"step": busy["step"], "percent": busy["percent"]} if busy else None,
                     "error": self.errors.get(s.id),
@@ -282,7 +299,7 @@ class Manager:
                 with self.lock:
                     self.busy.pop(spec.id, None)
                     self._tidy()
-            if load and spec is not registry.OCR:
+            if load and spec in registry.SPECS:
                 self.load(spec.id, background=False, quiet=background)
 
         if background:
@@ -313,6 +330,8 @@ class Manager:
                     f"The disk needs {(need - free) / 1000:.1f} GB more.",
                 )
             )
+        if spec.worker == "llama":
+            return self._install_text(spec)
         uv = uv_bin()
         self._step(spec, tr("Preparando Python", "Preparing Python"))
         self._run(spec, [uv, "venv", "--quiet", "--clear", "--python", python(), str(home / "venv")])
@@ -337,6 +356,28 @@ class Manager:
         if spec.worker == "qwen_ggml" and not torch:
             ready["library"] = library.sha256
         (home / "ready.json").write_text(json.dumps(ready))
+
+    def _install_text(self, spec: Spec) -> None:
+        """Un modelo de lenguaje: el programa que lo mueve, ya compilado, y el modelo. No necesita Python."""
+        home, program = self.dir(spec), registry.program()
+        if not program:
+            raise EngineError(tr("No hay una versión para este ordenador.", "There is no version for this computer."))
+        files = [program, *spec.files]
+        total, done = sum(f.size for f in files), 0
+        for f in files:
+            self._download(spec, f, done, total)
+            done += f.size
+        shutil.rmtree(home / "bin", ignore_errors=True)
+        packed = home / program.name
+        # La huella ya se ha comprobado, y aun así nada puede salir de su carpeta.
+        if packed.suffix == ".zip":
+            with zipfile.ZipFile(packed) as z:
+                z.extractall(home / "bin")
+        else:
+            with tarfile.open(packed) as t:
+                t.extractall(home / "bin", filter="data")
+        packed.unlink()
+        (home / "ready.json").write_text(json.dumps({"program": program.sha256, "installed": time.time()}))
 
     def _refresh(self, spec: Spec) -> None:
         """Al actualizar Aedo puede haber una biblioteca de voz más nueva. Sin internet, sigue la que hay."""
@@ -389,7 +430,7 @@ class Manager:
     def _download(self, spec: Spec, f: registry.File, before: int, total: int, tries: int = 6) -> None:
         dest = self.dir(spec) / f.name
         step = tr("Descargando el modelo", "Downloading the model")
-        if dest.exists() and dest.stat().st_size == f.size:
+        if dest.exists() and dest.stat().st_size == f.size and (not f.sha256 or sha256_of(dest) == f.sha256):
             return
         part = dest.with_suffix(dest.suffix + ".part")
         for attempt in range(tries):
@@ -470,6 +511,8 @@ class Manager:
                 return
         if self.current() == spec.id:
             self.unload()
+        if self.mind:
+            self.mind.close(spec)
         self.errors.pop(spec.id, None)
         shutil.rmtree(self.dir(spec), ignore_errors=True)
         if self.store.read().engine == spec.id:
@@ -497,10 +540,29 @@ class Manager:
             "warm": warm,
         }
 
-    def load(self, engine: str, *, background: bool = True, quiet: bool = False, keep: bool = True) -> None:
-        """Con `keep`, es desde ahora el motor del servidor. Si no, solo se carga para quien lo ha pedido."""
+    def _in_use(self, spec: Spec, job: Job | None) -> bool:
+        """Alguien usa otra voz, sin contar la frase que pide esta (`job`). Hay que tener el cerrojo."""
+        now = self.current()
+        if now in (None, spec.id):
+            return False
+        return (self.speaking and not job) or self.listened() or any(j.key[0] == now for j in self.queue)
+
+    def load(
+        self,
+        engine: str,
+        *,
+        background: bool = True,
+        quiet: bool = False,
+        keep: bool = True,
+        spare: bool = False,
+        job: Job | None = None,
+    ) -> None:
+        """Con `keep`, es desde ahora el motor del servidor. Si no, solo se carga para quien lo ha pedido.
+
+        Con `spare` es por si acaso: si alguien está usando la tarjeta, no se carga.
+        """
         spec = self._spec(engine)
-        if spec is registry.OCR:
+        if spec not in registry.SPECS:
             return
         if not self.installed(spec):
             raise EngineError(tr(f"El motor {spec.name} no está instalado.", f"The {spec.name} engine is not installed."))
@@ -517,19 +579,32 @@ class Manager:
             worker = None
             try:
                 with self.swap:
+                    if spare and self.mind and self.mind.crowded(spec):
+                        return
                     with self.lock:
+                        if spare and self._in_use(spec, job):
+                            return
                         old, self.worker = self.worker, None
                     if old:
                         old.close()
+                    if self.mind and not spare:
+                        self.mind.make_room(spec)
                     self._refresh(spec)
-                    worker = Worker(spec, self.python(spec), self.script(spec), self.options(spec), self.logs / f"{spec.id}.log")
+                    options = self.options(spec)
+                    with self.lock:
+                        self._still()
+                        worker = Worker(spec, self.python(spec), self.script(spec), options, self.logs / f"{spec.id}.log")
+                        self.starting = worker
                     worker.wait_ready(420)
                     with self.lock:
+                        self._still()
                         self.worker = worker
                         self.used = time.monotonic()
                         self.recent.clear()
                 if keep:
                     self.store.update(engine=spec.id)
+            except Cancelled:
+                return
             except (EngineError, OSError) as e:
                 if worker:
                     worker.close()
@@ -539,6 +614,8 @@ class Manager:
                     raise EngineError(said(e)) from e
             finally:
                 with self.lock:
+                    if self.starting is worker:  # ya puede haber otro cargándose
+                        self.starting = None
                     self.busy.pop(spec.id, None)
                     self.wake.notify_all()
 
@@ -546,6 +623,26 @@ class Manager:
             threading.Thread(target=work, daemon=True).start()
         else:
             work()
+
+    def _still(self) -> None:
+        if self.stopped:
+            raise EngineError(tr("El servidor se está cerrando.", "The server is closing."))
+
+    def free(self, engine: str) -> None:
+        """El administrador pide la memoria. A media frase no: se cortaría, y el motor volvería con la siguiente."""
+        with self.swap:
+            with self.lock:
+                if self.current() != engine:
+                    return
+                if self.speaking or self.queue:
+                    raise EngineError(
+                        tr(
+                            "Ahora mismo está leyendo. Espera a que termine, o pausa los trabajos si prepara una descarga.",
+                            "It is reading right now. Wait until it ends, or pause the jobs if it is preparing a download.",
+                        )
+                    )
+                old, self.worker = self.worker, None
+            old.close()
 
     def unload(self, engine: str | None = None) -> None:
         """Suelta la memoria. La siguiente frase lo vuelve a cargar."""
@@ -557,12 +654,45 @@ class Manager:
             if old:
                 old.close()
 
+    @contextlib.contextmanager
+    def lend(self, alone: Callable[[], bool], patience: float):
+        """La tarjeta, para que arranque el modelo de lenguaje: mientras tanto no se carga ninguna voz.
+
+        Si no caben los dos (`alone`), la voz se va. Da False si alguien la está usando o la va a usar.
+        """
+        if not self.swap.acquire(blocking=False):
+            yield False  # se está cargando una voz
+            return
+        try:
+            old, free = None, True
+            if alone():
+                with self.lock:
+                    now = time.monotonic()
+                    free = not self.speaking and not self.queue
+                    if free and self.current():
+                        free = now - self.heard >= patience and now - self.used >= 3
+                        if free:
+                            old, self.worker = self.worker, None
+            if old:
+                old.close()
+            yield free
+        finally:
+            self.swap.release()
+
+    def listened(self) -> bool:
+        """Alguien está escuchando."""
+        return time.monotonic() - self.heard < 30
+
     def shutdown(self) -> None:
         with self.lock:
             self.stopped = True
+            self.cancel.update(k for k, b in self.busy.items() if b["state"] == "loading")
+            if self.starting:
+                self.starting.proc.kill()  # una voz puede tardar minutos en cargarse
             self.wake.notify_all()
         self.thread.join(5)
         self.unload()
+        self.pace.close()
 
     def _spec(self, engine: str) -> Spec:
         spec = registry.BY_ID.get(engine)
@@ -574,7 +704,7 @@ class Manager:
 
     def submit(self, text: str, engine: str, voice: dict, lang: str, priority: int) -> Job:
         key = (engine, voice["id"], lang, text)
-        if priority < BEHIND:
+        if priority < SPARE:
             self.heard = time.monotonic()
         with self.lock:
             if hit := self.recent.get(key):
@@ -623,16 +753,19 @@ class Manager:
                 if self.stopped:
                     return
                 job = heapq.heappop(self.queue) if self.queue else None
+                self.speaking = job is not None
             if job is None:
                 self.unload()
                 continue
             spoken = True
             self.awake.refresh(time.monotonic())
             try:
-                worker = self._worker_for(job.key[0])
+                worker = self._worker_for(job)
                 if worker is None:
                     return
+                start = time.monotonic()
                 x, sr = worker.speak(job.text, job.voice, job.lang)
+                self.pace.add(job.key[0], x.size / sr, time.monotonic() - start, bool(self.mind and self.mind.working))
                 x = level(trim(x, sr))
                 if x.size < sr * 0.05:
                     raise EngineError(tr("El motor no ha generado sonido.", "The engine produced no sound."))
@@ -649,8 +782,9 @@ class Manager:
             finally:
                 with self.lock:
                     self.jobs.pop(job.key, None)
+                    self.speaking = False
+                    self.used = time.monotonic()
                 job.done.set()
-                self.used = time.monotonic()
 
     def _idle(self) -> bool:
         """Lleva mucho rato sin hablar y ocupa la tarjeta gráfica, que puede hacer falta para otra cosa."""
@@ -660,9 +794,10 @@ class Manager:
         minutes = self.store.read().idle_minutes
         return minutes > 0 and time.monotonic() - self.used > minutes * 60
 
-    def _worker_for(self, engine: str) -> Worker | None:
+    def _worker_for(self, job: Job) -> Worker | None:
         """El motor pedido, listo para hablar. Lo carga o espera a que termine de cargarse."""
-        for _ in range(2):
+        engine = job.key[0]
+        for tries in range(4):
             with self.lock:
                 while engine in self.busy and not self.stopped:
                     if self.busy[engine]["state"] == "installing":
@@ -672,5 +807,8 @@ class Manager:
                     return None
                 if self.current() == engine:
                     return self.worker
-            self.load(engine, background=False, keep=False)
+            if tries == 3:
+                break
+            # Mientras tanto alguien ha podido pedir esa misma frase para oírla.
+            self.load(engine, background=False, keep=False, spare=SPARE <= job.priority < BEHIND, job=job)
         raise EngineError(self.errors.get(engine) or tr("El motor no está disponible.", "The engine is not available."))

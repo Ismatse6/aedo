@@ -176,12 +176,85 @@ OCR = Spec(
     license="Apache 2.0",
     languages=[],
 )
-BY_ID = {s.id: s for s in [*SPECS, OCR]}
+# Tampoco son voces: son los modelos de lenguaje que traducen y que averiguan quién habla en una novela.
+# Los mueve llama.cpp, que publica un programa ya compilado para cada sistema.
+LLAMA = "https://github.com/ggml-org/llama.cpp/releases/download/b13725/llama-b13725-bin-"
+PROGRAMS = {
+    key: File(LLAMA + name, name, size, sha)
+    for key, name, size, sha in [
+        (("linux", "x86_64"), "ubuntu-vulkan-x64.tar.gz", 29526805, "2722c8ec7f67fa5a30e8998f6a4b72b776246450e646026fee78f7d8f194a86c"),
+        (("linux", "arm64"), "ubuntu-vulkan-arm64.tar.gz", 24955518, "0da1733fa2bc07520fb7069df4f623cdcc14b3e81bbbc1793918d0cf1e37f375"),
+        (("win32", "x86_64"), "win-vulkan-x64.zip", 31192002, "93cf3156dadbaaed7759e25ef47632929f73ae99acf8f5161c4c88f4c5c1c531"),
+        (("darwin", "arm64"), "macos-arm64.tar.gz", 17924296, "eab1f1f48b82703186b7923bdcb185963711d57b358d46d7e3459476492e5fff"),
+    ]
+}  # fmt: skip
+# Lo que Iris ha aprendido a traducir.
+IRIS = {"es", "en", "fr", "it", "de", "pt", "ja", "zh", "ko", "ru", "nl", "pl", "tr", "ar", "uk", "cs", "hi", "id", "vi", "th", "he", "fa"}  # fmt: skip
+TEXTS: list[Spec] = [
+    Spec(
+        id="hermes",
+        name="Hermes",
+        description=tr(
+            "Traduce con naturalidad y reconoce a los personajes de una novela. Usa Gemma 4 12B.",
+            "Translates naturally and recognises the characters of a novel. Uses Gemma 4 12B.",
+        ),
+        worker="llama",
+        packages=[],
+        files=(
+            File(
+                "https://huggingface.co/google/gemma-4-12B-it-qat-q4_0-gguf/resolve/29d097773436b69ff9feafd636ab4cf873786537/gemma-4-12b-it-qat-q4_0.gguf",
+                "texto.gguf",
+                6975879296,
+                "93567e57a8fe10b23569b9d9ec38cd005deedf71e29477c421a4b83f418a538b",
+            ),
+        ),
+        disk_mb=7200,
+        vram_mb=7500,
+        gpu=True,
+        license="Apache 2.0",
+        languages=[],
+        rank=30,
+        extra={"cast": True, "ctx": 8192},
+    ),
+    Spec(
+        id="iris",
+        name="Iris",
+        description=tr(
+            "Traduce en cualquier ordenador, con menos soltura que Hermes. Usa Hy-MT3 1.8B.",
+            "Translates on any computer, less fluently than Hermes. Uses Hy-MT3 1.8B.",
+        ),
+        worker="llama",
+        packages=[],
+        files=(
+            File(
+                "https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/resolve/02969629feae5b30a9c084179517a5de188f8862/Hy-MT3-1.8B-Q8_0.gguf",
+                "texto.gguf",
+                1908528448,
+                "03e246991a57d31fe01ac203331e032eabd327ffd0098e570411b811f6119af8",
+            ),
+        ),
+        disk_mb=2100,
+        vram_mb=2500,
+        license="Apache 2.0",
+        languages=[],
+        rank=10,
+        extra={"ctx": 4096, "langs": IRIS},
+    ),
+]
+BY_ID = {s.id: s for s in [*SPECS, OCR, *TEXTS]}
+
+
+def machine() -> tuple[str, str]:
+    m = platform.machine().lower()
+    return sys.platform, {"amd64": "x86_64", "aarch64": "arm64"}.get(m, m)
+
+
+def program() -> File | None:
+    return PROGRAMS.get(machine())
 
 
 def library() -> File | None:
-    machine = {"amd64": "x86_64", "aarch64": "arm64"}.get(platform.machine().lower(), platform.machine().lower())
-    return LIBRARIES.get((sys.platform, machine))
+    return LIBRARIES.get(machine())
 
 
 def with_torch(gpu: Gpu) -> bool:
@@ -195,8 +268,17 @@ def needs(spec: Spec, gpu: Gpu) -> tuple[int, int]:
 
 
 def fits(spec: Spec, gpu: Gpu) -> bool:
+    if spec.worker == "llama" and not program():
+        return False
     if not spec.gpu:
         return True
+    if spec.worker == "llama":
+        # Los modelos de lenguaje caben justos en una tarjeta de 8 GB: lo que falte va al procesador, y tarda algo más.
+        return (
+            gpu.kind != "cpu"
+            and gpu.vulkan | (gpu.kind == "apple")
+            and gpu.vram_total_mb >= spec.vram_mb * (2 if gpu.kind == "apple" else 1)
+        )
     if gpu.kind == "cpu" or problem(gpu) or not (library() or with_torch(gpu)):
         return False
     vram = needs(spec, gpu)[0]
@@ -206,8 +288,29 @@ def fits(spec: Spec, gpu: Gpu) -> bool:
     return gpu.vram_total_mb >= vram + 700
 
 
-def recommended(gpu: Gpu) -> Spec:
-    return max((s for s in SPECS if fits(s, gpu)), key=lambda s: s.rank)
+def recommended(gpu: Gpu, among: list[Spec] = SPECS) -> Spec | None:
+    return max((s for s in among if fits(s, gpu)), key=lambda s: s.rank, default=None)
+
+
+def companions(voice: Spec, gpu: Gpu) -> list[Spec]:
+    """Los modelos de lenguaje que convienen con esa voz: el mejor y, si se tienen que turnar, además uno que quepa con ella."""
+    best = recommended(gpu, TEXTS)
+    if not best or together(voice, best, gpu):
+        return [best] if best else []
+    return [best, *(s for s in TEXTS if s is not best and fits(s, gpu) and together(voice, s, gpu))]
+
+
+def speaks(text: Spec, lang: str) -> bool:
+    """Ese modelo de lenguaje sabe traducir a ese idioma."""
+    return "langs" not in text.extra or lang in text.extra["langs"]
+
+
+def together(voice: Spec | None, text: Spec, gpu: Gpu) -> bool:
+    """Si la voz y el modelo de lenguaje caben a la vez en la tarjeta. Si no, se turnan."""
+    if gpu.kind == "cpu" or not voice or not voice.vram_mb:
+        return True
+    total = gpu.vram_total_mb / (2 if gpu.kind == "apple" else 1)
+    return total >= needs(voice, gpu)[0] + text.vram_mb + 500
 
 
 def problem(gpu: Gpu) -> str | None:

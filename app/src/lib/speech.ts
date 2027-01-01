@@ -12,6 +12,8 @@ export interface ServerStatus {
   problem?: ServerProblem;
   info?: ServerInfo;
   voices: Voice[];
+  /** Those a character of a novel can have, which are not offered as narrators. */
+  cast?: Voice[];
 }
 
 export const status = new Store<ServerStatus>({ id: null, state: 'none', voices: [] });
@@ -21,8 +23,8 @@ let ticket = 0;
 export async function refreshServer(): Promise<void> {
   const s = activeServer(settings.get());
   const mine = ++ticket;
-  if (!s) return status.set({ id: null, state: 'none', voices: [], info: undefined, problem: undefined });
-  if (status.get().id !== s.id) status.set({ id: s.id, state: 'checking', voices: [], info: undefined, problem: undefined });
+  if (!s) return status.set({ id: null, state: 'none', voices: [], cast: undefined, info: undefined, problem: undefined });
+  if (status.get().id !== s.id) status.set({ id: s.id, state: 'checking', voices: [], cast: undefined, info: undefined, problem: undefined });
   try {
     // Not sure where it is: ask every address at once instead of waiting for a dead one to give up.
     const spare = settings.get().servers.filter((x) => x.kind === 'aedo' && x.id !== s.id);
@@ -36,11 +38,11 @@ export async function refreshServer(): Promise<void> {
       }
       throw new ServerError(whyLost(s));
     }
-    const [info, voices] = s.kind === 'aedo' ? await Promise.all([getInfo(s), getVoices(s)]) : [undefined, await openaiVoices(s)];
+    const [info, { voices, cast }] = s.kind === 'aedo' ? await Promise.all([getInfo(s), getVoices(s)]) : [undefined, { voices: await openaiVoices(s), cast: undefined }];
     if (mine !== ticket) return;
     // First what it can do: whoever hears that it is back asks for it.
     if (info) remember(s, info);
-    status.set({ state: 'online', info, voices, problem: undefined });
+    status.set({ state: 'online', info, voices, cast, problem: undefined });
   } catch (e) {
     if (mine === ticket) status.set({ state: 'offline', problem: e instanceof ServerError ? e.problem : 'unreachable' });
   }
@@ -91,6 +93,9 @@ export function listen(): () => void {
 /** What belongs to everyone, like the engines, is for its administrator. Servers from before let anyone. */
 export const runs = (i?: ServerInfo) => !!i && i.owner !== false;
 
+/** Whether there is anything to see of its graphics card. Without one, the jobs that were paused can still be resumed there. */
+export const hasCard = (i: ServerInfo) => !!i.card && (i.device.kind !== 'cpu' || !!i.paused);
+
 /** The engine leaves the graphics card when nobody listens. Opening a document gives it time to come back. */
 export async function wake(voice: () => VoiceRef | null) {
   await refreshServer();
@@ -98,8 +103,8 @@ export async function wake(voice: () => VoiceRef | null) {
   const s = v && serverOf(v);
   if (!s || s.kind !== 'aedo' || s.id !== status.get().id) return;
   const { info } = status.get();
-  // One that is not that of the server is only for whoever listens to it.
-  if (info?.engines.find((e) => e.id === v.engine)?.state === 'installed') await engineAction(s, v.engine, 'load', v.engine === info.default_engine).catch(() => {});
+  // One that is not that of the server is only for whoever listens to it. And nobody listens yet: it takes the place of no job.
+  if (info?.engines.find((e) => e.id === v.engine)?.state === 'installed') await engineAction(s, v.engine, 'load', v.engine === info.default_engine, true).catch(() => {});
 }
 
 /** Keeps the addresses the server gives today, so that tomorrow it is found from anywhere. */
@@ -122,6 +127,12 @@ export const speaks = (v: Voice, lang: string) => !v.lang || v.lang === 'multi' 
 
 export const toRef = (v: Voice, source: string): VoiceRef => ({ source, engine: v.engine, id: v.id, name: v.name, lang: v.lang });
 
+/** Chosen some time ago, a voice may have another name today. */
+function named(r: VoiceRef): VoiceRef {
+  const name = r.source === status.get().id && status.get().voices.find((v) => v.id === r.id && v.engine === r.engine)?.name;
+  return name && name !== r.name ? { ...r, name } : r;
+}
+
 /** Best voice for a language: the one chosen before, then the server's. Without a server, the device's. */
 export function resolveVoice(lang: string, own?: VoiceRef): VoiceRef | null {
   const s = settings.get();
@@ -137,9 +148,9 @@ export function resolveVoice(lang: string, own?: VoiceRef): VoiceRef | null {
   const here = (r?: VoiceRef) =>
     r && srv && r.source !== srv.id && r.source !== 'device' && st.voices.some((v) => v.id === r.id && v.engine === r.engine) ? { ...r, source: srv.id } : r;
   const mine = here(own);
-  if (usable(mine)) return mine!;
+  if (usable(mine)) return named(mine!);
   const saved = here(s.voices[baseLang(lang)]);
-  if (usable(saved)) return saved!;
+  if (usable(saved)) return named(saved!);
   if (srv && st.voices.length) {
     const engine = st.info?.default_engine ?? st.info?.engines.find((e) => e.state === 'ready')?.id;
     const fit = st.voices.filter((v) => speaks(v, lang));

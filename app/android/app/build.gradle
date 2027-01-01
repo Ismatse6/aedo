@@ -10,15 +10,18 @@ def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 // Una sola versión para todo: la de app/package.json. Con -PaedoVersion se hace otra para probar las actualizaciones.
 def aedoVersion = project.findProperty('aedoVersion') ?: new groovy.json.JsonSlurper().parse(file('../../package.json')).version
 def aedoParts = aedoVersion.tokenize('.').collect { it.toInteger() }
+// Con -PaedoBeta=3 sale la tercera beta: otra aplicación, que convive con la de siempre y no toca sus libros.
+def aedoBeta = project.findProperty('aedoBeta')?.toInteger()
 
 android {
     namespace = "app.aedo.voz"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "app.aedo.voz"
+        applicationId aedoBeta ? "app.aedo.beta" : "app.aedo.voz"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode aedoParts[0] * 10000 + aedoParts[1] * 100 + aedoParts[2]
-        versionName aedoVersion
+        versionCode aedoBeta ?: aedoParts[0] * 10000 + aedoParts[1] * 100 + aedoParts[2]
+        versionName aedoBeta ? "$aedoVersion-beta.$aedoBeta" : aedoVersion
+        manifestPlaceholders = [scheme: aedoBeta ? 'aedobeta' : 'aedo']
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -38,6 +41,8 @@ android {
             }
         }
     }
+    // El nombre y el icono de la beta tapan a los de siempre.
+    if (aedoBeta) sourceSets { release.res.srcDirs += 'src/beta/res'; debug.res.srcDirs += 'src/beta/res' }
     buildTypes {
         release {
             signingConfig keyFile ? signingConfigs.aedo : signingConfigs.debug

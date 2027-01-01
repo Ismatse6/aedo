@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import { bytes, useT } from '../lib/i18n';
+import { bytes, memory, useT } from '../lib/i18n';
 import { toast } from '../lib/library';
 import { engineAction, ServerError } from '../lib/server';
-import { refreshServer, status } from '../lib/speech';
+import { hasCard, refreshServer, status } from '../lib/speech';
 import { useStore } from '../lib/store';
 import type { EngineInfo, ServerConfig, ServerInfo } from '../lib/types';
 import { Icon } from './icons';
@@ -10,7 +10,7 @@ import { MenuButton } from './kit';
 
 /** Asks the server often while its engines are on screen, and more so while one is being installed. */
 export function useFresh() {
-  const working = useStore(status, (s) => !!s.info && [...s.info.engines, ...(s.info.ocr ? [s.info.ocr] : [])].some((e) => e.state === 'installing' || e.state === 'loading'));
+  const working = useStore(status, (s) => !!s.info && [...s.info.engines, ...(s.info.ocr ? [s.info.ocr] : []), ...(s.info.texts ?? [])].some((e) => e.state === 'installing' || e.state === 'loading'));
   const id = useStore(status, (s) => s.id);
   useEffect(() => {
     void refreshServer();
@@ -23,7 +23,7 @@ export function useFresh() {
 export const mainEngine = (i?: ServerInfo) => i?.engines.find((e) => e.id === i.default_engine) ?? i?.engines.find((e) => e.state === 'ready');
 
 /** `chosen` is the one of the server, for everyone. Another can be loaded for a while, for whoever listens to it. */
-function Engine({ e, server, chosen }: { e: EngineInfo; server: ServerConfig; chosen: boolean }) {
+function Engine({ e, server, chosen, text }: { e: EngineInfo; server: ServerConfig; chosen: boolean; /** A language model: it wakes up by itself when it is needed. */ text?: boolean }) {
   const t = useT();
   const [busy, setBusy] = useState(false);
   const act = async (a: 'install' | 'load' | 'remove' | 'unload' | 'cancel') => {
@@ -46,10 +46,10 @@ function Engine({ e, server, chosen }: { e: EngineInfo; server: ServerConfig; ch
       <div className="row">
         <h3 className="grow">
           {reader ? t('scanReader') : e.name}
-          {chosen && e.state === 'ready' ? <span className="tag on">{t('ready')}</span> : chosen && e.state === 'installed' ? <span className="tag off">{t('resting')}</span> : !reader && e.recommended && <span className="tag">{t('recommended')}</span>}
+          {chosen && e.state === 'ready' ? <span className="tag on">{t('ready')}</span> : chosen && e.state === 'installed' ? <span className="tag off">{t('resting')}</span> : text && e.state === 'ready' ? <span className="tag on">{t('ready')}</span> : text && e.state === 'installed' ? <span className="tag off">{t('installed')}</span> : !reader && e.recommended && <span className="tag">{t('recommended')}</span>}
         </h3>
-        {!working && (e.state === 'available' || (reader && e.state === 'error')) && <button className="btn main small" disabled={busy || !e.fits} onClick={() => void act('install')}>{t(e.state === 'error' ? 'retry' : 'install')}</button>}
-        {!working && !reader && (e.state === 'installed' || e.state === 'error' || (e.state === 'ready' && !chosen)) && <button className="btn main small" disabled={busy || !e.fits} onClick={() => void act('load')}>{t(e.state === 'error' ? 'retry' : 'load')}</button>}
+        {!working && (e.state === 'available' || ((reader || text) && e.state === 'error')) && <button className="btn main small" disabled={busy || !e.fits} onClick={() => void act('install')}>{t(e.state === 'error' ? 'retry' : 'install')}</button>}
+        {!working && !reader && !text && (e.state === 'installed' || e.state === 'error' || (e.state === 'ready' && !chosen)) && <button className="btn main small" disabled={busy || !e.fits} onClick={() => void act('load')}>{t(e.state === 'error' ? 'retry' : 'load')}</button>}
         {['ready', 'installed', 'error'].includes(e.state) && (
           <MenuButton
             label={t('more')}
@@ -87,7 +87,9 @@ export function Engines({ s, info }: { s: ServerConfig; info: ServerInfo }) {
   return (
     <section className="set">
       <p className="hint">{t('enginesHint')}</p>
-      {d.vram_used_mb > 0 && (
+      {hasCard(info) ? (
+        <a className="choice" href="#/settings/card"><Icon name="chip" /><span><b>{t('st_card')}</b>{d.vram_used_mb > 0 && <small>{t('cardUsed', { v: memory(d.vram_used_mb), t: memory(d.vram_total_mb) })}</small>}</span><Icon name="right" size={17} className="end" /></a>
+      ) : d.vram_used_mb > 0 && (
         <div className="grid-tight">
           <div className="row hint"><span className="grow">{t('memory')} · {d.name}</span><span>{bytes(d.vram_used_mb * 1e6)} / {bytes(d.vram_total_mb * 1e6)}</span></div>
           <div className="meter"><i style={{ width: `${(d.vram_used_mb / d.vram_total_mb) * 100}%` }} /></div>
@@ -97,6 +99,13 @@ export function Engines({ s, info }: { s: ServerConfig; info: ServerInfo }) {
         {info.engines.map((e) => <Engine key={e.id} e={e} server={s} chosen={e.id === main} />)}
         {info.ocr && <Engine e={info.ocr} server={s} chosen={false} />}
       </div>
+      {!!info.texts?.length && (
+        <div>
+          <h2 className="title" style={{ fontSize: 21, margin: '10px 0 4px' }}>{t('textEngines')}</h2>
+          <p className="hint" style={{ marginBottom: 12 }}>{t('textEnginesHint')}</p>
+          {info.texts.map((e) => <Engine key={e.id} e={e} server={s} chosen={false} text />)}
+        </div>
+      )}
     </section>
   );
 }

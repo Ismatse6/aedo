@@ -5,7 +5,7 @@ import { library, toast } from '../lib/library';
 import { inFamily } from '../lib/family';
 import { dropNote, inOrder, newNote, notes, notesOf, notesServer, readAt, saveNote, syncNotes, theirs } from '../lib/notes';
 import { pageAt } from '../lib/pages';
-import { goPlace, openDoc, pause, play, player } from '../lib/player';
+import { goPlace, openDoc, pause, placed, play, player } from '../lib/player';
 import { settings, useSettings } from '../lib/settings';
 import { isPrivate, shelf } from '../lib/shared';
 import { status } from '../lib/speech';
@@ -46,7 +46,7 @@ export function openNote(id: string) {
 }
 export const writeNote = (doc: string, place?: Stretch, quote?: string) => {
   const open = !!inFamily()?.noteOpen && !!readAt(library.get().docs.find((x) => x.id === doc));
-  editNote({ ...newNote(doc, place, quote), ...(open && { open }) });
+  editNote({ ...newNote(doc, place && player.get().doc?.id === doc ? placed(place) : place, quote), ...(open && { open }) });
 };
 
 export const howMany = (n: number, t: T) => (n === 1 ? t('oneNote') : t('nNotes', { n }));

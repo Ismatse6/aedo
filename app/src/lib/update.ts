@@ -1,4 +1,4 @@
-import { APK, SITE } from '../config';
+import { APK, BETA, SITE } from '../config';
 import { t, uiLang } from './i18n';
 import { toast } from './library';
 import { isNative, native } from './native';
@@ -29,6 +29,7 @@ const ASKED = 'aedo.updating';
 let looked = 0;
 export async function look(): Promise<void> {
   looked = Date.now();
+  if (BETA) return;
   try {
     const release = (await (await fetch(`${SITE}/dl/app.json`, { cache: 'no-store' })).json()) as Release;
     if (rank(release.version) > rank(__APP_VERSION__)) update.set({ release });
@@ -59,7 +60,7 @@ export async function install(ask = true) {
 }
 
 export function setupUpdates() {
-  if (!isNative) return;
+  if (!isNative || BETA) return;
   void native.addListener('update', ({ percent, error }) => {
     if (error === undefined) return update.set({ percent, state: percent >= 100 ? 'installing' : 'bringing' });
     update.set({ state: error ? 'failed' : 'idle' });

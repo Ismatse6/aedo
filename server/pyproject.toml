@@ -1,6 +1,6 @@
 [project]
 name = "aedo-server"
-version = "1.0.0"
+version = "1.1.0"
 description = "Servidor de voz de Aedo: convierte texto en voz con tu propia tarjeta gráfica."
 readme = "README.md"
 requires-python = ">=3.10"

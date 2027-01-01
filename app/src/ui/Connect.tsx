@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { APK, INSTALL, PORT, SITE } from '../config';
+import { APK, BETA, INSTALL, INTENT, PORT, SITE } from '../config';
 import { uiLang, useT } from '../lib/i18n';
 import { toast } from '../lib/library';
 import { isNative } from '../lib/native';
@@ -201,7 +201,7 @@ export function Connect() {
           <h1 className="title">{t(ask.app ? 'pairHere' : 'pairAsk')}</h1>
           <p>{t(ask.app ? 'pairHereBody' : 'pairAskBody')}</p>
           <code>{ask.url.replace(/^https?:\/\//, '')}</code>
-          {ask.app && <a className="btn main" href={`intent://pair?${link}#Intent;scheme=aedo;package=app.aedo.voz;S.browser_fallback_url=${encodeURIComponent(`${SITE}/#android`)};end`}>{t('openInApp')}</a>}
+          {ask.app && <a className="btn main" href={`intent://pair?${link}#Intent;${INTENT};S.browser_fallback_url=${encodeURIComponent(`${SITE}/#android`)};end`}>{t('openInApp')}</a>}
           <button className={ask.app ? 'btn' : 'btn main'} disabled={busy} onClick={() => void connect(ask.url, ask.code)}>{t(busy ? 'connecting' : ask.app ? 'stayInBrowser' : 'pairBtn')}</button>
           {err && <p className="err" role="alert">{err}</p>}
           {ask.app ? <a href={APK}>{t('getApp')}</a> : <button className="btn quiet" onClick={() => go('/')}>{t('cancel')}</button>}
@@ -228,7 +228,7 @@ export function Connect() {
           <li>
             <h2 className="title">1. {t('step1')}</h2>
             <p className="hint">{t(handheld() ? 'step1m' : 'step1b')}</p>
-            {handheld() ? <Command code={SITE.replace(/^https:\/\//, '')} /> : (
+            {handheld() && !BETA ? <Command code={SITE.replace(/^https:\/\//, '')} /> : (
               <>
                 <div style={{ maxWidth: 260 }}><Segmented label={t('step1')} value={os} onChange={setOs} options={[{ value: 'unix', label: 'Linux · Mac' }, { value: 'windows', label: 'Windows' }]} /></div>
                 <Command code={INSTALL[os]} />

@@ -27,6 +27,7 @@ KEEP = 3 * 86400  # lo que espera un encargo sin que nadie lo recoja
 ROOM = 1_000_000_000  # siempre queda al menos esto libre en el disco
 AHEAD = 3
 COURTESY = 90
+LETTERS = 15.5  # las que se leen en un segundo
 
 
 @dataclass
@@ -36,7 +37,7 @@ class Batch:
     engine: str
     voice: dict
     lang: str
-    lines: list[tuple[str, str, float]]
+    lines: list[tuple[str, str, float, dict | None]]  # con su voz, si es la de un personaje
     dir: Path
     made: list[tuple[int, float]] = field(default_factory=list)  # tamaño y segundos de cada frase; 0 si no se ha podido
     taken: int = 0
@@ -57,11 +58,19 @@ class Batches:
         shutil.rmtree(self.root, ignore_errors=True)
         self.all: dict[tuple[str, str], Batch] = {}
         self.news = threading.Condition()
+        self.now: Batch | None = None  # el que se está haciendo
         self.stopped = False
         self.thread: threading.Thread | None = None
 
     def add(
-        self, owner: str, name: str, tag: str, engine: str, voice: dict, lang: str, lines: list[tuple[str, str, float]]
+        self,
+        owner: str,
+        name: str,
+        tag: str,
+        engine: str,
+        voice: dict,
+        lang: str,
+        lines: list[tuple[str, str, float, dict | None]],
     ) -> Batch:
         self.drop(owner, name)
         b = Batch(owner, tag, engine, voice, lang, lines, self.root / secrets.token_hex(8))
@@ -121,10 +130,22 @@ class Batches:
             "ready": ready,
             "next": i,
             "error": localized(b.error, spanish),
+            "paused": self.manager.store.read().paused,
+            "left": self.left(b),
             "items": items,
         }
         text = json.dumps(head).encode()
         return struct.pack(">I", len(text)) + text + data
+
+    def left(self, b: Batch) -> float:
+        """Los segundos que le quedan, por las letras que faltan."""
+        pace, _ = self.manager.pace.of(b.engine, False)
+        return sum(len(text) for _, text, *_ in b.lines[len(b.made) :]) / LETTERS / pace
+
+    def wake(self) -> None:
+        """El administrador ha parado los trabajos, o les ha dejado seguir."""
+        with self.news:
+            self.news.notify_all()
 
     def close(self) -> None:
         with self.news:
@@ -143,6 +164,7 @@ class Batches:
                     return
                 # Primero quien está esperando, y después quien lo dejó encargado y se fue.
                 b = max((x for x in self.all.values() if not x.over), key=lambda x: x.seen, default=None)
+                self.now = b
                 if not b:
                     self.news.wait(600)
                 old = [k for k, x in self.all.items() if time.time() - x.seen > KEEP]
@@ -168,8 +190,7 @@ class Batches:
             while (
                 not self.stopped
                 and not b.closed
-                and m.current() not in (None, b.engine)
-                and time.monotonic() - m.heard < COURTESY
+                and (m.store.read().paused or (m.current() not in (None, b.engine) and time.monotonic() - m.heard < COURTESY))
             ):
                 self.news.wait(5)
 
@@ -187,17 +208,23 @@ class Batches:
         try:
             while not b.closed and not self.stopped and len(b.made) < len(b.lines):
                 self._polite(b)
+                if b.closed or self.stopped:
+                    return
                 # Unas cuantas por delante, para que la tarjeta no pare mientras se comprime la anterior.
                 while len(asked) < AHEAD and following < len(b.lines):
-                    asked.append(ask(self.manager, b.lines[following][1], b.engine, b.voice, b.lang, BEHIND))
+                    _, text, _, voice = b.lines[following]
+                    asked.append(ask(self.manager, text, b.engine, voice or b.voice, b.lang, BEHIND))
                     following += 1
                 i = len(b.made)
-                _, text, pause = b.lines[i]
+                _, text, pause, voice = b.lines[i]
                 jobs = asked[0]
                 if not self._wait(b, jobs):
                     return
                 if any(j.error for j in jobs):
-                    asked[0] = jobs = ask(self.manager, text, b.engine, b.voice, b.lang, BEHIND)
+                    self._polite(b)
+                    if b.closed or self.stopped:
+                        return
+                    asked[0] = jobs = ask(self.manager, text, b.engine, voice or b.voice, b.lang, BEHIND)
                     if not self._wait(b, jobs):
                         return
                 asked.popleft()

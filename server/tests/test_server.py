@@ -29,6 +29,7 @@ from aedo_server.spoken import aloud, words
 class FakeWorker:
     def __init__(self, spec):
         self.spec = spec
+        self.proc = SimpleNamespace(pid=0)
         self.calls = []
         self.gate = threading.Event()
         self.gate.set()
@@ -1833,3 +1834,17 @@ def test_the_cache_stays_while_something_is_being_installed(tmp_path):
     m._tidy()
     assert not cache.exists()
     m.shutdown()
+
+
+def test_a_beta_lives_next_to_the_usual_server(tmp_path, monkeypatch):
+    src = Path(config.__file__).read_text("utf-8")
+    assert "\nBETA = 0\n" in src
+    module = type(config)("aedo_beta_config")
+    monkeypatch.setitem(sys.modules, "aedo_beta_config", module)
+    exec(compile(src.replace("\nBETA = 0\n", "\nBETA = 3\n"), "config", "exec"), module.__dict__)
+    monkeypatch.delenv("AEDO_HOME", raising=False)
+    assert module.PORT != config.PORT and module.data_dir() != config.data_dir()
+    assert module.default_name() == config.default_name() + " Beta"
+    monkeypatch.setattr(news, "BETA", 3)
+    monkeypatch.setattr(news.httpx, "get", lambda *a, **k: pytest.fail("a beta asks for nothing"))
+    assert news.newest() is None

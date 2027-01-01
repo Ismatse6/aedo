@@ -24,12 +24,15 @@ from starlette.staticfiles import StaticFiles
 from . import __version__, registry, voices
 from .audio import MIME, encode
 from .batch import MAX_LINES, Batches
+from .cast import Casting, people_of
+from .chores import Chores
 from .config import OLD_SITE, SITE, Config, Store
-from .engines import EngineError, Job, Manager
+from .engines import BEHIND, SPARE, EngineError, Job, Manager
 from .extract import FetchError, fetch
 from .family import USES, Family
 from .hardware import gpu
 from .keys import Keys
+from .mind import Mind
 from .news import News
 from .ocr import Reader
 from .pairing import Pairing
@@ -38,11 +41,13 @@ from .share import Tunnel, addresses
 from .shelf import LIMITS, NAME, PICTURES, VIEWS, BadBook, Full, Shelf, free, number
 from .speech import ask, finish
 from .text import SPANISH, clean, is_spanish, localized, said, tr
+from .translate import LANGS, Translation
 
 WEB = Path(__file__).parent / "web"
 MAX_CHARS = 5000
 MAX_IMAGE = 15_000_000
 MAX_BATCH = 30_000_000
+MAX_TEXT = 40_000_000
 MAX_BOOK = 80_000_000
 MAX_NOTES = 10_000_000
 # Windows guarda estos tipos en el registro y a veces están mal: el navegador rechazaría la aplicación.
@@ -100,6 +105,8 @@ class Api:
         self.pairing = Pairing(store.root)
         self.reader = Reader(manager)
         self.batches = Batches(store.root, manager)
+        self.mind = Mind(manager)
+        self.chores = Chores(self.mind)
         self.shelf = Shelf(store.root, lambda: store.read().books_gb * 1e9)
         self.family = Family(store.root)
         self.admins: list[str] = []
@@ -107,6 +114,7 @@ class Api:
         # Un solo dispositivo no puede ocupar todos los hilos del servidor.
         self.fetching = asyncio.Semaphore(4)
         self.scanning = asyncio.Semaphore(2)
+        self.ears: dict[str, float] = {}  # dispositivo -> la última vez que pidió una frase para oírla
 
     def guard(self, handler):
         async def inner(req: Request) -> Response:
@@ -259,7 +267,7 @@ class Api:
     def stamp(self) -> str:
         """Cambia cuando cambia algo que las apps enseñan: los libros, sus notas, la familia o quién usa el servidor."""
         use, cfg = self.use(), self.store.read()
-        ours = (cfg.use, cfg.name, cfg.owners, cfg.admins, cfg.engine, cfg.books_gb, cfg.view)
+        ours = (cfg.use, cfg.name, cfg.owners, cfg.admins, cfg.engine, cfg.books_gb, cfg.view, cfg.paused)
         # Con un límite diario, al cambiar el día cambia lo que se puede subir.
         send = (cfg.uploads, cfg.uploaders, cfg.uploads_day, cfg.uploads_day and time.strftime("%j"))
         links = [(d.id, d.fresh) for d in cfg.devices]
@@ -291,10 +299,15 @@ class Api:
                 "device": {"name": g.name, "kind": g.kind, "vram_total_mb": g.vram_total_mb, "vram_used_mb": g.vram_used_mb},
                 "engines": self.manager.describe(),
                 "ocr": self.manager.describe([registry.OCR])[0],
+                "texts": self.manager.describe(registry.TEXTS),
+                **self._texts(),
                 "default_engine": cfg.engine,
                 "addresses": addresses(self.store),
                 # Sabe preparar un libro por su cuenta, y entregarlo cuando el móvil vuelva.
                 "batch": True,
+                # Cuenta cómo está la tarjeta gráfica, y lo que tardaría cada trabajo.
+                "card": True,
+                "paused": cfg.paused,
                 # Lo que hay que enseñar a `/api/changes` para esperar al siguiente cambio.
                 "changes": changes,
                 # Con `hands`, quien diga ser el dueño de este dispositivo pasa a administrar el servidor.
@@ -342,7 +355,9 @@ class Api:
         ready = self._engines()
         if not req.url.path.startswith("/v1/") and not self.owns(req):
             ready = ready[:1]
-        return Json({"voices": [v for e in ready for v in voices.voices_of(e)]})
+        # Las de los personajes van aparte: una app anterior las enseñaría como narradores.
+        cast = [v for e in ready for v in voices.cast_of(e)]
+        return Json({"voices": [v for e in ready for v in voices.voices_of(e)], "cast": cast})
 
     async def engine(self, req: Request) -> Response:
         eid, action = req.path_params["engine"], req.path_params["action"]
@@ -352,7 +367,7 @@ class Api:
             "load": m.load,
             "remove": m.remove,
             "cancel": m.abort_install,
-            "unload": m.unload,
+            "unload": m.free,
         }
         if eid not in registry.BY_ID or action not in actions:
             return fail(404, tr("No existe.", "Not found."))
@@ -364,8 +379,13 @@ class Api:
             return fail(400, registry.problem(gpu()) or no_room)
         if eid == registry.OCR.id:
             await run_in_threadpool(self.reader.close)
+        if action == "unload" and registry.BY_ID[eid] in registry.TEXTS:
+            await run_in_threadpool(self.mind.close, registry.BY_ID[eid])
         # Quien abre un libro con una voz de otro motor lo necesita ya, pero no lo elige para todos.
-        more = {"keep": False} if action == "load" and (await self.body(req)).get("keep") is False else {}
+        b = await self.body(req) if action == "load" else {}
+        more = {"keep": False} if b.get("keep") is False else {}
+        if b.get("spare") is True:
+            more["spare"] = True
         await run_in_threadpool(partial(actions[action], eid, **more))
         return Json((await run_in_threadpool(m.describe, [registry.BY_ID[eid]]))[0])
 
@@ -469,7 +489,7 @@ class Api:
             # Al cambiar de motor, la voz elegida antes puede no existir: se busca otra del mismo idioma.
             voice = voices.find(engine, voices.default_voice(engine, lang or "es"))
         if not lang:
-            lang = next((v["lang"] for v in voices.voices_of(engine) if v["id"] == voice["id"]), "es")
+            lang = next((v["lang"] for v in voices.voices_of(engine) if v["id"] == voice["id"].partition("~")[0]), "es")
         return engine, voice, lang
 
     def _owner(self, req: Request) -> str:
@@ -481,13 +501,16 @@ class Api:
         raw = b.get("lines")
         lines = []
         for x in raw if isinstance(raw, list) else []:
-            if isinstance(x, list) and len(x) == 3 and (text := clean(str(x[1]))) and len(text) <= MAX_CHARS:
-                lines.append((str(x[0])[:80], text, self._pause(x[2])))
+            if isinstance(x, list) and len(x) in (3, 4) and (text := clean(str(x[1]))) and len(text) <= MAX_CHARS:
+                lines.append((str(x[0])[:80], text, self._pause(x[2]), str(x[3])[:80] if len(x) == 4 else ""))
         if not lines or len(lines) > MAX_LINES:
             return fail(400, tr("Falta el texto.", "The text is missing."))
         chosen = self._choose(req, str(b.get("engine") or ""), str(b.get("voice") or ""), str(b.get("lang") or "")[:12])
         if not chosen:
             return self._no_engine()
+        # Una voz que ya no está la lee el narrador.
+        cast = {v: voices.find(chosen[0], v) for *_, v in lines if v}
+        lines = [(key, text, pause, cast.get(v)) for key, text, pause, v in lines]
         name = req.path_params["name"][:80]
         await run_in_threadpool(self.batches.add, self._owner(req), name, str(b.get("tag") or "")[:80], *chosen, lines)
         return Json({"total": len(lines)})
@@ -507,6 +530,218 @@ class Api:
         except FileNotFoundError:
             return fail(404, tr("No existe.", "Not found."))
         return Response(data, media_type="application/octet-stream", headers={"Cache-Control": "no-store"})
+
+    # La tarjeta gráfica
+
+    async def card(self, req: Request) -> Response:
+        """Qué ocupa la memoria y qué se está haciendo. Lo ve cualquiera, sin los títulos de los demás; lo para el administrador."""
+        if req.method == "POST":
+            if not self.owns(req):
+                return self._not_here()
+            on = (await self.body(req)).get("paused")
+            if not isinstance(on, bool):
+                return fail(400, tr("Falta decir si se para o sigue.", "Say whether to pause or go on."))
+            await run_in_threadpool(self.chores.pause, on)
+            self.batches.wake()
+        return Json(await run_in_threadpool(self._card, self._owner(req)))
+
+    def _card(self, me: str) -> dict:
+        now, m = self.mind.look(), self.manager
+        talking = m.speaking or bool(m.queue)
+        parts = [
+            {
+                "id": p.spec.id,
+                "name": p.spec.name,
+                "kind": "text" if p.spec in registry.TEXTS else "voice",
+                "mb": p.mb,
+                "about": p.about,
+                "busy": self.mind.working if p.spec in registry.TEXTS else talking,
+            }
+            for p in now.parts
+        ]
+        jobs = []
+        for c in [c for c in list(self.chores.all.values()) if not c.over and not c.resting]:
+            jobs.append(
+                {
+                    "kind": c.work.kind,
+                    "state": self.chores.state(c),
+                    "p": c.work.done / max(1, c.work.total) if c.work.finite() else None,
+                    "left": self.chores.left(c),
+                    "title": c.work.title if c.owner == me else None,
+                    "mine": c.owner == me,
+                }
+            )
+        paused = self.store.read().paused
+        for b in [b for b in list(self.batches.all.values()) if not b.over]:
+            p = len(b.made) / max(1, len(b.lines))
+            state = "paused" if paused else "working" if b is self.batches.now else "queued"
+            left = self.batches.left(b) if state == "working" else None
+            jobs.append({"kind": "audio", "state": state, "p": p, "left": left, "title": None, "mine": b.owner == me})
+        return {
+            "name": now.gpu.name,
+            "kind": now.gpu.kind,
+            "total_mb": now.gpu.vram_total_mb,
+            "used_mb": now.used,
+            "others_mb": now.others,
+            # Hay equipos que no dicen lo que ocupan los demás programas.
+            "known": now.gpu.vram_used_mb > 0,
+            "parts": parts,
+            "jobs": jobs,
+            "listening": sum(time.monotonic() - t < 60 for t in list(self.ears.values())),
+            "paused": paused,
+        }
+
+    async def plan(self, req: Request) -> Response:
+        """Lo que pasaría al encargar un trabajo ahora: si cabe en la tarjeta y lo rápido que iría."""
+        kind, lang = req.path_params["kind"], req.query_params.get("lang", "")[:12]
+        m = self.manager
+
+        def collect() -> dict | None:
+            if kind in ("cast", "translate"):
+                plan = self.mind.plan(kind, lang)
+                # El último en pedirlo va el primero. Delante solo puede quedar el párrafo que otro espera leer: segundos.
+                return plan and {**plan, "ahead": 0, "paused": self.store.read().paused}
+            spec = registry.BY_ID.get(req.query_params.get("engine") or "") or registry.BY_ID.get(self.store.read().engine or "")
+            if kind != "voice" or spec not in registry.SPECS:
+                return None
+            now, text = self.mind.look(), self.mind.current()
+            pace, sure = m.pace.of(spec.id, bool(text))
+            loaded = m.current() == spec.id
+            fits = loaded or now.room(spec, text)
+            return {
+                # Con la voz puesta, el modelo de lenguaje sigue solo si caben los dos.
+                "fits": fits,
+                "loaded": loaded,
+                "why": None if fits else "text" if now.room(spec) else "others",
+                "total_mb": now.gpu.vram_total_mb,
+                "used_mb": now.used,
+                "ways": [{"how": None, "name": spec.name, "mb": m.vram(spec), "pace": pace, "sure": sure}],
+                "ahead": sum(self.batches.left(b) for b in list(self.batches.all.values()) if not b.over),
+                "paused": self.store.read().paused,
+            }
+
+        found = await run_in_threadpool(collect)
+        return Json(found) if found else fail(404, tr("No existe.", "Not found."))
+
+    # Traducir y reconocer personajes
+
+    @staticmethod
+    def _how(x) -> str | None:
+        return x if x in ("turn", "wait", "small") else None
+
+    def _texts(self) -> dict:
+        """Lo que se puede hacer hoy con el texto de un libro."""
+        have = self.mind.installed()
+        return {"translate": [x for x in LANGS if any(registry.speaks(s, x) for s in have)], "cast": bool(self.mind.reader())}
+
+    @staticmethod
+    def _rev(x) -> int:
+        return x if type(x) is int else 0
+
+    @staticmethod
+    def _place(x) -> tuple[int, int]:
+        ok = isinstance(x, list) and len(x) == 2 and all(isinstance(n, int) and not isinstance(n, bool) for n in x)
+        return (x[0], x[1]) if ok else (0, 0)
+
+    async def text_order(self, req: Request) -> Response:
+        """Encarga traducir un libro. Lo hecho se recoge por partes, y sigue aunque el móvil se vaya."""
+        b = await self.body(req, MAX_TEXT)
+        if b.get("kind") == "cast":
+            return await self.cast_order(req, b)
+        name, lang = req.path_params["name"][:80], str(b.get("lang") or "")[:12]
+        blocks = []
+        for x in b["blocks"] if isinstance(b.get("blocks"), list) else []:
+            if isinstance(x, list) and len(x) == 3 and isinstance(x[2], str) and all(type(n) is int for n in x[:2]):
+                blocks.append((x[0], x[1], x[2]))
+        if not blocks or len(blocks) > MAX_LINES:
+            return fail(400, tr("Falta el texto.", "The text is missing."))
+        can = await run_in_threadpool(self._texts)
+        if lang not in can["translate"]:
+            return fail(503, tr("Este servidor no traduce a ese idioma.", "This server does not translate into that language."))
+        work = Translation(
+            sorted(blocks),
+            lang,
+            str(b.get("title") or "")[:200],
+            str(b.get("author") or "")[:200],
+            self._place(b.get("at")),
+            b.get("whole") is True,
+        )
+        self.chores.add(
+            self._owner(req), name, str(b.get("tag") or "")[:80], work, self._rev(b.get("rev")), self._how(b.get("how"))
+        )
+        return Json({"total": work.total})
+
+    async def cast_order(self, req: Request, b: dict) -> Response:
+        """Encarga averiguar quién habla en una novela. La app ya manda separado lo que se dice de lo que se cuenta."""
+        blocks: dict[tuple[int, int], list] = {}
+        count = 0
+        for x in b["blocks"] if isinstance(b.get("blocks"), list) else []:
+            if not (isinstance(x, list) and len(x) == 3 and all(type(n) is int for n in x[:2]) and isinstance(x[2], list)):
+                continue
+            pieces = [
+                (p[0], p[1])
+                for p in x[2]
+                if isinstance(p, list)
+                and len(p) == 2
+                and isinstance(p[1], str)
+                and (p[0] is None or (type(p[0]) is int and 0 <= p[0] < 500))
+            ]
+            count += len(pieces)
+            # Los turnos van seguidos: cada hueco sería una respuesta que nadie ha pedido.
+            turns = list(dict.fromkeys(t for t, _ in pieces if t is not None))
+            if pieces and turns == list(range(len(turns))):
+                blocks[x[0], x[1]] = pieces
+        if not blocks or count > MAX_LINES * 4:
+            return fail(400, tr("Falta el texto.", "The text is missing."))
+        if not await run_in_threadpool(self.mind.reader):
+            return fail(
+                503, tr("Hace falta Hermes para reconocer a los personajes.", "Hermes is needed to recognise the characters.")
+            )
+        people = people_of(b.get("people"))
+        known = {}
+        for x in b["who"] if people and isinstance(b.get("who"), list) else []:
+            if isinstance(x, list) and len(x) == 3 and isinstance(x[2], list) and all(type(n) is int for n in [*x[:2], *x[2]]):
+                turns = {t for t, _ in blocks.get((x[0], x[1]), ()) if t is not None}
+                if turns and len(x[2]) == len(turns):
+                    known[x[0], x[1]] = [n if -3 <= n < len(people) else -1 for n in x[2]]
+        teller = b.get("narrator")
+        work = await run_in_threadpool(
+            Casting,
+            [(*k, blocks[k]) for k in sorted(blocks)],
+            str(b.get("title") or "")[:200],
+            str(b.get("author") or "")[:200],
+            self._place(b.get("at")),
+            people,
+            teller if people and type(teller) is int and 0 <= teller < len(people) else None,
+            known,
+        )
+        name = req.path_params["name"][:80]
+        self.chores.add(
+            self._owner(req), name, str(b.get("tag") or "")[:80], work, self._rev(b.get("rev")), self._how(b.get("how"))
+        )
+        return Json({"total": work.total})
+
+    async def text_job(self, req: Request) -> Response:
+        """Por dónde va la lectura, que es lo que se hace antes; o que ya no hace falta."""
+        owner, name = self._owner(req), req.path_params["name"][:80]
+        if req.method == "DELETE":
+            return Json({"ok": self.chores.drop(owner, name)})
+        chore = self.chores.get(owner, name)
+        if not chore:
+            return fail(404, tr("No existe.", "Not found."))
+        b = await self.body(req)
+        self.chores.move(
+            chore, self._place(b.get("at")), b.get("whole") is True, self._rev(b.get("rev")), self._how(b.get("how"))
+        )
+        return Json({"ok": True})
+
+    async def text_collect(self, req: Request) -> Response:
+        chore = self.chores.get(self._owner(req), req.path_params["name"][:80])
+        if not chore:
+            return fail(404, tr("No existe.", "Not found."))
+        start = req.path_params["start"]
+        await run_in_threadpool(self.chores.wait, chore, start, 20, req.query_params.get("mark"))
+        return Json(self.chores.take(chore, start, speaks_spanish.get()))
 
     # Quién lo usa
 
@@ -912,6 +1147,11 @@ class Api:
         except (TypeError, ValueError, OverflowError):
             priority = 0
 
+        if priority < SPARE:
+            self.ears[self._owner(req)] = time.monotonic()
+        elif priority < BEHIND and await run_in_threadpool(self.mind.crowded, registry.BY_ID[engine]):
+            # Abrir un libro no le quita el sitio a un trabajo: la voz se cargará al empezar a escuchar.
+            return fail(409, tr("La tarjeta gráfica está ocupada.", "The graphics card is busy."))
         jobs = ask(self.manager, text, engine, voice, lang, priority)
         try:
             for j in jobs:
@@ -984,6 +1224,7 @@ def create(store: Store, manager: Manager, *, web: Path = WEB, tunnel: bool = Fa
             app.state.tunnel.close()
         await run_in_threadpool(api.batches.close)
         await run_in_threadpool(api.reader.close)
+        await run_in_threadpool(api.chores.close)
         await run_in_threadpool(manager.shutdown)
 
     routes = [
@@ -1000,9 +1241,15 @@ def create(store: Store, manager: Manager, *, web: Path = WEB, tunnel: bool = Fa
         Route("/api/ocr", g(api.ocr), methods=["POST"]),
         Route("/api/extract", g(api.extract), methods=["POST"]),
         Route("/api/speech", g(api.speech), methods=["POST"]),
+        Route("/api/card", g(api.card), methods=["GET", "POST"]),
+        Route("/api/plan/{kind}", g(api.plan)),
         Route("/api/batch/{name}", g(api.order), methods=["POST"]),
         Route("/api/batch/{name}", g(api.collect), methods=["DELETE"]),
         Route("/api/batch/{name}/{start:int}", g(api.collect)),
+        Route("/api/text/{name}", g(api.text_order), methods=["POST"]),
+        Route("/api/text/{name}", g(api.text_job), methods=["DELETE"]),
+        Route("/api/text/{name}/at", g(api.text_job), methods=["POST"]),
+        Route("/api/text/{name}/{start:int}", g(api.text_collect)),
         Route("/api/library", shared(api.books), methods=["GET", "POST"]),
         Route("/api/library/{book}", shared(api.book), methods=["POST", "DELETE"]),
         Route("/api/library/{book}/notes", shared(api.book_notes), methods=["GET", "POST"]),

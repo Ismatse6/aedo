@@ -53,13 +53,13 @@ test('tirar de la cuerda hace leer a un narrador, y la línea dibuja el resto', 
   await page.mouse.move(x, box.y + 74);
   await page.mouse.down();
   await page.mouse.move(x, box.y + 130, { steps: 3 });
-  await expect(page.locator('#tip')).toHaveText('Tomás, español');
+  await expect(page.locator('#tip')).toHaveText('Alceo, español');
   await page.mouse.up();
   if (browserName === 'chromium') {
     await expect(page.locator('#ride tspan.now')).toHaveCount(1);
-    await expect(page.locator('#verse')).toContainText('Tomás, español: Háblame, Musa');
+    await expect(page.locator('#verse')).toContainText('Alceo, español: Háblame, Musa');
     // El mismo narrador otra vez, ahora con el teclado, lo para.
-    await page.getByRole('button', { name: /^Tomás/ }).focus();
+    await page.getByRole('button', { name: /^Alceo/ }).focus();
     await page.keyboard.press('Enter');
     await expect(page.locator('#tip')).toHaveText('Tira de la cuerda');
   }

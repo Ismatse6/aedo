@@ -11,13 +11,13 @@ import sys
 import time
 from pathlib import Path
 
-from .config import Store
+from .config import BETA, SUFFIX, Store
 from .hardware import run
 from .text import tr
 
 NAME = "aedo-server"
-LABEL = "app.aedo.server"
-TASK = "Aedo Server"
+LABEL = "app.aedo.server" + ("-beta" if BETA else "")
+TASK = f"Aedo Server{SUFFIX}"
 
 
 class ServiceError(Exception):
@@ -190,7 +190,7 @@ def install(store: Store) -> None:
 
 
 def _startup() -> Path:
-    return Path(os.environ["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs/Startup" / "Aedo Server.vbs"
+    return Path(os.environ["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs/Startup" / f"{TASK}.vbs"
 
 
 def uninstall(store: Store) -> None:
@@ -256,6 +256,7 @@ def firewall_hint(port: int) -> str | None:
         live = shutil.which("firewall-cmd") and run(["firewall-cmd", "--state"]).strip() == "running"
         if live and str(port) not in run(["firewall-cmd", "--list-ports"]):
             return f"sudo firewall-cmd --permanent --add-port={port}/tcp && sudo firewall-cmd --reload"
-    if sys.platform == "win32" and "Aedo" not in run(["netsh", "advfirewall", "firewall", "show", "rule", "name=Aedo"]):
-        return f'New-NetFirewallRule -DisplayName "Aedo" -Direction Inbound -Protocol TCP -LocalPort {port} -Action Allow -Profile Private,Domain'
+    rule = f"Aedo{SUFFIX}"
+    if sys.platform == "win32" and rule not in run(["netsh", "advfirewall", "firewall", "show", "rule", f"name={rule}"]):
+        return f'New-NetFirewallRule -DisplayName "{rule}" -Direction Inbound -Protocol TCP -LocalPort {port} -Action Allow -Profile Private,Domain'
     return None

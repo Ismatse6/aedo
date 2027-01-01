@@ -1,14 +1,17 @@
+import { castKey, changed } from '../lib/cast';
 import { useEffect, useMemo, useState } from 'react';
-import { getContent } from '../lib/db';
 import { bytes, duration, t as tr, useT, type Key } from '../lib/i18n';
 import { library } from '../lib/library';
 import { chapterParts, download, offline, removeDownload, retry, savedChapters, stopDownload, stretch, voiceFor } from '../lib/offline';
 import { CPS } from '../lib/player';
+import { useForecast } from '../lib/plan';
 import { useSettings } from '../lib/settings';
 import { originalOf } from '../lib/shared';
 import { sameVoice, status } from '../lib/speech';
 import { useStore } from '../lib/store';
+import { contentOf, faceOf, isTurned, shownIn } from '../lib/tongue';
 import type { DocContent, DocMeta } from '../lib/types';
+import { Estimate } from './Card';
 import { Icon } from './icons';
 import { Segmented, Sheet, Slider } from './kit';
 import { go } from './router';
@@ -22,7 +25,7 @@ export function useSaving(d: DocMeta): string | null {
   const job = useStore(offline, (s) => s.jobs[d.id]);
   if (d.saved?.why) return t('savingStopped');
   if (!job) return null;
-  return t(job.state === 'making' ? 'saving' : job.state === 'queued' ? 'savingQueued' : 'savingWaits', { p: Math.floor(job.p * 100) });
+  return t(job.state === 'translating' ? 'savingTurns' : job.state === 'casting' ? 'savingCasts' : job.state === 'making' ? 'saving' : job.state === 'paused' ? 'savingPaused' : job.state === 'queued' ? 'savingQueued' : 'savingWaits', { p: Math.floor(job.p * 100) });
 }
 
 function State({ d }: { d: DocMeta }) {
@@ -43,7 +46,8 @@ function State({ d }: { d: DocMeta }) {
         </div>
       </div>
       {!s.done && <div className="meter"><i style={{ width: `${Math.max(2, (100 * s.have) / Math.max(1, s.total))}%` }} /></div>}
-      {job && job.state !== 'waiting' && <p className="hint">{t(batch ? 'savingAlone' : 'savingAwake')}</p>}
+      {job?.state === 'paused' && <p className="hint">{t('savingPausedHint')}</p>}
+      {job && job.state !== 'waiting' && job.state !== 'paused' && <p className="hint">{t(batch ? 'savingAlone' : 'savingAwake')}</p>}
       {job?.state === 'waiting' && <p className="hint">{t('savingWaitsHint')}</p>}
       <div className="row wrap">
         {s.why && <button className="btn small main" onClick={() => void retry(d.id)}>{t('retry')}</button>}
@@ -74,17 +78,21 @@ function Choose({ d, c }: { d: DocMeta; c: DocContent }) {
 
   const size = (i: number) => (d.chapterOffsets[i + 1] ?? d.chars) - d.chapterOffsets[i];
   const name = (i: number) => c.chapters[i].title || (i === 0 ? t('start') : t('chapter', { n: i + 1 }));
-  const some = useMemo(() => stretch(d, c, hours * 3600 * rate), [d.id, d.position, hours, rate]);
+  const some = useMemo(() => stretch(d, c, hours * 3600 * rate), [d.id, d.position, c, hours, rate]);
   const chars = mode === 'all' ? d.chars : mode === 'chapters' ? picked.reduce((n, i) => n + size(i), 0) : Math.min(hours, left) * 3600 * rate * CPS;
+  // With another kind of server, or an older one, the phone asks for each sentence and there is nothing to foresee.
+  const plan = useForecast(voice && st.info?.batch && chars ? `voice?engine=${encodeURIComponent(voice.engine)}` : null);
+  const raw = useMemo(() => (isTurned(d) ? c.chapters.reduce((n, x) => n + x.blocks.reduce((m, b) => m + (b.raw ? b.text.length : 0), 0), 0) : 0), [c, d.tongue]);
+  const turn = useForecast(raw ? `translate?lang=${encodeURIComponent(d.tongue!.to)}` : null, d.tongue?.how);
   const perSecond = d.saved && d.saved.seconds > 600 ? d.saved.size / d.saved.seconds : BYTES_PER_SECOND;
   const weight = (chars / CPS) * perSecond;
   const [room, setRoom] = useState(Infinity);
   useEffect(() => void navigator.storage?.estimate?.().then((e) => e.quota && setRoom(e.quota - (e.usage ?? 0)), () => {}), []);
 
   if (!voice) return st.state === 'none' ? <button className="choice" onClick={() => go('/connect')}><Icon name="server" size={24} /><span><b>{t('connect')}</b><small>{t('saveNeeds')}</small></span></button> : <p className="hint">{t('saveNeeds')}</p>;
-  const other = d.saved && !sameVoice(d.saved.voice, voice);
+  const other = d.saved && !(sameVoice(d.saved.voice, voice) && d.saved.to === shownIn(d));
   const start = () => {
-    void download(d.id, mode === 'hours' ? some.parts : chapterParts(mode === 'chapters' ? picked : c.chapters.map((_, i) => i)), voice);
+    void download(d.id, mode === 'hours' ? some.parts : chapterParts(mode === 'chapters' ? picked : c.chapters.map((_, i) => i)), voice, c);
     pick([]);
     // Its printed pages may still be only on the server.
     if (d.hasOriginal) void originalOf(d).catch(() => {});
@@ -124,6 +132,8 @@ function Choose({ d, c }: { d: DocMeta; c: DocContent }) {
       <p className="hint">{[mode !== 'hours' && chars > 0 && t('about', { t: duration(chars / CPS / rate, t) }), chars > 0 && t('weighs', { v: bytes(weight) }), t('withVoice', { v: voice.name })].filter(Boolean).join(' · ')}</p>
       {other && d.saved!.have > 0 && <p className="hint">{t('replaces', { v: d.saved!.voice.name })}</p>}
       {weight > room && <p className="err">{t('noRoom')}</p>}
+      {plan && chars > 0 && <Estimate f={plan} units={chars / CPS} more={turn && raw ? turn.time(raw) : 0} />}
+      {raw > 0 && <p className="hint">{t('saveTurns')}</p>}
       {st.state === 'offline' && <p className="hint">{t('saveLater')}</p>}
       {st.state === 'online' && !st.info?.batch && <p className="hint">{t(st.info ? 'oldServer' : 'savingAwake')}</p>}
       <div className="row sticky">
@@ -139,15 +149,18 @@ export function Download({ id, onClose }: { id: string; onClose: () => void }) {
   const d = useStore(library, (s) => s.docs.find((x) => x.id === id));
   const [c, setC] = useState<DocContent | null>(null);
   const [whole, setWhole] = useState(false);
-  useEffect(() => void getContent(id).then((x) => setC(x ?? null)), [id]);
+  const shown = d && shownIn(d);
+  // Its sentences change when its characters are known.
+  const cast = useStore(changed, (s) => (s.cast?.key === castKey(id, shown) ? s.cast : null));
+  useEffect(() => void (d && contentOf(d).then((x) => setC(x ?? null))), [id, shown, cast]);
   const done = !!d?.saved?.done;
-  useEffect(() => void (d && savedChapters(d).then((l) => setWhole(l.length > 0 && l.every((n) => n >= 1)))), [done]);
+  useEffect(() => void (d && savedChapters(d).then((l) => setWhole(l.length > 0 && l.every((n) => n >= 1)))), [done, shown]);
   if (!d) return null;
   return (
     <Sheet wide calm title={t('downloadAudio')} onClose={onClose}>
       <p className="hint">{t('downloadHint')}</p>
       {d.saved && <State d={d} />}
-      {c && !(done && whole) && <Choose d={d} c={c} />}
+      {c && !(done && whole && d.saved?.to === shown) && <Choose d={faceOf(d, c)} c={c} />}
     </Sheet>
   );
 }

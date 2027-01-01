@@ -142,6 +142,18 @@ export function MenuButton({ items, label, className, children, onOpen }: { item
   );
 }
 
+export interface GoingProps { text: string; /** From 0 to 1. Undefined while it is not known. */ share?: number; bad?: boolean; /** It waits for the graphics card: something else could be chosen. */ stuck?: boolean }
+
+/** How a long job is going. */
+export function Going({ text, share, bad }: GoingProps) {
+  return (
+    <div className="going" role="status">
+      <div className={share === undefined && !bad ? 'meter idle' : 'meter'}><i style={share === undefined ? undefined : { width: `${Math.max(2, share * 100)}%` }} /></div>
+      <p className={bad ? 'err' : 'hint'}>{text}</p>
+    </div>
+  );
+}
+
 export function Segmented<V extends string>({ value, options, onChange, label }: { value: V; options: { value: V; label: string }[]; onChange: (v: V) => void; label: string }) {
   return (
     <div className="seg" role="radiogroup" aria-label={label}>

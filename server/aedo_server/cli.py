@@ -12,7 +12,7 @@ import time
 import httpx
 
 from . import __version__, registry, service, share, voices
-from .config import SITE, Config, Store
+from .config import BETA, SITE, Config, Store
 from .engines import EngineError, Manager, uv_bin
 from .hardware import gpu
 from .news import newest, rank
@@ -253,6 +253,20 @@ def prepare(manager: Manager, spec: registry.Spec, a: argparse.Namespace) -> reg
         spec = max(lighter, key=lambda s: s.rank)
 
 
+def prepare_texts(manager: Manager, voice: registry.Spec, a: argparse.Namespace) -> None:
+    """Los modelos que traducen y reconocen personajes. La voz funciona sin ellos."""
+    for spec in registry.companions(voice, gpu()):
+        if not manager.installed(spec):
+            print(f"\n  {bold(spec.name)}: {spec.description}")
+            print(
+                f"  {dim(tr(f'Ocupa {spec.disk_mb / 1000:.0f} GB en el disco.', f'Takes {spec.disk_mb / 1000:.0f} GB of disk space.'))}\n"
+            )
+            if not a.yes and not ask(tr("¿Instalarlo?", "Install it?")):
+                continue
+            progress_install(manager, spec.id)
+        ok(tr(f"{spec.name} instalado", f"{spec.name} installed"))
+
+
 def try_voice(manager: Manager, spec: registry.Spec) -> float:
     """Segundos de voz por cada segundo de trabajo."""
     manager.load(spec.id, background=False)
@@ -300,6 +314,8 @@ def cmd_setup(a: argparse.Namespace, store: Store) -> None:
     manager = Manager(store)
     try:
         spec = prepare(manager, spec, a)
+        if BETA:
+            prepare_texts(manager, spec, a)
     finally:
         manager.shutdown()
     store.update(engine=spec.id)
@@ -481,10 +497,10 @@ def cmd_status(a: argparse.Namespace, store: Store) -> None:
 
 def cmd_engines(a: argparse.Namespace, store: Store) -> None:
     g = gpu()
-    best = registry.recommended(g).id
+    best = (registry.recommended(g), registry.recommended(g, registry.TEXTS))
     root = store.root / "engines"
     print()
-    for s in registry.SPECS:
+    for s in [*registry.SPECS, *registry.TEXTS]:
         have = (root / s.id / "ready.json").exists()
         mark = c("32", "●") if have else dim("○")
         note = (
@@ -494,7 +510,7 @@ def cmd_engines(a: argparse.Namespace, store: Store) -> None:
             if not registry.fits(s, g)
             else ""
         )
-        star = wine(tr(" recomendado", " recommended")) if s.id == best else ""
+        star = wine(tr(" recomendado", " recommended")) if s in best else ""
         print(f"  {mark} {bold(s.id.ljust(12))}{s.name}{star}  {dim(note)}\n    {dim(s.description)}")
     print()
 
@@ -510,7 +526,7 @@ def cmd_install(a: argparse.Namespace, store: Store) -> None:
     manager = Manager(store)
     progress_install(manager, a.engine)
     ok(tr(f"{registry.BY_ID[a.engine].name} instalado", f"{registry.BY_ID[a.engine].name} installed"))
-    if a.engine == registry.OCR.id:
+    if registry.BY_ID[a.engine] not in registry.SPECS:
         return  # El servidor lo encuentra solo: reiniciarlo cortaría a quien esté escuchando.
     store.update(engine=a.engine)
     with contextlib.suppress(service.ServiceError):
@@ -783,6 +799,14 @@ def cmd_update(a: argparse.Namespace, store: Store) -> None:
             if a.notices == "on"
             else tr("Aedo ya no mira si hay versiones nuevas.", "Aedo no longer looks for new versions.")
         )
+    if BETA:
+        return ok(
+            tr(
+                f"Es la beta {BETA}. La orden para instalar la siguiente estará en",
+                f"This is beta {BETA}. The command to install the next one will be at",
+            )
+            + " https://github.com/Ismatse6/aedo/releases"
+        )
     try:
         r = httpx.get(f"{SITE}/dl/latest.txt", timeout=20)
         wheel = r.raise_for_status().text.strip()
@@ -841,6 +865,7 @@ def cmd_uninstall(a: argparse.Namespace, store: Store) -> None:
         "pairing.json",
         "tunnel.json",
         "uploads.json",
+        "ritmo.json",
         "encargos",
         "cache",
         "server.pid",
@@ -898,8 +923,8 @@ def build() -> argparse.ArgumentParser:
     s.add_argument("--check", action="store_true", help=tr("solo mira si la hay", "only see whether there is one"))
     s.add_argument("--notices", choices=["on", "off"], help=tr("mirarlo una vez al día", "look once a day"))
     add("status", cmd_status, tr("Estado del servidor", "Server status"))
-    add("engines", cmd_engines, tr("Motores de voz disponibles", "Available voice engines"))
-    s = add("install", cmd_install, tr("Instala un motor de voz", "Install a voice engine"))
+    add("engines", cmd_engines, tr("Motores disponibles", "Available engines"))
+    s = add("install", cmd_install, tr("Instala un motor", "Install an engine"))
     s.add_argument("engine")
     s = add("devices", cmd_devices, tr("Dispositivos enlazados", "Linked devices"))
     s.add_argument("--remove", metavar="ID")
