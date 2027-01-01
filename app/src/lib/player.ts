@@ -13,7 +13,7 @@ import { PAGE, pageAt, pagesOf } from './pages';
 import { refreshServer, resolveVoice, sameVoice, serverOf, standInVoice, status, voiceOf, wake } from './speech';
 import { Store } from './store';
 import { arrived, closest, contentOf, faceOf, follow, into, isTurned, isWhole, look, seat, shownIn, stamp, translating, turned, turningOf, unfollow } from './tongue';
-import type { Chapter, DocContent, DocMeta, Mark, Place, Segment, VoiceRef } from './types';
+import type { Chapter, DocContent, DocMeta, How, Mark, Place, Segment, VoiceRef } from './types';
 
 export interface PlayerState {
   doc: DocMeta | null;
@@ -40,6 +40,8 @@ export const player = new Store<PlayerState>({
 });
 
 const AHEAD = 5;
+/** What is prepared just in case: the server knows that nobody is listening yet. */
+const SPARE = 30;
 /** About how many characters are spoken per second at normal speed. */
 export const CPS = 15.5;
 
@@ -733,7 +735,7 @@ function prepare(delay = 500) {
     // Only on the user's own server: others may charge for each sentence.
     if (voice.source !== 'device' && (status.get().state !== 'online' || serverOf(voice)?.kind !== 'aedo')) return;
     const text = spoken(segments[index], opts());
-    if (text) void clip({ doc: doc.id, voice: toned(segments[index], voice), text, pause: rest(segments, index, content!.chapters[chapter].blocks), lang: doc.lang, to: shownIn(doc), priority: 1, signal }).catch(() => {});
+    if (text) void clip({ doc: doc.id, voice: toned(segments[index], voice), text, pause: rest(segments, index, content!.chapters[chapter].blocks), lang: doc.lang, to: shownIn(doc), priority: SPARE, signal }).catch(() => {});
   }, delay);
 }
 
@@ -965,7 +967,7 @@ translating.subscribe(() => {
 
 let turning = 0;
 /** Shows a document in another language, or in its own with null. The reading stays at the same sentence. */
-export async function turnTo(id: string, to: string | null) {
+export async function turnTo(id: string, to: string | null, how?: How) {
   const mine = ++turning;
   const known = library.get().docs.find((d) => d.id === id);
   if (!known) return;
@@ -984,6 +986,7 @@ export async function turnTo(id: string, to: string | null) {
   const place = stamp({ chapter, block: seg?.block ?? 0, from: seg?.from ?? 0 }, before, was);
   if (own.tongue) unfollow(id, own.tongue.to, 'read');
   const next = turned(own, to ?? undefined);
+  if (how && next.tongue) next.tongue.how = how;
   const face = faceOf(next, content);
   const segments = segmentsOf(face, content, chapter);
   const index = Math.max(0, segmentAt(segments, into(place, content, face)));

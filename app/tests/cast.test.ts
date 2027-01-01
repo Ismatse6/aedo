@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { expect, test } from 'vitest';
 import { castKey, change, countLines, dress, fill, give, MAN, NARRATOR, renumber, speakerOf, undress, voiceBy, WOMAN } from '../src/lib/cast';
-import { blocksOf } from '../src/lib/casting';
+import { blocksOf, partsOf } from '../src/lib/casting';
 import { deleteDoc, getCast, putDoc } from '../src/lib/db';
 import { pieces } from '../src/lib/dialogue';
 import { rest, segmentBlocks, spoken } from '../src/lib/segment';
@@ -157,4 +157,14 @@ test('los cambios seguidos no se pisan, y se van con el documento', async () => 
   expect((await getCast(key))!.fixed).toEqual({ a: 1, b: 2 });
   await deleteDoc('n');
   expect(await getCast(key)).toBeUndefined();
+});
+
+test('se sabe cuánto trabajo da analizar una novela, y el que falta', () => {
+  const talk = (n: number): [number | null, string][] => [[0, 'x'.repeat(n)]];
+  const tell = (n: number): [number | null, string][] => [[null, 'n'.repeat(n)]];
+  const blocks = blocksOf({ id: 'x', chapters: [] });
+  blocks.push([0, 0, talk(100)], [0, 1, tell(200)], [0, 2, talk(100)], [0, 3, tell(1000)], [0, 4, tell(1000)], [0, 5, talk(50)], [1, 0, tell(12000)], [1, 1, talk(50)]);
+  // Three stretches, the list and three scenes: a long silence and a chapter part them.
+  expect(partsOf(blocks)).toBe(3 * 6 + 8 + 3);
+  expect(partsOf(blocks, { people: [{}], who: { 0: { 0: [], 2: [] } } } as unknown as Cast)).toBe(2);
 });

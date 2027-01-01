@@ -29,6 +29,7 @@ from aedo_server.spoken import aloud, words
 class FakeWorker:
     def __init__(self, spec):
         self.spec = spec
+        self.proc = SimpleNamespace(pid=0)
         self.calls = []
         self.gate = threading.Event()
         self.gate.set()

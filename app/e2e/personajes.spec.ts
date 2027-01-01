@@ -307,6 +307,8 @@ test('si el libro no era en español, se quitan los personajes', async ({ page }
   await close(page);
   await expect(page.locator('.doubt')).toHaveCount(0);
   await expect(page.locator('.s', { hasText: 'El camino estaba cortado' })).toHaveText('—El camino estaba cortado —contestó Tomás.');
+  // It is seen an instant before it is written down.
+  await page.waitForTimeout(300);
   await page.reload();
   await expect(page.locator('.sheet .s').first()).toBeVisible();
   await expect(page.locator('.doubt')).toHaveCount(0);

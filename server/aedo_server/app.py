@@ -27,7 +27,7 @@ from .batch import MAX_LINES, Batches
 from .cast import Casting, people_of
 from .chores import Chores
 from .config import OLD_SITE, SITE, Config, Store
-from .engines import EngineError, Job, Manager
+from .engines import BEHIND, SPARE, EngineError, Job, Manager
 from .extract import FetchError, fetch
 from .family import USES, Family
 from .hardware import gpu
@@ -114,6 +114,7 @@ class Api:
         # Un solo dispositivo no puede ocupar todos los hilos del servidor.
         self.fetching = asyncio.Semaphore(4)
         self.scanning = asyncio.Semaphore(2)
+        self.ears: dict[str, float] = {}  # dispositivo -> la última vez que pidió una frase para oírla
 
     def guard(self, handler):
         async def inner(req: Request) -> Response:
@@ -266,7 +267,7 @@ class Api:
     def stamp(self) -> str:
         """Cambia cuando cambia algo que las apps enseñan: los libros, sus notas, la familia o quién usa el servidor."""
         use, cfg = self.use(), self.store.read()
-        ours = (cfg.use, cfg.name, cfg.owners, cfg.admins, cfg.engine, cfg.books_gb, cfg.view)
+        ours = (cfg.use, cfg.name, cfg.owners, cfg.admins, cfg.engine, cfg.books_gb, cfg.view, cfg.paused)
         # Con un límite diario, al cambiar el día cambia lo que se puede subir.
         send = (cfg.uploads, cfg.uploaders, cfg.uploads_day, cfg.uploads_day and time.strftime("%j"))
         links = [(d.id, d.fresh) for d in cfg.devices]
@@ -304,6 +305,9 @@ class Api:
                 "addresses": addresses(self.store),
                 # Sabe preparar un libro por su cuenta, y entregarlo cuando el móvil vuelva.
                 "batch": True,
+                # Cuenta cómo está la tarjeta gráfica, y lo que tardaría cada trabajo.
+                "card": True,
+                "paused": cfg.paused,
                 # Lo que hay que enseñar a `/api/changes` para esperar al siguiente cambio.
                 "changes": changes,
                 # Con `hands`, quien diga ser el dueño de este dispositivo pasa a administrar el servidor.
@@ -363,7 +367,7 @@ class Api:
             "load": m.load,
             "remove": m.remove,
             "cancel": m.abort_install,
-            "unload": m.unload,
+            "unload": m.free,
         }
         if eid not in registry.BY_ID or action not in actions:
             return fail(404, tr("No existe.", "Not found."))
@@ -378,7 +382,10 @@ class Api:
         if action == "unload" and registry.BY_ID[eid] in registry.TEXTS:
             await run_in_threadpool(self.mind.close, registry.BY_ID[eid])
         # Quien abre un libro con una voz de otro motor lo necesita ya, pero no lo elige para todos.
-        more = {"keep": False} if action == "load" and (await self.body(req)).get("keep") is False else {}
+        b = await self.body(req) if action == "load" else {}
+        more = {"keep": False} if b.get("keep") is False else {}
+        if b.get("spare") is True:
+            more["spare"] = True
         await run_in_threadpool(partial(actions[action], eid, **more))
         return Json((await run_in_threadpool(m.describe, [registry.BY_ID[eid]]))[0])
 
@@ -524,7 +531,103 @@ class Api:
             return fail(404, tr("No existe.", "Not found."))
         return Response(data, media_type="application/octet-stream", headers={"Cache-Control": "no-store"})
 
+    # La tarjeta gráfica
+
+    async def card(self, req: Request) -> Response:
+        """Qué ocupa la memoria y qué se está haciendo. Lo ve cualquiera, sin los títulos de los demás; lo para el administrador."""
+        if req.method == "POST":
+            if not self.owns(req):
+                return self._not_here()
+            on = (await self.body(req)).get("paused")
+            if not isinstance(on, bool):
+                return fail(400, tr("Falta decir si se para o sigue.", "Say whether to pause or go on."))
+            await run_in_threadpool(self.chores.pause, on)
+            self.batches.wake()
+        return Json(await run_in_threadpool(self._card, self._owner(req)))
+
+    def _card(self, me: str) -> dict:
+        now, m = self.mind.look(), self.manager
+        talking = m.speaking or bool(m.queue)
+        parts = [
+            {
+                "id": p.spec.id,
+                "name": p.spec.name,
+                "kind": "text" if p.spec in registry.TEXTS else "voice",
+                "mb": p.mb,
+                "about": p.about,
+                "busy": self.mind.working if p.spec in registry.TEXTS else talking,
+            }
+            for p in now.parts
+        ]
+        jobs = []
+        for c in [c for c in list(self.chores.all.values()) if not c.over and not c.resting]:
+            jobs.append(
+                {
+                    "kind": c.work.kind,
+                    "state": self.chores.state(c),
+                    "p": c.work.done / max(1, c.work.total) if c.work.finite() else None,
+                    "left": self.chores.left(c),
+                    "title": c.work.title if c.owner == me else None,
+                    "mine": c.owner == me,
+                }
+            )
+        paused = self.store.read().paused
+        for b in [b for b in list(self.batches.all.values()) if not b.over]:
+            p = len(b.made) / max(1, len(b.lines))
+            state = "paused" if paused else "working" if b is self.batches.now else "queued"
+            left = self.batches.left(b) if state == "working" else None
+            jobs.append({"kind": "audio", "state": state, "p": p, "left": left, "title": None, "mine": b.owner == me})
+        return {
+            "name": now.gpu.name,
+            "kind": now.gpu.kind,
+            "total_mb": now.gpu.vram_total_mb,
+            "used_mb": now.used,
+            "others_mb": now.others,
+            # Hay equipos que no dicen lo que ocupan los demás programas.
+            "known": now.gpu.vram_used_mb > 0,
+            "parts": parts,
+            "jobs": jobs,
+            "listening": sum(time.monotonic() - t < 60 for t in list(self.ears.values())),
+            "paused": paused,
+        }
+
+    async def plan(self, req: Request) -> Response:
+        """Lo que pasaría al encargar un trabajo ahora: si cabe en la tarjeta y lo rápido que iría."""
+        kind, lang = req.path_params["kind"], req.query_params.get("lang", "")[:12]
+        m = self.manager
+
+        def collect() -> dict | None:
+            if kind in ("cast", "translate"):
+                plan = self.mind.plan(kind, lang)
+                # El último en pedirlo va el primero. Delante solo puede quedar el párrafo que otro espera leer: segundos.
+                return plan and {**plan, "ahead": 0, "paused": self.store.read().paused}
+            spec = registry.BY_ID.get(req.query_params.get("engine") or "") or registry.BY_ID.get(self.store.read().engine or "")
+            if kind != "voice" or spec not in registry.SPECS:
+                return None
+            now, text = self.mind.look(), self.mind.current()
+            pace, sure = m.pace.of(spec.id, bool(text))
+            loaded = m.current() == spec.id
+            fits = loaded or now.room(spec, text)
+            return {
+                # Con la voz puesta, el modelo de lenguaje sigue solo si caben los dos.
+                "fits": fits,
+                "loaded": loaded,
+                "why": None if fits else "text" if now.room(spec) else "others",
+                "total_mb": now.gpu.vram_total_mb,
+                "used_mb": now.used,
+                "ways": [{"how": None, "name": spec.name, "mb": m.vram(spec), "pace": pace, "sure": sure}],
+                "ahead": sum(self.batches.left(b) for b in list(self.batches.all.values()) if not b.over),
+                "paused": self.store.read().paused,
+            }
+
+        found = await run_in_threadpool(collect)
+        return Json(found) if found else fail(404, tr("No existe.", "Not found."))
+
     # Traducir y reconocer personajes
+
+    @staticmethod
+    def _how(x) -> str | None:
+        return x if x in ("turn", "wait", "small") else None
 
     def _texts(self) -> dict:
         """Lo que se puede hacer hoy con el texto de un libro."""
@@ -563,7 +666,9 @@ class Api:
             self._place(b.get("at")),
             b.get("whole") is True,
         )
-        self.chores.add(self._owner(req), name, str(b.get("tag") or "")[:80], work, self._rev(b.get("rev")))
+        self.chores.add(
+            self._owner(req), name, str(b.get("tag") or "")[:80], work, self._rev(b.get("rev")), self._how(b.get("how"))
+        )
         return Json({"total": work.total})
 
     async def cast_order(self, req: Request, b: dict) -> Response:
@@ -611,7 +716,9 @@ class Api:
             known,
         )
         name = req.path_params["name"][:80]
-        self.chores.add(self._owner(req), name, str(b.get("tag") or "")[:80], work, self._rev(b.get("rev")))
+        self.chores.add(
+            self._owner(req), name, str(b.get("tag") or "")[:80], work, self._rev(b.get("rev")), self._how(b.get("how"))
+        )
         return Json({"total": work.total})
 
     async def text_job(self, req: Request) -> Response:
@@ -623,7 +730,9 @@ class Api:
         if not chore:
             return fail(404, tr("No existe.", "Not found."))
         b = await self.body(req)
-        self.chores.move(chore, self._place(b.get("at")), b.get("whole") is True, self._rev(b.get("rev")))
+        self.chores.move(
+            chore, self._place(b.get("at")), b.get("whole") is True, self._rev(b.get("rev")), self._how(b.get("how"))
+        )
         return Json({"ok": True})
 
     async def text_collect(self, req: Request) -> Response:
@@ -1038,6 +1147,11 @@ class Api:
         except (TypeError, ValueError, OverflowError):
             priority = 0
 
+        if priority < SPARE:
+            self.ears[self._owner(req)] = time.monotonic()
+        elif priority < BEHIND and await run_in_threadpool(self.mind.crowded, registry.BY_ID[engine]):
+            # Abrir un libro no le quita el sitio a un trabajo: la voz se cargará al empezar a escuchar.
+            return fail(409, tr("La tarjeta gráfica está ocupada.", "The graphics card is busy."))
         jobs = ask(self.manager, text, engine, voice, lang, priority)
         try:
             for j in jobs:
@@ -1127,6 +1241,8 @@ def create(store: Store, manager: Manager, *, web: Path = WEB, tunnel: bool = Fa
         Route("/api/ocr", g(api.ocr), methods=["POST"]),
         Route("/api/extract", g(api.extract), methods=["POST"]),
         Route("/api/speech", g(api.speech), methods=["POST"]),
+        Route("/api/card", g(api.card), methods=["GET", "POST"]),
+        Route("/api/plan/{kind}", g(api.plan)),
         Route("/api/batch/{name}", g(api.order), methods=["POST"]),
         Route("/api/batch/{name}", g(api.collect), methods=["DELETE"]),
         Route("/api/batch/{name}/{start:int}", g(api.collect)),

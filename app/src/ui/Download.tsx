@@ -4,12 +4,14 @@ import { bytes, duration, t as tr, useT, type Key } from '../lib/i18n';
 import { library } from '../lib/library';
 import { chapterParts, download, offline, removeDownload, retry, savedChapters, stopDownload, stretch, voiceFor } from '../lib/offline';
 import { CPS } from '../lib/player';
+import { useForecast } from '../lib/plan';
 import { useSettings } from '../lib/settings';
 import { originalOf } from '../lib/shared';
 import { sameVoice, status } from '../lib/speech';
 import { useStore } from '../lib/store';
 import { contentOf, faceOf, isTurned, shownIn } from '../lib/tongue';
 import type { DocContent, DocMeta } from '../lib/types';
+import { Estimate } from './Card';
 import { Icon } from './icons';
 import { Segmented, Sheet, Slider } from './kit';
 import { go } from './router';
@@ -23,7 +25,7 @@ export function useSaving(d: DocMeta): string | null {
   const job = useStore(offline, (s) => s.jobs[d.id]);
   if (d.saved?.why) return t('savingStopped');
   if (!job) return null;
-  return t(job.state === 'translating' ? 'savingTurns' : job.state === 'casting' ? 'savingCasts' : job.state === 'making' ? 'saving' : job.state === 'queued' ? 'savingQueued' : 'savingWaits', { p: Math.floor(job.p * 100) });
+  return t(job.state === 'translating' ? 'savingTurns' : job.state === 'casting' ? 'savingCasts' : job.state === 'making' ? 'saving' : job.state === 'paused' ? 'savingPaused' : job.state === 'queued' ? 'savingQueued' : 'savingWaits', { p: Math.floor(job.p * 100) });
 }
 
 function State({ d }: { d: DocMeta }) {
@@ -44,7 +46,8 @@ function State({ d }: { d: DocMeta }) {
         </div>
       </div>
       {!s.done && <div className="meter"><i style={{ width: `${Math.max(2, (100 * s.have) / Math.max(1, s.total))}%` }} /></div>}
-      {job && job.state !== 'waiting' && <p className="hint">{t(batch ? 'savingAlone' : 'savingAwake')}</p>}
+      {job?.state === 'paused' && <p className="hint">{t('savingPausedHint')}</p>}
+      {job && job.state !== 'waiting' && job.state !== 'paused' && <p className="hint">{t(batch ? 'savingAlone' : 'savingAwake')}</p>}
       {job?.state === 'waiting' && <p className="hint">{t('savingWaitsHint')}</p>}
       <div className="row wrap">
         {s.why && <button className="btn small main" onClick={() => void retry(d.id)}>{t('retry')}</button>}
@@ -77,6 +80,10 @@ function Choose({ d, c }: { d: DocMeta; c: DocContent }) {
   const name = (i: number) => c.chapters[i].title || (i === 0 ? t('start') : t('chapter', { n: i + 1 }));
   const some = useMemo(() => stretch(d, c, hours * 3600 * rate), [d.id, d.position, c, hours, rate]);
   const chars = mode === 'all' ? d.chars : mode === 'chapters' ? picked.reduce((n, i) => n + size(i), 0) : Math.min(hours, left) * 3600 * rate * CPS;
+  // With another kind of server, or an older one, the phone asks for each sentence and there is nothing to foresee.
+  const plan = useForecast(voice && st.info?.batch && chars ? `voice?engine=${encodeURIComponent(voice.engine)}` : null);
+  const raw = useMemo(() => (isTurned(d) ? c.chapters.reduce((n, x) => n + x.blocks.reduce((m, b) => m + (b.raw ? b.text.length : 0), 0), 0) : 0), [c, d.tongue]);
+  const turn = useForecast(raw ? `translate?lang=${encodeURIComponent(d.tongue!.to)}` : null, d.tongue?.how);
   const perSecond = d.saved && d.saved.seconds > 600 ? d.saved.size / d.saved.seconds : BYTES_PER_SECOND;
   const weight = (chars / CPS) * perSecond;
   const [room, setRoom] = useState(Infinity);
@@ -125,7 +132,8 @@ function Choose({ d, c }: { d: DocMeta; c: DocContent }) {
       <p className="hint">{[mode !== 'hours' && chars > 0 && t('about', { t: duration(chars / CPS / rate, t) }), chars > 0 && t('weighs', { v: bytes(weight) }), t('withVoice', { v: voice.name })].filter(Boolean).join(' · ')}</p>
       {other && d.saved!.have > 0 && <p className="hint">{t('replaces', { v: d.saved!.voice.name })}</p>}
       {weight > room && <p className="err">{t('noRoom')}</p>}
-      {isTurned(d) && c.chapters.some((x) => x.blocks.some((b) => b.raw)) && <p className="hint">{t('saveTurns')}</p>}
+      {plan && chars > 0 && <Estimate f={plan} units={chars / CPS} more={turn && raw ? turn.time(raw) : 0} />}
+      {raw > 0 && <p className="hint">{t('saveTurns')}</p>}
       {st.state === 'offline' && <p className="hint">{t('saveLater')}</p>}
       {st.state === 'online' && !st.info?.batch && <p className="hint">{t(st.info ? 'oldServer' : 'savingAwake')}</p>}
       <div className="row sticky">

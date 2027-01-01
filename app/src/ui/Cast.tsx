@@ -1,16 +1,18 @@
 import { useEffect, useMemo, useState } from 'react';
-import { analyse, castOn, casting, fixTurn, giveUp, giveVoice, goOn } from '../lib/casting';
+import { analyse, blocksOf, castHow, castOn, casting, fixTurn, giveUp, giveVoice, goOn, partsOf } from '../lib/casting';
 import { castKey, changed, countLines, MAN, mayCast, NARRATOR, WOMAN } from '../lib/cast';
 import { getCast } from '../lib/db';
-import { useT, type Key } from '../lib/i18n';
+import { duration, useT, type Key } from '../lib/i18n';
 import { toast } from '../lib/library';
 import { player } from '../lib/player';
+import { useForecast } from '../lib/plan';
 import { playPreview, preview, stopPreview, voiceKey } from '../lib/preview';
 import { ServerError } from '../lib/server';
 import { runs, status, toRef } from '../lib/speech';
 import { useStore } from '../lib/store';
 import { shownIn } from '../lib/tongue';
-import type { Cast, Character, DocMeta, Segment, Voice } from '../lib/types';
+import type { Cast, Character, DocMeta, How, Segment, Voice } from '../lib/types';
+import { Estimate } from './Card';
 import { Icon } from './icons';
 import { Going, Sheet, Switch, type GoingProps } from './kit';
 import { go } from './router';
@@ -59,8 +61,8 @@ export function useCasting(d: DocMeta): GoingProps | null {
   if (!s) return null;
   const share = s.total ? s.done / s.total : undefined;
   if (s.state === 'failed') return { text: s.detail || (s.problem && s.problem !== 'failed' ? t(`p_${s.problem}`) : t('castFailed')), share, bad: true };
-  const key = ({ translating: 'castTurns', meeting: 'castMeets', sharing: 'castShares', queued: 'castQueue', waiting: 'castVoice', off: 'castWaits' } as const)[s.state];
-  return { text: t(key) + (share === undefined ? '…' : `: ${Math.floor(share * 100)} %`), share };
+  const key = ({ translating: 'castTurns', meeting: 'castMeets', sharing: 'castShares', queued: 'castQueue', waiting: 'castVoice', room: 'jobsRoom', paused: 'jobsPaused', off: 'castWaits' } as const)[s.state];
+  return { text: [t(key) + (share === undefined ? '…' : `: ${Math.floor(share * 100)} %`), s.left !== undefined && t('left', { t: duration(s.left, t) })].filter(Boolean).join(' · '), share, stuck: s.state === 'waiting' || s.state === 'room' };
 }
 
 /** The voices someone can have, with those that suit them first. */
@@ -121,7 +123,27 @@ export function Characters({ d, onClose, speaking }: { d: DocMeta; onClose: () =
   // Whoever speaks most, first. Until it is known, whoever appears most.
   const sorted = [...people].sort((a, b) => (lines.get(b.id) ?? 0) - (lines.get(a.id) ?? 0) || a.id - b.id);
   const busy = !!now && !now.bad;
-  const start = (again?: boolean) => void analyse(d, again).catch(() => {});
+  // Before starting, and when it is waiting for the graphics card: what it takes, and what to do if it does not fit.
+  const [again, setAgain] = useState(false);
+  const [picked, pick] = useState<How>();
+  const [turned, pickTurn] = useState<How>();
+  const ask = (!busy && (!people.length || !cast?.done || again)) || !!now?.stuck;
+  const plan = useForecast(info?.cast && ask ? 'cast' : null, picked ?? cast?.how);
+  const content = useStore(player, (s) => (s.doc?.id === d.id ? s.content : null));
+  const parts = useMemo(() => (ask && content ? partsOf(blocksOf(content), again || cast?.renew ? null : cast) : 0), [ask, content, again, !cast]);
+  const raw = useMemo(() => (ask && shownIn(d) && content ? content.chapters.reduce((n, x) => n + x.blocks.reduce((m, b) => m + (b.raw ? b.text.length : 0), 0), 0) : 0), [ask, content]);
+  // While it waits for the translation, what has to fit is the model that does it.
+  const turning = useStore(casting, (x) => !!x[castKey(d.id, shownIn(d))]?.turning);
+  const turn = useForecast(raw ? `translate?lang=${encodeURIComponent(shownIn(d)!)}` : null, turned ?? d.tongue?.how);
+  const first = turning && turn ? turn : plan;
+  const choose = (how: How) => {
+    (turning ? pickTurn : pick)(how);
+    if (busy) void castHow(d, how);
+  };
+  const start = (anew?: boolean) => {
+    setAgain(false);
+    void analyse(d, anew, plan?.how).catch(() => {});
+  };
   const teller = people.find((p) => p.id === cast?.narrator);
   return (
     <Sheet wide calm title={t('castTitle')} onClose={onClose}>
@@ -154,13 +176,16 @@ export function Characters({ d, onClose, speaking }: { d: DocMeta; onClose: () =
       {state !== 'online' ? (
         !now && <p className="hint">{t('castOffline')}</p>
       ) : info?.cast ? (
+        <>
+        {first && ask && <Estimate f={first} units={busy ? 0 : parts} more={turn && raw ? turn.time(raw) : 0} choose={choose} />}
         <div className="row wrap end">
           {now?.bad && cast && !cast.done && !cast.paused && <button className="btn" onClick={() => void giveUp(d)}>{t('castStop')}</button>}
           {busy ? <button className="btn" onClick={() => void giveUp(d)}>{t('castStop')}</button>
             : cast && !cast.done && people.length ? <button className="btn main" onClick={() => start()}><Icon name="cast" size={19} />{t('castGoOn')}</button>
-            : people.length ? <button className="btn" onClick={() => start(true)}>{t('castAgain')}</button>
+            : people.length ? <button className={again ? 'btn main' : 'btn'} onClick={() => (info.card && !again ? setAgain(true) : start(true))}>{again && <Icon name="cast" size={19} />}{t('castAgain')}</button>
             : <button className="btn main" onClick={() => start()}><Icon name="cast" size={19} />{t('castStart')}</button>}
         </div>
+        </>
       ) : (
         <>
           <p>{t(!info?.texts ? 'castOld' : runs(info) ? 'castNeeds' : 'castNeedsOwner')}</p>

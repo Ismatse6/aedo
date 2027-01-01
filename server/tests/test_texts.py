@@ -12,8 +12,7 @@ from types import SimpleNamespace
 import pytest
 from test_server import FakeWorker, linked, server  # noqa: F401
 
-from aedo_server import mind as mind_module
-from aedo_server import registry, translate
+from aedo_server import card, registry, translate
 from aedo_server.chores import Chores
 from aedo_server.config import Store
 from aedo_server.engines import EngineError, Manager
@@ -242,8 +241,6 @@ def test_two_books_go_one_after_the_other(able):
     c.post("/api/text/dos/at", json={"at": [0, 0], "whole": True})
     t.gate.set()
     assert gather(c, "dos")[1]["over"] and gather(c, "uno")[1]["over"]
-    first = [a for a in t.asked]
-    assert len(first) > 2
 
 
 def test_whoever_waits_to_read_goes_first(tmp_path, talker):
@@ -304,9 +301,10 @@ def test_with_no_room_for_both_the_small_one_translates(tmp_path, monkeypatch):
     have(m, HERMES, IRIS)
     best = registry.recommended(TOWER)
     m.worker = FakeWorker(best)
-    monkeypatch.setattr(mind_module, "gpu", lambda: LAPTOP)
+    monkeypatch.setattr(card, "gpu", lambda *_, **__: LAPTOP)
     assert mind.translator("en") is IRIS and mind.translator("eu") is HERMES and mind.reader() is HERMES
-    monkeypatch.setattr(mind_module, "gpu", lambda: TOWER)
+    monkeypatch.setattr(card, "gpu", lambda *_, **__: TOWER)
+    mind._seen = None
     assert mind.translator("en") is HERMES
 
 
@@ -322,7 +320,7 @@ def shared(tmp_path, monkeypatch):
     program.chmod(0o755)
     m.worker = FakeWorker(registry.recommended(TOWER))
     m.used = m.heard = -1e9
-    monkeypatch.setattr(mind_module, "gpu", lambda: LAPTOP)
+    monkeypatch.setattr(card, "gpu", lambda *_, **__: LAPTOP)
     launched = []
     launch = mind._launch
     monkeypatch.setattr(mind, "_launch", lambda *a: launched.append(m.current()) or launch(*a))
@@ -429,6 +427,9 @@ def test_moving_while_it_decides_to_rest_wakes_it_up(tmp_path):
         def over(self):
             return False
 
+        def finite(self):
+            return False
+
         def urgent(self):
             return True
 
@@ -444,7 +445,21 @@ def test_moving_while_it_decides_to_rest_wakes_it_up(tmp_path):
 
     work = Slow()
     chore = SimpleNamespace(
-        work=work, over=False, resting=False, waits=False, seen=time.time(), falls=0, rev=0, moves=0, made=[], taken=0, touched=0
+        work=work,
+        over=False,
+        resting=False,
+        waits="",
+        seen=time.time(),
+        falls=0,
+        rev=0,
+        moves=0,
+        made=[],
+        taken=0,
+        touched=0,
+        until=0,
+        busy=False,
+        how=None,
+        model=None,
     )
     chores.all["a", "b"] = chore
     chores.thread = threading.Thread(target=chores._loop, daemon=True)

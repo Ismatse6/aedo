@@ -56,6 +56,7 @@ class Config:
     port: int = PORT
     engine: str | None = None
     idle_minutes: int = 60  # sin nadie escuchando, el motor suelta la memoria gráfica; 0: nunca
+    paused: bool = False  # el administrador ha parado los trabajos que no son escuchar: análisis, traducciones y descargas
     share: str | None = None  # None, "tailscale" o "tunnel"
     lan: bool = True  # atiende a la red de casa, sin cifrar; si no, solo por Tailscale, el túnel o este ordenador
     notices: bool = True  # mira una vez al día si hay una versión nueva

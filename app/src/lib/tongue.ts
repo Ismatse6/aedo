@@ -7,7 +7,7 @@ import { collectText, dropText, moveText, orderText, ServerError, type ServerPro
 import { activeServer, settings } from './settings';
 import { refreshServer, status } from './speech';
 import { Store } from './store';
-import type { Block, DocContent, DocMeta, Place, Segment, Stretch } from './types';
+import type { Block, DocContent, DocMeta, How, Place, Segment, Stretch } from './types';
 
 /**
  * A document in another language. It is the same one, paragraph by paragraph: the place of the reading, the notes and
@@ -135,8 +135,8 @@ export function seat(d: DocMeta, c: DocContent): DocMeta['position'] {
 // Asking for it
 
 /** How something the server does with the text of a book is going. Without a total, it is not known yet. */
-export interface Going<S extends string> { done: number; total: number; state: S; problem?: ServerProblem; detail?: string }
-type Turning = Going<'working' | 'resting' | 'queued' | 'waiting' | 'off' | 'failed'>;
+export interface Going<S extends string> { done: number; total: number; state: S; problem?: ServerProblem; detail?: string; /** Seconds until it ends, if there is a way to know. */ left?: number }
+type Turning = Going<'working' | 'resting' | 'queued' | 'waiting' | 'room' | 'paused' | 'off' | 'failed'>;
 const chore = (id: string, to: string) => `t.${to}.${id}`;
 /** What each translation is doing. There may be several at once: a download, the characters of another book. */
 export const translating = new Store<Record<string, Turning | undefined>>({});
@@ -149,7 +149,7 @@ export const canTurn = () => (status.get().state === 'online' ? (status.get().in
 
 /** Who wants it: the reading, only what comes next; a download, the analysis of its characters, or the person, all of it. */
 type Reason = 'read' | 'save' | 'cast' | 'whole';
-interface Follower { ctl: AbortController; why: Set<Reason>; at: [number, number]; /** The server knows the two above. */ told: boolean; done: Promise<void> }
+interface Follower { ctl: AbortController; why: Set<Reason>; at: [number, number]; /** The server knows the two above. */ told: boolean; how?: How; done: Promise<void> }
 /** Two changes sent in a row can arrive the other way round: the server keeps the newest. */
 let rev = Date.now();
 const followers = new Map<string, Follower>();
@@ -180,15 +180,17 @@ const whole = (f: Follower) => (['save', 'cast', 'whole'] as const).some((why) =
 /** Brings the translation as the server makes it, from where the reading is, until all of it is here or nobody wants it. */
 export function follow(d: DocMeta, to: string, at: [number, number], why: Reason = 'read'): Promise<void> {
   const key = chore(d.id, to);
+  const how = d.tongue?.to === to ? d.tongue.how : undefined;
   const old = followers.get(key);
   if (old) {
+    old.how = how ?? old.how;
     const more = !old.why.has(why);
     old.why.add(why);
     // A download does not take away the place of whoever is reading.
     if (more || why === 'read') tell(key, old, why === 'read' ? at : old.at, more);
     return old.done;
   }
-  const f: Follower = { ctl: new AbortController(), why: new Set([why]), at, told: false, done: Promise.resolve() };
+  const f: Follower = { ctl: new AbortController(), why: new Set([why]), at, told: false, how, done: Promise.resolve() };
   followers.set(key, f);
   f.done = bring(d, to, f).finally(() => followers.get(key) === f && followers.delete(key));
   return f.done;
@@ -201,7 +203,16 @@ function tell(name: string, f: Follower, at: [number, number], anyway = false) {
   f.told = false;
   const s = activeServer(settings.get());
   if (s?.kind !== 'aedo' || status.get().state !== 'online') return;
-  void moveText(s, name, { at, whole: whole(f), rev: ++rev }).then(() => (f.told ||= f.at === at), () => {});
+  void moveText(s, name, { at, whole: whole(f), rev: ++rev, how: f.how }).then(() => (f.told ||= f.at === at), () => {});
+}
+
+/** What to do if its model does not fit in the graphics card. */
+export function turnHow(id: string, to: string, how: How) {
+  const key = chore(id, to);
+  const f = followers.get(key);
+  if (!f) return;
+  f.how = how;
+  tell(key, f, f.at, true);
 }
 
 /** The reading has moved: what comes next there goes first. `now`: it is waiting for it. */
@@ -221,7 +232,8 @@ export function unfollow(id: string, to: string, why: Reason) {
   f.ctl.abort();
   followers.delete(key);
   translating.set({ [key]: undefined });
-  if (why !== 'read') drop(key);
+  // What has been translated is already here, and the server frees its graphics card.
+  drop(key);
 }
 
 const drop = (name: string) => {
@@ -288,7 +300,7 @@ async function bring(d: DocMeta, to: string, f: Follower) {
       if (!f.told) {
         const { at } = f;
         const all = whole(f);
-        const known = await moveText(s, name, { at, whole: all, rev: ++rev }, signal).then(() => true, (e) => { if (e instanceof ServerError && e.status === 404) return false; throw e; });
+        const known = await moveText(s, name, { at, whole: all, rev: ++rev, how: f.how }, signal).then(() => true, (e) => { if (e instanceof ServerError && e.status === 404) return false; throw e; });
         f.told = f.at === at && whole(f) === all;
         if (!known) from = 0;
       }
@@ -299,7 +311,7 @@ async function bring(d: DocMeta, to: string, f: Follower) {
         if (++orders > 4) throw new ServerError('failed');
         const { at } = f;
         const all = whole(f);
-        await orderText(s, name, { tag: to, lang: to, title: d.title, author: d.author ?? '', at, whole: all, rev: ++rev, blocks: left }, signal);
+        await orderText(s, name, { tag: to, lang: to, title: d.title, author: d.author ?? '', at, whole: all, rev: ++rev, how: f.how, blocks: left }, signal);
         f.told = f.at === at && whole(f) === all;
         from = 0;
         continue;
@@ -315,7 +327,7 @@ async function bring(d: DocMeta, to: string, f: Follower) {
       }
       from = r.next;
       mark = r.mark;
-      say(r.state === 'voice' ? 'waiting' : r.state);
+      say(r.state === 'voice' ? 'waiting' : r.state, { left: r.left ?? undefined });
     } catch (e) {
       if (signal.aborted) break;
       if (e instanceof ServerError && ['unreachable', 'busy'].includes(e.problem)) {

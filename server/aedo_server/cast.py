@@ -21,6 +21,7 @@ SCENE = 4200  # los que se leen para decir quién habla
 TURNS = 36  # intervenciones de una vez
 BEFORE = 1400  # lo que se recuerda de lo anterior, con quién hablaba
 MOST = 60  # personajes que se tienen en cuenta
+READING, LISTING = 6, 8  # lo que cuesta leer una ventana y hacer la lista, en escenas. La app hace la misma cuenta: `partsOf`
 SURE = 0.93  # por debajo, se dice que no está claro
 
 NARRATOR, MAN, WOMAN = -1, -2, -3
@@ -32,6 +33,8 @@ Pieces = list[tuple[int | None, str]]
 
 
 class Casting:
+    kind = "cast"
+
     def __init__(
         self,
         blocks: list[tuple[int, int, Pieces]],
@@ -54,9 +57,12 @@ class Casting:
         self.out = {i: [(p, 1.0) for p in known[b[:2]]] for i, b in enumerate(blocks) if b[:2] in known}
         self.left = {n for n, s in enumerate(self.scenes) if any(i not in self.out and self._talks(i) for i in s)}
         self.read = 0
-        # Leer una ventana cuesta más o menos lo que repartir una escena. Lo que la app ya sabía cuenta como hecho.
-        self.total = len(self.windows) + 1 + len(self.scenes)
+        # Lo que la app ya sabía cuenta como hecho.
+        self.total = READING * len(self.windows) + LISTING + len(self.scenes)
         self.done = self.total - len(self.left) if people is not None else 0
+
+    def finite(self) -> bool:
+        return True
 
     def over(self) -> bool:
         return self.people is not None and not self.left
@@ -77,10 +83,10 @@ class Casting:
             if self.read < len(self.windows):
                 self._look(mind, spec, self.windows[self.read])
                 self.read += 1
-                self.done += 1
+                self.done += READING
                 return []
             self.people, self.narrator = self._settle(mind, spec)
-            self.done += 1
+            self.done += LISTING
             return [["people", self.people, self.narrator]]
         n = min(self.left, key=self._near, default=None)
         if n is None:

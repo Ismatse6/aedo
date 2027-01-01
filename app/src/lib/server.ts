@@ -1,6 +1,6 @@
 import { uiLang } from './i18n';
 import { setClock, sign } from './sign';
-import type { Chapter, Character, Claim, EngineInfo, LibraryView, LinkedDevice, Person, Profile, Relative, ServerConfig, ServerInfo, SharedBook, ShownBook, TheirNote, Uploads, Use, Voice } from './types';
+import type { Chapter, Character, Claim, EngineInfo, How, LibraryView, LinkedDevice, Person, Profile, Relative, ServerConfig, ServerInfo, SharedBook, ShownBook, TheirNote, Uploads, Use, Voice } from './types';
 
 export type ServerProblem = 'unreachable' | 'mixed' | 'auth' | 'code' | 'not-aedo' | 'old' | 'busy' | 'failed' | 'bad-link';
 
@@ -223,8 +223,8 @@ export const getInfo = async (s: ServerConfig, signal?: AbortSignal) => (await (
 export const nextChange = async (s: ServerConfig, seen: string, signal: AbortSignal) => ((await (await call(s, `/api/changes?seen=${encodeURIComponent(seen)}`, { signal, timeout: 40000 })).json()) as { changes: string }).changes;
 /** The narrators, and apart the voices for characters, which older servers do not have. */
 export const getVoices = async (s: ServerConfig) => (await (await call(s, '/api/voices')).json()) as { voices: Voice[]; cast?: Voice[] };
-export const engineAction = async (s: ServerConfig, id: string, action: 'install' | 'load' | 'unload' | 'remove' | 'cancel', /** Whether it becomes the engine of the server, for everyone. */ keep = true) =>
-  (await (await call(s, `/api/engines/${id}/${action}`, { method: 'POST', ...(!keep && { body: { keep } }) })).json()) as EngineInfo;
+export const engineAction = async (s: ServerConfig, id: string, action: 'install' | 'load' | 'unload' | 'remove' | 'cancel', /** Whether it becomes the engine of the server, for everyone. */ keep = true, /** Just in case: only if it takes the graphics card from nobody. */ spare = false) =>
+  (await (await call(s, `/api/engines/${id}/${action}`, { method: 'POST', ...((!keep || spare) && { body: { keep, spare } }) })).json()) as EngineInfo;
 
 export const getDevices = async (s: ServerConfig) => ((await (await call(s, '/api/devices')).json()) as { devices: LinkedDevice[] }).devices;
 export const removeDevice = (s: ServerConfig, id: string) => call(s, `/api/devices/${id}`, { method: 'DELETE' });
@@ -327,6 +327,10 @@ export interface Delivery {
   /** Where to go on. Asking from there also tells the server that the rest arrived. */
   next: number;
   error: string | null;
+  /** Its administrator has stopped the jobs. */
+  paused?: boolean;
+  /** Seconds until it ends, by what this voice usually takes. */
+  left?: number;
   /** Without data, the voice could not say it. */
   clips: { key: string; data: ArrayBuffer | null; seconds: number }[];
 }
@@ -348,12 +352,48 @@ export async function collectBatch(s: ServerConfig, name: string, from: number, 
   return { ...head, clips: items.map(([key, size, seconds]) => ({ key, seconds, data: size ? buf.slice(at, (at += size)) : null })) };
 }
 
+// The graphics card
+
+/** One way of doing a job: with what model, the memory it takes and how much it does in a second. */
+export interface Way { how: How | null; name: string; mb: number; pace: number; /** It has been measured in that computer. */ sure: boolean }
+export interface Plan {
+  fits: boolean;
+  loaded: boolean;
+  /** What takes the room it needs: the voice, or other programs. */
+  why: 'voice' | 'others' | null;
+  total_mb: number;
+  used_mb: number;
+  ways: Way[];
+  /** Seconds of work that go before it. */
+  ahead: number;
+  paused: boolean;
+}
+export interface CardJob { kind: 'cast' | 'translate' | 'audio'; state: TextDelivery['state']; p: number | null; left: number | null; /** Only of one's own. */ title: string | null; mine: boolean }
+export interface Card {
+  name: string;
+  kind: string;
+  total_mb: number;
+  used_mb: number;
+  others_mb: number;
+  /** It tells what other programs take. */
+  known: boolean;
+  parts: { id: string; name: string; kind: 'voice' | 'text'; mb: number; /** It is not measured: what it usually takes. */ about: boolean; busy: boolean }[];
+  jobs: CardJob[];
+  /** Devices that are listening. */
+  listening: number;
+  paused: boolean;
+}
+export const getCard = async (s: ServerConfig) => (await (await call(s, '/api/card')).json()) as Card;
+export const pauseJobs = async (s: ServerConfig, paused: boolean) => (await (await call(s, '/api/card', { body: { paused } })).json()) as Card;
+/** `query`: the kind of job, with its language or its engine. */
+export const getPlan = async (s: ServerConfig, query: string) => (await (await call(s, `/api/plan/${query}`)).json()) as Plan;
+
 // What is done with the text of a book
 
 /** Chapter, block and text. The title of a chapter is its block -1. */
 export type TextBlock = [number, number, string];
 const textUrl = (name: string, part?: string | number) => `/api/text/${encodeURIComponent(name)}${part === undefined ? '' : `/${part}`}`;
-export const orderText = (s: ServerConfig, name: string, o: { tag: string; lang: string; title: string; author: string; at: [number, number]; whole: boolean; rev: number; blocks: TextBlock[] }, signal?: AbortSignal) =>
+export const orderText = (s: ServerConfig, name: string, o: { tag: string; lang: string; title: string; author: string; at: [number, number]; whole: boolean; rev: number; how?: How; blocks: TextBlock[] }, signal?: AbortSignal) =>
   call(s, textUrl(name), { body: o, signal, timeout: 120000 });
 /** Who says each thing in a novel. It arrives with the pieces of each paragraph, those of someone with their turn. */
 export interface CastOrder {
@@ -362,6 +402,7 @@ export interface CastOrder {
   author: string;
   at: [number, number];
   rev: number;
+  how?: How;
   blocks: [number, number, [number | null, string][]][];
   /** What is already known, to go on from there. */
   people?: Character[];
@@ -370,7 +411,7 @@ export interface CastOrder {
 }
 export type CastItem = ['people', Character[], number | null] | ['who', number, number, [number, number][]];
 export const orderCast = (s: ServerConfig, name: string, o: CastOrder, signal?: AbortSignal) => call(s, textUrl(name), { body: { ...o, kind: 'cast' }, signal, timeout: 120000 });
-export const moveText = (s: ServerConfig, name: string, o: { at: [number, number]; whole: boolean; rev: number }, signal?: AbortSignal) => call(s, textUrl(name, 'at'), { body: o, signal });
+export const moveText = (s: ServerConfig, name: string, o: { at: [number, number]; whole: boolean; rev: number; how?: How }, signal?: AbortSignal) => call(s, textUrl(name, 'at'), { body: o, signal });
 export const dropText = (s: ServerConfig, name: string) => call(s, textUrl(name), { method: 'DELETE' });
 
 export interface TextDelivery<T = TextBlock> {
@@ -380,18 +421,25 @@ export interface TextDelivery<T = TextBlock> {
   next: number;
   /** There will be no more. */
   over: boolean;
-  /** It is at it, the voice is using the graphics card, another one goes first, or there is no need for more yet. */
-  state: 'working' | 'voice' | 'queued' | 'resting';
+  /** It is at it, the voice is using the graphics card, there is no room in it, another one goes first, it was stopped, or there is no need for more yet. */
+  state: 'working' | 'voice' | 'room' | 'queued' | 'paused' | 'resting';
+  /** Seconds until it ends, when there is a way to know. */
+  left?: number | null;
   /** Changes with what is shown of it. */
   mark: string;
   error: string | null;
   items: T[];
 }
 
+const STATES: TextDelivery['state'][] = ['working', 'voice', 'room', 'queued', 'paused', 'resting'];
+
 /** What is new since a point. With nothing yet, and while it is still at `mark`, the server takes its time to answer. Null when it does not know of it. */
 export async function collectText<T = TextBlock>(s: ServerConfig, name: string, from: number, mark: string, signal?: AbortSignal): Promise<TextDelivery<T> | null> {
   try {
-    return (await (await call(s, `${textUrl(name, from)}?mark=${mark}`, { signal, timeout: 60000 })).json()) as TextDelivery<T>;
+    const r = (await (await call(s, `${textUrl(name, from)}?mark=${mark}`, { signal, timeout: 60000 })).json()) as TextDelivery<T> & { waits?: boolean };
+    // The first servers that could do this only told whether it was waiting for the voice, and a later one may know more states.
+    const state = STATES.includes(r.state) ? r.state : r.waits ? 'voice' : 'working';
+    return { ...r, state, mark: r.mark ?? '' };
   } catch (e) {
     if (e instanceof ServerError && e.status === 404) return null;
     throw e;

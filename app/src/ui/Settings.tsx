@@ -3,15 +3,16 @@ import type { Notice } from '../../notices';
 import { BETA, privacy, SOURCE, SUPPORT } from '../config';
 import { audioUsage, clearAudio } from '../lib/db';
 import { hideAll } from '../lib/family';
-import { bytes, uiLang, useT, type Key } from '../lib/i18n';
+import { bytes, memory, uiLang, useT, type Key } from '../lib/i18n';
 import { toast } from '../lib/library';
 import { isNative, native } from '../lib/native';
 import { liveUrl } from '../lib/server';
 import { activeServer, lookOf, settings, useSettings } from '../lib/settings';
-import { refreshServer, runs, status } from '../lib/speech';
+import { hasCard, refreshServer, runs, status } from '../lib/speech';
 import { useStore } from '../lib/store';
 import { show, update } from '../lib/update';
 import { Listening, lookName, PageLook, ThemePicker } from './Appearance';
+import { Card } from './Card';
 import { Devices } from './Devices';
 import { Downloads } from './Download';
 import { Engines, mainEngine } from './Engines';
@@ -30,8 +31,8 @@ const keyboard = !isNative && matchMedia('(any-hover: hover) and (any-pointer: f
 const roomy = matchMedia('(min-width: 960px)');
 const useRoomy = () => useSyncExternalStore((f) => (roomy.addEventListener('change', f), () => roomy.removeEventListener('change', f)), () => roomy.matches);
 
-type Part = 'look' | 'reading' | 'storage' | 'server' | 'use' | 'engines' | 'room' | 'keys' | 'about' | 'licenses';
-const TITLES: Record<Part, Key> = { look: 'st_look', reading: 'st_reading', storage: 'st_storage', server: 'st_server', use: 'st_use', engines: 'st_engines', room: 'st_room', keys: 'shortcuts', about: 'st_about', licenses: 'licenses' };
+type Part = 'look' | 'reading' | 'storage' | 'server' | 'use' | 'engines' | 'card' | 'room' | 'keys' | 'about' | 'licenses';
+const TITLES: Record<Part, Key> = { look: 'st_look', reading: 'st_reading', storage: 'st_storage', server: 'st_server', use: 'st_use', engines: 'st_engines', card: 'st_card', room: 'st_room', keys: 'shortcuts', about: 'st_about', licenses: 'licenses' };
 interface Row { id: Part; icon: string; says?: string; news?: boolean }
 
 /** The server in use, once it has answered. */
@@ -66,6 +67,7 @@ export function SettingsScreen({ part }: { part?: string }) {
         { id: 'server', icon: 'phone', says: info?.update ? t('updateTo', { v: info.update }) : s ? t(st === 'online' ? 'online' : st === 'offline' ? 'offline' : 'checking') : t('noServer'), news: !!info?.update },
         ...(info?.use ? [{ id: 'use' as const, icon: info.use === 'anonymous' ? 'globe' : 'family', says: t(`u_${info.use}`) }] : []),
         ...(info && runs(info) ? [{ id: 'engines' as const, icon: 'voice', says: mainEngine(info)?.name ?? t('noEngine') }] : []),
+        ...(info && hasCard(info) ? [{ id: 'card' as const, icon: 'chip', says: info.paused ? t('jobPaused') : info.device.vram_used_mb > 0 ? t('cardUsed', { v: memory(info.device.vram_used_mb), t: memory(info.device.vram_total_mb) }) : info.device.name }] : []),
         ...(l?.limit ? [{ id: 'room' as const, icon: 'library', says: t('roomUsed', { v: bytes(l.used ?? 0), m: bytes(l.limit) }) }] : []),
       ],
     },
@@ -138,6 +140,7 @@ function Body({ part }: { part: Part }) {
     case 'server': return <Servers />;
     case 'use': return <OfServer>{() => <UsePicker />}</OfServer>;
     case 'engines': return <OfServer>{(x) => <TheEngines {...x} />}</OfServer>;
+    case 'card': return <OfServer>{(x) => <Card key={x.s.id} {...x} />}</OfServer>;
     case 'room': return <OfServer>{(x) => <><ShelfRoom /><UploadRules {...x} /></>}</OfServer>;
     case 'keys': return <Keys />;
     case 'about': return <About />;

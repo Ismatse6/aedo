@@ -26,8 +26,8 @@ import type { Block, DocContent, DocMeta, Saved, ServerConfig, VoiceRef } from '
 export interface Job {
   /** From 0 to 1. */
   p: number;
-  /** Waiting: the server does not answer, or another download goes first. */
-  state: 'making' | 'queued' | 'waiting' | 'translating' | 'casting';
+  /** Waiting: the server does not answer, or another download goes first. Paused: whoever runs it has stopped the jobs. */
+  state: 'making' | 'queued' | 'waiting' | 'paused' | 'translating' | 'casting';
   /** Seconds until it ends, once there is a way to know. */
   left?: number;
 }
@@ -360,7 +360,7 @@ async function attempt(d: DocMeta): Promise<boolean> {
 async function translateFirst(d: DocMeta, to: string, signal: AbortSignal) {
   const say = () => {
     const now = turningOf(d.id, to);
-    if (now) setJob(d.id, { state: now.state === 'off' ? 'waiting' : 'translating', p: now.total ? now.done / now.total : 0, left: undefined });
+    if (now) setJob(d.id, { state: now.state === 'off' ? 'waiting' : now.state === 'paused' ? 'paused' : 'translating', p: now.total ? now.done / now.total : 0, left: now.left });
   };
   if (signal.aborted) return;
   const off = translating.subscribe(say);
@@ -379,7 +379,7 @@ async function translateFirst(d: DocMeta, to: string, signal: AbortSignal) {
 async function castFirst(d: DocMeta, to: string | undefined, signal: AbortSignal) {
   const say = () => {
     const now = casting.get()[castKey(d.id, to)];
-    if (now) setJob(d.id, { state: now.state === 'off' ? 'waiting' : 'casting', p: now.total ? now.done / now.total : 0, left: undefined });
+    if (now) setJob(d.id, { state: now.state === 'off' ? 'waiting' : now.state === 'paused' ? 'paused' : 'casting', p: now.total ? now.done / now.total : 0, left: now.left });
   };
   const off = casting.subscribe(say);
   setJob(d.id, { state: 'casting', p: 0, left: undefined });
@@ -453,9 +453,9 @@ async function fetchAll(id: string, server: ServerConfig, voice: VoiceRef, signa
       if (signal.aborted) return;
       return void (await update(id, (x) => ({ saved: x.saved && { ...x.saved, seconds: Math.max(0, x.saved.seconds - gone.seconds), size: Math.max(0, x.saved.size - gone.size), done: true } })));
     }
-    const progress = (left?: number) => {
+    const progress = (left?: number, paused?: boolean) => {
       const p = kept.size && wanted.length ? wanted.filter((l) => kept.has(l.key)).length / wanted.length : 0;
-      setJob(id, { p, state: 'making', left });
+      setJob(id, { p, state: paused ? 'paused' : 'making', left: paused ? undefined : left });
       if (isNative) void native.download({ on: true, title: t('downloadingT', { t: d.title }), percent: Math.round(p * 100) }).catch(() => {});
     };
     progress();
@@ -472,7 +472,7 @@ async function fetchAll(id: string, server: ServerConfig, voice: VoiceRef, signa
 type Store_ = (clips: AudioClip[]) => Promise<void>;
 
 /** The server makes all of it on its own, and here it is only collected. */
-async function viaBatch(id: string, server: ServerConfig, voice: VoiceRef, lang: string, stamp: string, missing: Line[], bad: Set<string>, store: Store_, progress: (left?: number) => void, signal: AbortSignal) {
+async function viaBatch(id: string, server: ServerConfig, voice: VoiceRef, lang: string, stamp: string, missing: Line[], bad: Set<string>, store: Store_, progress: (left?: number, paused?: boolean) => void, signal: AbortSignal) {
   // With several voices, an order for other ones is another order.
   const mark = `${voice.engine}|${voice.id}|${lang}${stamp && `|${stamp}`}`;
   const wanted = new Map(missing.map((l) => [l.key, l]));
@@ -509,10 +509,11 @@ async function viaBatch(id: string, server: ServerConfig, voice: VoiceRef, lang:
     }
     at = b.next;
     // How fast it goes is only known after a while.
-    first ??= { ready: b.ready, at: Date.now() };
-    const made = b.ready - first.ready;
-    const time = (Date.now() - first.at) / 1000;
-    progress(b.ready >= b.total ? undefined : made >= 8 && time > 8 ? ((b.total - b.ready) * time) / made : offline.get().jobs[id]?.left);
+    if (b.paused) first = null;
+    else first ??= { ready: b.ready, at: Date.now() };
+    const made = first ? b.ready - first.ready : 0;
+    const time = first ? (Date.now() - first.at) / 1000 : 0;
+    progress(b.ready >= b.total ? undefined : made >= 8 && time > 8 ? ((b.total - b.ready) * time) / made : (offline.get().jobs[id]?.left ?? b.left), b.paused);
     if (at >= b.total) {
       await dropBatch(server, id).catch(() => {});
       return;

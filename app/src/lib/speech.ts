@@ -93,6 +93,9 @@ export function listen(): () => void {
 /** What belongs to everyone, like the engines, is for its administrator. Servers from before let anyone. */
 export const runs = (i?: ServerInfo) => !!i && i.owner !== false;
 
+/** Whether there is anything to see of its graphics card. Without one, the jobs that were paused can still be resumed there. */
+export const hasCard = (i: ServerInfo) => !!i.card && (i.device.kind !== 'cpu' || !!i.paused);
+
 /** The engine leaves the graphics card when nobody listens. Opening a document gives it time to come back. */
 export async function wake(voice: () => VoiceRef | null) {
   await refreshServer();
@@ -100,8 +103,8 @@ export async function wake(voice: () => VoiceRef | null) {
   const s = v && serverOf(v);
   if (!s || s.kind !== 'aedo' || s.id !== status.get().id) return;
   const { info } = status.get();
-  // One that is not that of the server is only for whoever listens to it.
-  if (info?.engines.find((e) => e.id === v.engine)?.state === 'installed') await engineAction(s, v.engine, 'load', v.engine === info.default_engine).catch(() => {});
+  // One that is not that of the server is only for whoever listens to it. And nobody listens yet: it takes the place of no job.
+  if (info?.engines.find((e) => e.id === v.engine)?.state === 'installed') await engineAction(s, v.engine, 'load', v.engine === info.default_engine, true).catch(() => {});
 }
 
 /** Keeps the addresses the server gives today, so that tomorrow it is found from anywhere. */
