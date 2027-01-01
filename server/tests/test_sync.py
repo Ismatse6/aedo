@@ -648,5 +648,8 @@ def test_without_room_a_note_that_never_arrived_is_no_longer_read_either(tmp_pat
     open_ = note("n1", "a la vista", at=t, open=True)
     assert s.swap("movil", g, {A: {"notes": [open_]}}, [], 0)["full"]
     assert [n["id"] for n in s.fresh("movil", [open_])] == ["n1"]
-    assert s.swap("movil", g, {A: {"stop": stop(), "gone": {"n1": t + 50}}}, [], 0)["full"]
+    # Aunque lo mande con todo lo que ya se sabía que había borrado, que no cuenta.
+    monkeypatch.setattr(sync, "GONE", 3)
+    s.swap("movil", g, {A: {"gone": {"x": t, "y": t}}}, [], 0)
+    assert s.swap("movil", g, {A: {"stop": stop(), "gone": {"x": t, "y": t, "n1": t + 50}}}, [], 0)["full"]
     assert s.fresh("movil", [open_]) == []

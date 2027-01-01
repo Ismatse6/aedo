@@ -147,6 +147,15 @@ test('las notas y los marcadores se juntan, y lo borrado no vuelve', async ({ br
   await b.locator('.pin').first().click();
   await b.locator('dialog').getByRole('button', { name: 'Eliminar' }).click();
   await expect(a.locator('.pin')).toHaveCount(1, { timeout: 10000 });
+  // It is noted down that both things were taken away: if they came back from a copy, it would have to be said again.
+  const gone = () => a.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((ok) => { const r = indexedDB.open('aedo'); r.onsuccess = () => ok(r.result); });
+    const all = db.transaction('docs').objectStore('docs').getAll();
+    await new Promise((ok) => { all.onsuccess = ok; });
+    db.close();
+    return Object.keys((all.result as { gone?: object }[])[0].gone ?? {}).length;
+  });
+  await expect.poll(gone).toBe(2);
   await b.getByRole('button', { name: 'Deshacer' }).last().click();
   await expect(a.locator('.pin')).toHaveCount(2, { timeout: 10000 });
   // What is corrected here is corrected there.

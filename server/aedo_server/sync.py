@@ -211,7 +211,8 @@ def less(book: dict, new: dict) -> dict:
     shut |= new["shut"] if isinstance(new.get("shut"), dict) else {}
     gone = new["gone"] if isinstance(new.get("gone"), dict) else {}
     # También la que nunca llegó aquí: los demás podrían estar leyéndola.
-    here |= {*[k for k in gone if k not in here][: max(0, GONE - len(book.get("gone", {})))]}
+    had = book.get("gone", {})
+    here |= {*had, *[k for k in gone if k not in here and k not in had][: max(0, GONE - len(had))]}
     return {"shut": shut, "gone": {k: v for k, v in gone.items() if k in here}, "wiped": new.get("wiped")}
 
 

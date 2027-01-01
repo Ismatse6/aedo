@@ -298,6 +298,10 @@ async function apply(print: string, came: Carried, has: Facts | undefined, live:
   const marked = new Set(docs.flatMap((x) => (x.marks ?? []).map((m) => m.id)));
   const more = (came.marks ?? []).flatMap((m) => (marked.has(m.id) || gone(m) ? [] : (placeIn(m, d.parts!) ?? [])));
   for (const x of docs) if (x.marks?.some(gone) || (x === d && more.length)) change(x, { marks: [...(x.marks ?? []).filter((m) => !gone(m)), ...(x === d ? more : [])] });
+  // What was taken away there, for whoever brings it back from a copy to know that it had been.
+  const still = new Set([...[...mine, ...(came.notes ?? [])].filter((n) => edited(n) > (taken[n.id] ?? -1)), ...[...docs.flatMap((x) => x.marks ?? []), ...(came.marks ?? [])].filter((m) => !gone(m))].map((x) => x.id));
+  const lost = Object.entries(came.gone ?? {}).filter(([k, at]) => !still.has(k) && at > (d.gone?.[k] ?? -1));
+  if (lost.length) change(d, { gone: { ...d.gone, ...Object.fromEntries(lost) } });
   // Each note where it is in the copy that has it.
   const partsOf = (n: string) => docs.find((x) => x.id === mine.find((m) => m.id === n)?.doc)?.parts ?? d.parts!;
   const theirs = came.notes?.map((n) => ({ ...n, place: n.place && placeIn(n.place, partsOf(n.id)) }));
