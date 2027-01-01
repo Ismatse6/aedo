@@ -51,7 +51,7 @@ const stopped = (signal: AbortSignal) => {
 
 export interface Packed {
   file: Blob;
-  /** The books whose printed pages are only on a server that does not answer. */
+  /** The books that lack something: as a rule their printed pages, which are only on a server that does not answer. */
   without: string[];
   /** Those of which there is nothing to keep: as a rule, still to be read, and with their file no longer where it was. */
   left: string[];
@@ -64,12 +64,17 @@ export async function pack(signal: AbortSignal, step: Step): Promise<Packed> {
   const zip = new ZipWriter();
   const docs: Kept[] = [];
   const [without, left]: string[][] = [[], []];
-  const all = (await allDocs()).map((d) => d.id);
-  for (const [i, id] of all.entries()) {
+  const all = (await allDocs()).map((d) => [d.id, d.title]);
+  for (const [i, [id, title]] of all.entries()) {
     stopped(signal);
     step(i, all.length);
     // As it is now: it may have been read, or deleted, since this began.
-    const { meta: d, content, file, cover, texts, casts } = await whole(id);
+    const was = await whole(id).catch((e) => void console.error(e));
+    if (!was) {
+      left.push(title);
+      continue;
+    }
+    const { meta: d, content, file, cover, texts, casts, hurt } = was;
     if (!d) continue;
     let original = file && { data: new Uint8Array(file.data), mime: file.mime };
     if (!content && d.waiting?.path) {
@@ -86,8 +91,8 @@ export async function pack(signal: AbortSignal, step: Step): Promise<Packed> {
       const b = d.shared && (await borrow(d, signal).catch(() => undefined));
       stopped(signal);
       if (b) original = { data: new Uint8Array(await b.arrayBuffer()), mime: 'application/pdf' };
-      else without.push(d.title);
     }
+    if (hurt || (!original && d.hasOriginal && content)) without.push(d.title);
     const { saved: _, share: _s, shareMine: _m, told: _t, came: _c, waiting: _w, ...meta } = d;
     docs.push({ ...meta, ...(!content && { waiting: {} }), ...(isPrivate(d) && { private: true }) });
     if (content) await zip.add(`books/${d.id}.json`, json(content.chapters), true);
@@ -194,7 +199,7 @@ function card(d: Kept): DocMeta | null {
     ...(stop && { stop: { ...stop, ...(d.stop!.old === true && { old: true }) } }),
     ...(thing(tongue) && text(tongue.to, 20) && { tongue: { to: tongue.to, on: tongue.on === true, ...(voice(tongue.voice) && { voice: voice(tongue.voice) }) } }),
     ...(there && { shared: { server: shared.server, id: shared.id, ...(shared.private === true && { private: true }), ...(text(shared.twin, 80) && { twin: shared.twin }) } }),
-    ...((d.hidden === true || (d.private === true && !there)) && { hidden: true }),
+    ...((d.hidden === true || (d.private === true && !(there && shared.private === true))) && { hidden: true }),
     ...(d.waiting && { waiting: {} }),
   };
 }
@@ -276,7 +281,7 @@ export async function open(file: Blob): Promise<Opened> {
   let zip: ZipReader;
   try {
     zip = await ZipReader.open(file);
-    index = parse<Index>(await zip.read('aedo.json', MUCH));
+    index = parse<Index>(await zip.read('aedo.json', CARDS));
   } catch {
     throw new BackupError('bad');
   }
@@ -291,26 +296,40 @@ export interface Brought {
   notes: number;
   /** Books that were damaged in the file. */
   lost: number;
+  /** Those that came back without something that was damaged. */
+  part: number;
 }
 
-/** Nobody has written so much in a book, in bytes. */
-const MUCH = 3e8;
+/** Nobody has written so much in a book, in bytes, nor has so many of them. Once read it takes many times more of the memory. */
+const MUCH = 1e8;
+const CARDS = 5e7;
 const IMAGES = ['jpeg', 'jpg', 'png', 'webp', 'gif', 'avif'];
 
 /** Nothing of what is here is deleted or repeated: a book that is already here only gets what it lacks. */
 export async function restore(b: Opened, withSettings: boolean, signal: AbortSignal, step: Step): Promise<Brought> {
   await prepare(signal);
   stopped(signal);
-  const out: Brought = { added: 0, joined: 0, notes: 0, lost: 0 };
+  const out: Brought = { added: 0, joined: 0, notes: 0, lost: 0, part: 0 };
   const names = new Map(b.zip.names().map((n) => [n.replace(/\.\w+$/, ''), n]));
-  const part = async (kind: string, id: string) => b.zip.read(names.get(`${kind}/${id}`) ?? '', kind === 'originals' ? undefined : MUCH).catch(() => undefined);
+  /** The book of this turn lacks something that was in the file. */
+  let hurt = false;
+  const bad = () => void (hurt = true);
+  const part = async (kind: string, id: string) => b.zip.read(names.get(`${kind}/${id}`) ?? '', kind === 'originals' ? undefined : MUCH).catch(bad);
+  const more = async <T,>(kind: string, id: string) => {
+    try {
+      return parse<T>((await part(kind, id)) ?? undefined);
+    } catch {
+      bad();
+    }
+  };
   try {
     if (withSettings) useSettings(b.settings);
     for (const [i, raw] of b.docs.entries()) {
       stopped(signal);
       step(i, b.docs.length);
+      hurt = false;
       try {
-        const chapters = raw.waiting ? undefined : chaptersOf(parse<unknown>(await part('books', raw.id)));
+        const chapters = raw.waiting ? undefined : chaptersOf(await more('books', raw.id));
         // Of one that is still to be read, nobody knows yet what there is in it.
         const d = chapters ? inside(raw, chapters) : { ...raw, position: { chapter: 0, segment: 0 }, progress: 0, marks: undefined, last: undefined, spot: undefined, stop: undefined };
         const original = await part('originals', d.id);
@@ -340,7 +359,15 @@ export async function restore(b: Opened, withSettings: boolean, signal: AbortSig
           library.set((l) => ({ docs: [...l.docs.filter((x) => x.id !== id), meta] }));
           if (old) out.joined++;
           else out.added++;
+        } else if (d.waiting && old.waiting?.why === 'gone') {
+          // Its file was no longer on this device.
+          await putFile(id, file!);
+          await join(id, d);
+          await update(id, () => ({ waiting: {} }));
+          out.joined++;
         } else {
+          // What can no longer be read here is in the copy.
+          if (same && String(parts) === String(old.parts) && !(await getContent(id).catch(() => undefined))) await addDoc(library.get().docs.find((x) => x.id === id) ?? old, { id, chapters: chapters! });
           await join(id, d, same ? move : undefined);
           stopped(signal);
           if (picture && !(await getCover(id))) await putCover(id, picture);
@@ -352,7 +379,7 @@ export async function restore(b: Opened, withSettings: boolean, signal: AbortSig
           out.joined++;
         }
         // What was said of another version of the text has no place in this one.
-        if (!old || old.waiting || (same && String(parts) === String(old.parts))) await extras(id, parse<Translated[]>(await part('translations', d.id)), parse<Cast[]>(await part('characters', d.id)));
+        if (!old || old.waiting || (same && String(parts) === String(old.parts))) await extras(id, await more<Translated[]>('translations', d.id), await more<Cast[]>('characters', d.id));
         const c = old && !same ? await getContent(id) : undefined;
         const put = (x: Note) => {
           const n = x.place && !fits(x.place, parts) ? { ...x, place: undefined } : x;
@@ -361,6 +388,7 @@ export async function restore(b: Opened, withSettings: boolean, signal: AbortSig
           return c && there.place && !fits(there.place, c.chapters.map((y) => y.blocks.length)) ? { ...there, place: undefined } : there;
         };
         out.notes += await jot(id, b.notes.filter((n) => n.doc === d.id).map(put));
+        if (hurt) out.part++;
       } catch (e) {
         if (['QuotaExceededError', 'AbortError'].includes((e as Error).name)) throw e;
         console.error(e);
@@ -370,7 +398,7 @@ export async function restore(b: Opened, withSettings: boolean, signal: AbortSig
     step(b.docs.length, b.docs.length);
   } finally {
     // What came before it was stopped stays.
-    if (out.added) {
+    if (out.added || out.joined) {
       keepSafe();
       void enrich();
       void import('./waiting').then((m) => m.read());

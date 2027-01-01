@@ -55,7 +55,7 @@ test('una biblioteca vuelve entera a un dispositivo vacío', async () => {
   const o = await open(b);
   expect([o.docs.length, o.notes.length]).toEqual([2, 1]);
   for (const n of o.zip.names()) expect(new TextDecoder().decode(await o.zip.read(n))).not.toContain('SECRETO');
-  expect(await restore(o, true, never, nothing)).toEqual({ added: 2, joined: 0, notes: 1, lost: 0 });
+  expect(await restore(o, true, never, nothing)).toEqual({ added: 2, joined: 0, notes: 1, lost: 0, part: 0 });
   const d = library.get().docs.find((x) => x.id === 'a')!;
   expect(d).toMatchObject({ title: 'La Ilíada', progress: 0.4, position: { segment: 12 }, tags: ['clásicos'], hasOriginal: true });
   // The server it was on is not linked here.
@@ -93,7 +93,7 @@ test('reconoce el mismo libro añadido en otro dispositivo, y sigue por el punto
   const { file: b } = await pack(never, nothing);
   await empty();
   await put(meta('z', { progress: 0.1, position: { chapter: 0, segment: 2 }, stop: { chapter: 0, block: 2, from: 0, at: 50 } }), content('z'));
-  expect(await back(b)).toEqual({ added: 0, joined: 1, notes: 1, lost: 0 });
+  expect(await back(b)).toEqual({ added: 0, joined: 1, notes: 1, lost: 0, part: 0 });
   const [d] = library.get().docs;
   expect([d.id, d.position.segment, d.progress]).toEqual(['z', 15, 0.5]);
   expect(notes.get().list[0].doc).toBe('z');
@@ -185,7 +185,7 @@ test('dos copias del mismo texto en el archivo son un solo libro, con sus dos no
   await jot(note({ id: 'n1', place: { chapter: 0, block: 2, from: 0, last: 2, to: 5 } }), note({ id: 'n2', doc: 'b', place: { chapter: 0, block: 4, from: 0, last: 4, to: 5 } }));
   const { file } = await pack(never, nothing);
   await empty();
-  expect(await back(file)).toEqual({ added: 1, joined: 1, notes: 2, lost: 0 });
+  expect(await back(file)).toEqual({ added: 1, joined: 1, notes: 2, lost: 0, part: 0 });
   expect(library.get().docs[0].parts).toEqual([30]);
   expect(notes.get().list.map((n) => [n.doc, n.place!.block])).toEqual([['a', 2], ['a', 4]]);
 });
@@ -324,4 +324,72 @@ test('lo que se borró en otra copia del mismo libro también vuelve con otra fe
   await back(file);
   expect(notes.get().list[0].edited).toBeGreaterThan(90);
   expect(library.get().docs.flatMap((d) => d.marks ?? []).map((m) => [m.id === 'm', m.block])).toEqual([[false, 3]]);
+});
+
+test('lo que ya no se puede leer aquí no impide guardar lo demás', async () => {
+  const pdf = new Blob(['%PDF'], { type: 'application/pdf' });
+  await put(meta('a', { title: 'Sin texto' }));
+  await put(meta('b', { title: 'Sin páginas', kind: 'pdf', hasOriginal: true }), content('b', 'Otra cosa'), pdf);
+  await put(meta('c'), content('c', 'Entero'));
+  const get = IDBObjectStore.prototype.get;
+  const bad = vi.spyOn(IDBObjectStore.prototype, 'get').mockImplementation(function (this: IDBObjectStore, k) {
+    if (`${this.name}:${String(k)}` === 'content:a' || `${this.name}:${String(k)}` === 'files:b') throw new DOMException('no se puede leer', 'DataError');
+    return get.call(this, k);
+  });
+  const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const { file, left, without } = await pack(never, nothing);
+  bad.mockRestore();
+  quiet.mockRestore();
+  expect([left, without]).toEqual([['Sin texto'], ['Sin páginas']]);
+  await empty();
+  expect(await back(file)).toMatchObject({ added: 2, lost: 0, part: 0 });
+});
+
+test('dice qué libros vuelven sin algo que estaba dañado', async () => {
+  await put(meta('a'));
+  await putTexts('a', 'en', [[0, 0, 'Sing, goddess']]);
+  const { file } = await pack(never, nothing);
+  await empty();
+  const b = new Uint8Array(await file.arrayBuffer());
+  const at = new TextDecoder('latin1').decode(b).indexOf('translations/a.json') + 'translations/a.json'.length;
+  b[at + 5] ^= 0xff;
+  expect(await back(new Blob([b]))).toMatchObject({ added: 1, lost: 0, part: 1 });
+  expect((await getContent('a'))!.chapters[0].blocks).toHaveLength(30);
+});
+
+test('el que esperaba a leerse y se quedó sin su archivo lo recibe de la copia', async () => {
+  const epub = new Blob(['PK'], { type: 'application/epub+zip' });
+  await put(meta('a', { kind: 'epub', file: 'a.epub|2', waiting: {}, hidden: true }), undefined, epub);
+  await deleteContent('a');
+  const { file } = await pack(never, nothing);
+  await empty();
+  await put(meta('a', { kind: 'epub', file: 'a.epub|2', waiting: { path: '/no/está.epub', why: 'gone' } }));
+  await deleteContent('a');
+  expect(await back(file)).toMatchObject({ joined: 1, lost: 0 });
+  expect((await getFile('a'))!.data.byteLength).toBe(2);
+  expect(library.get().docs[0].waiting!.path).toBeUndefined();
+  // And what was not shown to anyone is still not shown.
+  expect(library.get().docs[0].hidden).toBe(true);
+});
+
+test('el que iba a ser privado en otro servidor sigue sin enseñarse', async () => {
+  settings.set({ servers: [{ id: 's', name: 'Torre', kind: 'aedo', url: 'http://torre', token: 'x', addedAt: 1 }] as never });
+  await put(meta('a', { shared: { server: 's', id: 'x' }, share: 'otro', shareMine: true }));
+  const { file } = await pack(never, nothing);
+  const servers = settings.get().servers;
+  await empty();
+  settings.set({ servers });
+  await back(file);
+  expect(library.get().docs[0].hidden).toBe(true);
+});
+
+test('el texto que se estropeó aquí vuelve de la copia, y lo que se hizo después se queda', async () => {
+  const parts = [30];
+  await put(meta('a', { stop: { chapter: 0, block: 5, from: 0, at: 9 }, parts }));
+  const { file } = await pack(never, nothing);
+  await deleteContent('a');
+  await update('a', () => ({ favorite: true, stop: { chapter: 0, block: 7, from: 0, at: 90 } }));
+  expect(await back(file)).toMatchObject({ added: 0, joined: 1, lost: 0 });
+  expect((await getContent('a'))!.chapters[0].blocks).toHaveLength(30);
+  expect(library.get().docs[0]).toMatchObject({ favorite: true, stop: { block: 7 } });
 });

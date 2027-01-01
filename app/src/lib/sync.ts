@@ -255,7 +255,8 @@ export async function prepare(signal?: AbortSignal) {
   for (const { id } of library.get().docs.filter((d) => !d.waiting && (!d.print || !d.parts || (!d.stop && d.progress > 0.003)))) {
     if (signal?.aborted) return;
     const d = library.get().docs.find((x) => x.id === id);
-    const [own, c] = d ? [await getContent(id), await contentOf(d)] : [];
+    // One that cannot be read does not keep the others waiting.
+    const [own, c] = d ? await Promise.all([getContent(id), contentOf(d)]).catch(() => []) : [];
     if (!d || !own || !c) continue;
     const print = printOf(own);
     const stop = stopOf(d, c);

@@ -29,6 +29,7 @@ export function Backup() {
       if (!r) return;
       toast(t('backupBack', { n: r.added, m: r.notes }));
       if (r.lost) toast(t('backupLost', { n: r.lost }), 'error');
+      if (r.part) toast(t('backupPart', { n: r.part }), 'error');
     }, oops);
   };
   return (
