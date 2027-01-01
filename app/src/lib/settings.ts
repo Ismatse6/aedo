@@ -19,6 +19,10 @@ export interface Settings {
   width: 'narrow' | 'normal' | 'wide';
   justify: boolean;
   rate: number;
+  /** Where the voice goes on after a pause: at the same point, some seconds before, or from the beginning of the sentence or of the paragraph. */
+  onResume: 'exact' | 'back' | 'sentence' | 'block';
+  /** Those seconds, as they are heard. */
+  backSeconds: number;
   highlightWords: boolean;
   autoScroll: boolean;
   skipCitations: boolean;
@@ -62,6 +66,8 @@ export const DEFAULTS: Settings = {
   width: 'normal',
   justify: false,
   rate: 1,
+  onResume: 'back',
+  backSeconds: 5,
   highlightWords: true,
   autoScroll: true,
   skipCitations: true,

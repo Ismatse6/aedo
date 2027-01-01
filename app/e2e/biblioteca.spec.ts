@@ -264,3 +264,34 @@ test('cada ajuste está en su apartado, y los atajos solo salen con teclado', as
   expect(lyre!.width).toBeCloseTo(44, 0);
   expect(text!.x).toBeGreaterThanOrEqual(lyre!.x + lyre!.width + 10);
 });
+
+test('en la lista, el menú de un libro queda por encima de los siguientes', async ({ page }) => {
+  await page.goto('./');
+  for (const title of ['Uno', 'Dos', 'Tres', 'Cuatro', 'Cinco']) {
+    await page.goto('./#/');
+    await page.getByRole('button', { name: 'Añadir', exact: true }).first().click();
+    await page.getByRole('button', { name: 'Pegar texto' }).click();
+    await page.getByPlaceholder('Título (opcional)').fill(title);
+    await page.getByRole('textbox', { name: 'Pegar texto' }).fill('Una frase cualquiera para llenar el libro.');
+    await page.locator('dialog').getByRole('button', { name: 'Añadir', exact: true }).click();
+    await expect(page.locator('.sheet')).toBeVisible();
+  }
+  for (const layout of ['list', 'small', 'covers']) {
+    await page.evaluate((layout) => { const s = JSON.parse(localStorage.getItem('aedo.settings')!); localStorage.setItem('aedo.settings', JSON.stringify({ ...s, library: { ...s.library, layout } })); }, layout);
+    await page.goto('./#/');
+    await page.reload();
+    await page.getByRole('button', { name: 'Más opciones' }).first().click();
+    await page.locator('.menu').evaluate((m) => Promise.all(m.getAnimations().map((x) => x.finished)));
+    // Whatever is touched on the menu is the menu.
+    const covered = await page.locator('.menu').evaluate((m) => {
+      const r = m.getBoundingClientRect();
+      const out: string[] = [];
+      for (let x = r.left + 8; x < r.right - 8; x += 12) for (let y = r.top + 8; y < r.bottom - 8; y += 6) {
+        const e = document.elementFromPoint(x, y);
+        if (!m.contains(e)) out.push(`${e?.tagName}.${e?.className}`);
+      }
+      return [...new Set(out)];
+    });
+    expect(covered).toEqual([]);
+  }
+});

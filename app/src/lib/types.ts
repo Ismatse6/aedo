@@ -208,6 +208,8 @@ export interface DocMeta {
   voice?: VoiceRef;
   /** Where the reading is, when its sentences may change: in a translation, and with the voices of its characters. */
   spot?: Place;
+  /** Seconds of that sentence already heard, when the voice stopped in the middle of it. */
+  within?: number;
   /** Its translation: into what language, whether it is the one shown, and the voice chosen for it. */
   tongue?: { to: string; on: boolean; voice?: VoiceRef; /** All of it was asked for, and not only what is read. */ whole?: boolean; /** What to do if its model does not fit in the graphics card. */ how?: How };
   form?: DocForm;

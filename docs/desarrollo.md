@@ -13,6 +13,10 @@ La clave del audio guardado no incluye el servidor: el mismo narrador en otro or
 
 El servidor remata cada audio con un poco de silencio. Para que no se note al pasar de un trozo a otro, el siguiente espera en un segundo reproductor y arranca un instante antes de que acabe el primero (`hold`, `link` y `overlap` en `player.ts`), y más si el corte cae en mitad de una frase. La app mide lo que tarda el dispositivo en empezar a sonar y se adelanta eso mismo. En Safari hay un solo reproductor, porque solo se fía del que se ha tocado.
 
+## Al reanudar
+
+La pausa guarda cuántos segundos se habían oído de la frase (`paused` en `player.ts`, y `within` en la ficha para cuando se cierra la app). Al volver, `resumeHere` dice dónde seguir según el ajuste `onResume`, y si hay que retroceder más allá de la frase, `before` cuenta hacia atrás con lo que duran de verdad los audios guardados. Son segundos de escucha: a 2×, cinco segundos son diez de audio. Ir a otro sitio a mano borra la cuenta, y esa frase se oye desde el principio. Las voces propias del navegador no se pueden mover a un segundo, así que empiezan por la frase donde cae.
+
 ## La voz de reserva
 
 Sin servidor, o si deja de responder, `player.ts` pasa a una voz del dispositivo (`takeOver`) desde la misma frase. Al empezar cada párrafo pregunta si el servidor ha vuelto y le devuelve la lectura (`handBack`). En el navegador usa `speechSynthesis`; en Android, el motor de voz del sistema genera un WAV que suena como cualquier otra frase, y así sigue con la pantalla apagada (`device.ts`).

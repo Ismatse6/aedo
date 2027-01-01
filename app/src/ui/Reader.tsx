@@ -745,7 +745,7 @@ export function Reader({ id }: { id: string }) {
         <IconButton icon="type" label={t('appearance')} onClick={() => setLook(true)} />
         <MenuButton
           label={t('more')}
-          items={[...(narrow ? [{ label: t('findInDoc'), icon: 'search', run: find }] : []), { label: doc.marks?.length ? t('marksCount', { n: doc.marks.length }) : t('bookmarks'), icon: 'mark', run: () => setMarks(true) }, ...(doc.tongue ? [{ label: t('turnMenu'), icon: 'translate', run: () => setTongue(true) }] : []), ...docMenu(doc, t, () => setCard(true), () => setAudio(true), hasServer)].map((i) => (i.danger ? { ...i, run: () => { go('/'); i.run(); } } : i))}
+          items={[...(narrow ? [{ label: t('findInDoc'), icon: 'search', run: find }] : []), { label: doc.marks?.length ? t('marksCount', { n: doc.marks.length }) : t('bookmarks'), icon: 'mark', run: () => setMarks(true) }, ...(doc.tongue ? [{ label: t('turnMenu'), icon: 'translate', run: () => setTongue(true) }] : []), ...docMenu(entry ?? doc, t, () => setCard(true), () => setAudio(true), hasServer)].map((i) => (i.danger ? { ...i, run: () => { go('/'); i.run(); } } : i))}
         >
           <Icon name="more" />
         </MenuButton>

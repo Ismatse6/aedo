@@ -4,7 +4,7 @@ import { duration, t as tr, useT } from '../lib/i18n';
 import { library, removeDoc, toast } from '../lib/library';
 import { notes, notesOf } from '../lib/notes';
 import { exportMp3 } from '../lib/offline';
-import { CPS, openDoc, patchDoc, play, player, closeDoc } from '../lib/player';
+import { CPS, openDoc, patchDoc, play, player, closeDoc, restart } from '../lib/player';
 import { lastPage, paged, pagesOf } from '../lib/pages';
 import { settings, useSettings } from '../lib/settings';
 import { shelf, shelfServer } from '../lib/shared';
@@ -62,18 +62,13 @@ export function docMenu(d: DocMeta, t: typeof tr, details: () => void, audio: ()
     { label: t('details'), icon: 'info', run: details },
     { label: t(d.favorite ? 'unfavorite' : 'favorite'), icon: d.favorite ? 'starOn' : 'star', run: () => void toggleFavorite(d) },
     d.finishedAt || d.progress > 0
-      ? { label: t('markUnread'), icon: 'restart', run: () => void reset(d) }
+      ? { label: t('markUnread'), icon: 'restart', run: () => void restart(d.id) }
       : { label: t('markFinished'), icon: 'check', run: () => void patchDoc(d.id, { finishedAt: Date.now(), progress: 1 }) },
     ...(hasServer || d.saved ? [{ label: downloadLabel(d, t), icon: 'download', run: audio }, { label: t('exportAudio'), icon: 'music', run: () => void exportMp3(d.id) }] : []),
     ...shareItems(d, t),
     ...hideItems(d, t),
     last,
   ];
-}
-
-async function reset(d: DocMeta) {
-  if (player.get().doc?.id === d.id) closeDoc();
-  await patchDoc(d.id, { finishedAt: undefined, progress: 0, position: { chapter: 0, segment: 0 }, spot: undefined, last: undefined });
 }
 
 function Card({ doc }: { doc: DocMeta }) {
