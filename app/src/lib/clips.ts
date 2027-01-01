@@ -124,3 +124,5 @@ export async function clip(r: ClipRequest): Promise<AudioClip> {
 }
 
 export const isSaved = (doc: string, v: VoiceRef, text: string, pause: number, to?: string) => hasClip(clipKey(doc, v, text, pause, to)).catch(() => false);
+/** Seconds it lasts, if it has been made. */
+export const lasts = async (key: string) => (fresh.get(key) ?? (await getClip(key).catch(() => undefined)))?.duration;

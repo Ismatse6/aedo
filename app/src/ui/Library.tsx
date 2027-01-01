@@ -61,7 +61,7 @@ export function docMenu(d: DocMeta, t: typeof tr, details: () => void, audio: ()
     { label: n ? t('notesCount', { n }) : t('notes'), icon: 'note', run: () => showNotes(d.id) },
     { label: t('details'), icon: 'info', run: details },
     { label: t(d.favorite ? 'unfavorite' : 'favorite'), icon: d.favorite ? 'starOn' : 'star', run: () => void toggleFavorite(d) },
-    d.finishedAt || d.progress > 0
+    d.finishedAt || d.progress > 0 || d.within
       ? { label: t('markUnread'), icon: 'restart', run: () => void restart(d.id) }
       : { label: t('markFinished'), icon: 'check', run: () => void patchDoc(d.id, { finishedAt: Date.now(), progress: 1 }) },
     ...(hasServer || d.saved ? [{ label: downloadLabel(d, t), icon: 'download', run: audio }, { label: t('exportAudio'), icon: 'music', run: () => void exportMp3(d.id) }] : []),

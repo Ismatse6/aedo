@@ -142,3 +142,58 @@ test('volver al principio deja el libro abierto en su primera frase', async ({ p
   await expect(page.locator('.s.on')).toContainText('Uno es');
   await expect(page.getByRole('button', { name: 'Escuchar', exact: true })).toBeVisible();
 });
+
+test('pausar antes de que suene no pierde el punto', async ({ page }) => {
+  await book(page);
+  await prefer(page, { onResume: 'exact' });
+  await page.reload();
+  await hear(page, 1, 2000);
+  await page.waitForTimeout(300);
+  await page.reload();
+  await expect(page.locator('.s.on')).toContainText('Dos es');
+  await page.evaluate(async () => {
+    const press = () => document.querySelector<HTMLElement>('[aria-label="Escuchar"], [aria-label="Pausar"]')!.click();
+    press();
+    await new Promise((r) => setTimeout(r));
+    press();
+  });
+  await expect(page.getByRole('button', { name: 'Escuchar', exact: true })).toBeVisible();
+  await page.waitForTimeout(300);
+  await page.reload();
+  const [s, at] = await goOn(page);
+  expect(s).toContain('Dos es');
+  expect(at).toBeGreaterThan(1.5);
+});
+
+test('si la frase se salta, la siguiente empieza por el principio', async ({ page }) => {
+  await book(page);
+  await page.goto('./');
+  await page.getByRole('button', { name: 'Añadir', exact: true }).first().click();
+  await page.getByRole('button', { name: 'Pegar texto' }).click();
+  await page.getByRole('textbox', { name: 'Pegar texto' }).fill('Uno abre este texto con una frase cualquiera.\n\n(Dos es un paréntesis que ocupa el párrafo entero.)\n\nTres lo cierra con otra frase cualquiera.');
+  await page.locator('dialog').getByRole('button', { name: 'Añadir', exact: true }).click();
+  await expect(page.locator('.sheet')).toBeVisible();
+  await prefer(page, { onResume: 'exact', skipParens: false });
+  await page.reload();
+  await hear(page, 1, 2000);
+  await prefer(page, { skipParens: true });
+  await page.reload();
+  await expect(page.locator('.s.on')).toContainText('Dos es');
+  expect(await goOn(page)).toEqual([expect.stringContaining('Tres lo'), 0]);
+});
+
+test('sin el servidor no retrocede a lo que no está descargado', async ({ page }) => {
+  await book(page);
+  await prefer(page, { standIn: false });
+  await page.reload();
+  await hear(page, 2, 500);
+  await page.waitForTimeout(300);
+  await page.reload();
+  await expect(page.locator('.s.on')).toContainText('Tres abre');
+  // The sentence before it has never been heard.
+  await page.route(/\/api\//, (r) => r.abort());
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await page.waitForTimeout(500);
+  const [s] = await goOn(page);
+  expect(s).toContain('Tres abre');
+});
