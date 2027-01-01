@@ -1,17 +1,21 @@
 {
-  "version": "1.1.0",
+  "version": "1.2.0",
   "es": [
-    "Traduce un libro mientras lo lees, y escúchalo en otro idioma. El original sigue a un toque.",
-    "En las novelas en español, cada personaje puede hablar con su propia voz. Lo tienes en las máscaras, junto al botón de la voz.",
-    "Cuatro narradoras nuevas de España, con nombres griegos: Safo, Ánite, Erina y Corina. Clío se retira, y otros narradores cambian de nombre, pero no de voz.",
-    "En Ajustes, Tarjeta gráfica, ves qué ocupa la memoria y los trabajos en marcha. Antes de empezar uno, sabes si cabe y cuánto tardará.",
-    "Para todo esto, actualiza el servidor de casa con la orden aedo-server update. Después, quien lo administra instala Hermes o Iris en Ajustes, Motores de voz."
+    "Sigue en la tableta donde lo dejaste en el móvil. Actívalo en Ajustes, Sincronización: pasan tu posición, tus marcapáginas y tus notas. Los libros tienen que estar en los dos.",
+    "En Añadir, Buscar libros gratis encuentra clásicos de Project Gutenberg y los añade a tu biblioteca.",
+    "Al exportar un libro puedes elegir M4B: un solo archivo con capítulos y portada, para apps de audiolibros.",
+    "Guarda una copia de tus libros, notas y ajustes en un archivo, y recupérala cuando quieras. Está en Ajustes, Libros y descargas.",
+    "Al reanudar después de una pausa, la lectura retrocede 5 segundos. En Ajustes, Lectura, cambias los segundos o eliges otra forma de seguir.",
+    "Volver al principio ya no deja la pantalla en blanco, y el menú de los libros de arriba se ve entero.",
+    "Para sincronizar, actualiza el servidor de casa con la orden aedo-server update."
   ],
   "en": [
-    "Translate a book as you read it, and listen to it in another language. The original stays one tap away.",
-    "In novels in Spanish, each character can speak with a voice of their own. You will find it in the masks, next to the voice button.",
-    "Four new women narrators from Spain, with Greek names: Safo, Ánite, Erina and Corina. Clío retires, and other narrators change their name but not their voice.",
-    "In Settings, Graphics card, you see what takes the memory and the jobs under way. Before starting one, you know whether it fits and how long it will take.",
-    "For all this, update the server at home with the command aedo-server update. Then, whoever runs it installs Hermes or Iris in Settings, Voice engines."
+    "Pick up on your tablet where you left off on your phone. Turn it on in Settings, Syncing: your place, your bookmarks and your notes go across. The books have to be on both.",
+    "In Add, Find free books looks up classics on Project Gutenberg and adds them to your library.",
+    "When you export a book you can choose M4B: a single file with chapters and a cover, for audiobook apps.",
+    "Save a copy of your books, notes and settings in one file, and restore it whenever you want. It is in Settings, Books and downloads.",
+    "When you resume after a pause, the reading goes back 5 seconds. In Settings, Reading, you can change the seconds or choose another way to carry on.",
+    "Going back to the start no longer leaves a blank screen, and the menu of the books at the top shows in full.",
+    "To sync, update the server at home with the command aedo-server update."
   ]
 }
