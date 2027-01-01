@@ -1,16 +1,22 @@
-import { expect, test, type Browser, type Page, type TestInfo } from '@playwright/test';
-import { carry, fakeServer, linked, type Carry, type Fake } from './fake';
+import { expect, test, type Browser, type BrowserContext, type Page, type TestInfo } from '@playwright/test';
+import { carry, fakeServer, linked, tap, type Carry, type Fake } from './fake';
 
 // Two devices take turns in each of these, and a busy computer needs more than the usual half minute.
 test.describe.configure({ timeout: 60000 });
 
 const errors: string[] = [];
+const contexts: BrowserContext[] = [];
 test.beforeEach(() => void (errors.length = 0));
-test.afterEach(() => expect(errors).toEqual([]));
+test.afterEach(async () => {
+  // Left open, they all add up until the browser falls over.
+  for (const c of contexts.splice(0)) await c.close();
+  expect(errors).toEqual([]);
+});
 
 const story = Array.from({ length: 80 }, (_, i) => `En el día ${i + 1} salió al camino por la mañana y no volvió hasta que se hizo de noche.`).join('\n\n');
 async function device(browser: Browser, info: TestInfo, sync: Carry, seconds = 20): Promise<{ page: Page; fake: Fake }> {
   const context = await browser.newContext(info.project.use as object);
+  contexts.push(context);
   const page = await context.newPage();
   page.on('pageerror', (e) => errors.push(String(e)));
   const fake = await fakeServer(page, { sync, seconds });
@@ -38,25 +44,14 @@ const open = async (page: Page) => {
   await page.getByRole('link', { name: /El camino/ }).first().click();
   await expect(page.locator('.sheet')).toBeVisible();
 };
-const still = (page: Page) => page.evaluate(async () => {
-  let last = performance.now();
-  const moved = () => (last = performance.now());
-  addEventListener('scroll', moved, true);
-  while (performance.now() - last < 250) await new Promise((r) => setTimeout(r, 50));
-  removeEventListener('scroll', moved, true);
-});
-/** Taps a sentence. The page may still be gliding to the place that came from another device, and then to this one. */
-const tap = async (page: Page, n: number) => {
-  const one = page.locator('.s').nth(n);
-  await still(page);
-  await one.evaluate((e) => e.scrollIntoView({ block: 'center' }));
-  await still(page);
-  await one.click();
+/** Goes on from a sentence. */
+const go = async (page: Page, n: number) => {
+  await tap(page, n);
   await expect(page.locator('.s.on')).toContainText(`día ${n + 1} `);
 };
 /** Goes to a sentence without leaving it playing. */
 const goTo = async (page: Page, n: number) => {
-  await tap(page, n);
+  await go(page, n);
   await page.getByRole('button', { name: 'Pausar' }).click();
 };
 const at = (c: Carry) => (Object.values(c.books)[0]?.stop as { block?: number } | undefined)?.block;
@@ -230,7 +225,7 @@ test('lo terminado en otro dispositivo sigue terminado, y al volver a activarlo 
   await expect.poll(() => at(sync), { timeout: 10000 }).toBe(10);
   await open(a);
   await expect(a.locator('.s.on')).toContainText('día 11 ', { timeout: 10000 });
-  await tap(a, 79);
+  await go(a, 79);
   // The fake voice takes long: what is left of the last sentence is skipped.
   await a.getByRole('button', { name: 'Frase siguiente' }).click();
   const done = () => (Object.values(sync.books)[0].stop as { done?: number }).done;
@@ -268,6 +263,21 @@ test('no sale nada de aquí hasta que se activa, y un servidor anterior no lo of
   await page.goto('./#/settings');
   await expect(page.getByRole('link', { name: /Conexión y dispositivos/ })).toBeVisible();
   await expect(page.getByRole('link', { name: /Sincronización/ })).toHaveCount(0);
+});
+
+test('empieza en cuanto se activa y se apaga sin avisos, aunque el servidor lo diga por otro lado antes de contestar', async ({ browser }, info) => {
+  const sync = { ...carry(), slow: 1500 };
+  const { page } = await device(browser, info, sync);
+  await add(page);
+  await goTo(page, 12);
+  await page.waitForTimeout(2500);
+  await turnOn(page);
+  await expect(page.getByText(/^Al día/)).toBeVisible({ timeout: 10000 });
+  expect(Object.keys(sync.books)).toHaveLength(1);
+  const on = page.getByRole('switch', { name: 'Sincronizar este dispositivo' });
+  await on.click();
+  await expect(on).toHaveAttribute('aria-checked', 'false', { timeout: 10000 });
+  await expect(page.getByText(/ha dejado de sincronizarse/)).toHaveCount(0);
 });
 
 const jot = async (page: Page, n: number, text: string) => {

@@ -113,6 +113,8 @@ export const homeOf = (o: Partial<Home> = {}): Home => ({ use: 'family', chosen:
 /** One group of devices is enough here: the real rules are tested in the server. */
 export interface Carry {
   rev: number;
+  /** How long it takes to answer whoever turns it on or off, once it is done. */
+  slow?: number;
   on: { id: string; name: string }[];
   asks: { id: string; name: string }[];
   books: Record<string, { rev: number; from: string; stop?: { at: number; by: string }; marks: Record<string, { id: string; at: number }>; notes: Record<string, { id: string; at: number; edited: number; shown: number; open?: boolean }>; gone: Record<string, number> }>;
@@ -300,6 +302,7 @@ export async function fakeServer(page: Page, o: Partial<Fake> = {}, base = SERVE
           if (b.yes) c.on.push(d);
         }
       }
+      if (c.slow && q.method() === 'POST') await new Promise((res) => setTimeout(res, c.slow));
       const inside = mySync().state === 'on';
       const list = c.on.map((d) => ({ device: d.id, name: d.name, me: d.id === me }));
       return json(r, { ...mySync(), devices: inside ? list : [], groups: !inside && list.length ? [{ id: 'g1', devices: list }] : [] });
@@ -444,6 +447,22 @@ export async function fakeServer(page: Page, o: Partial<Fake> = {}, base = SERVE
 }
 
 /** Leaves the app linked to the fake server before it starts. */
+/** Until the page comes to rest. */
+const still = (page: Page) => page.evaluate(async () => {
+  let last = performance.now();
+  const moved = () => (last = performance.now());
+  addEventListener('scroll', moved, true);
+  while (performance.now() - last < 250) await new Promise((r) => setTimeout(r, 50));
+  removeEventListener('scroll', moved, true);
+});
+/** Taps a sentence. The page may still be gliding, and Safari takes a moment to know where each thing is after that. */
+export async function tap(page: Page, n: number) {
+  const one = page.locator('.s').nth(n);
+  await still(page);
+  await one.evaluate((e) => e.scrollIntoView({ block: 'center' }));
+  await still(page);
+  await one.click();
+}
 export async function linked(page: Page) {
   await page.addInitScript((url) => {
     const s = JSON.parse(localStorage.getItem('aedo.settings') ?? '{}');

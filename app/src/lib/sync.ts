@@ -60,22 +60,31 @@ export async function relinked(id: string) {
   await forgetAll(id);
 }
 
+/** It is being turned on or off here. The server may say so in another way before it answers, and that is not yet news. */
+let turning = false;
+async function turned<T>(f: () => Promise<T>): Promise<T> {
+  turning = true;
+  try {
+    return await f();
+  } finally {
+    turning = false;
+    await refreshServer();
+  }
+}
 /** `join`: the devices of the person, when it is not of a family and another one has to accept this. */
-export async function turnOn(s: ServerConfig, join?: string): Promise<SyncInfo> {
+export const turnOn = (s: ServerConfig, join?: string): Promise<SyncInfo> => turned(async () => {
   const r = await setSync(s, { on: true, join });
   // Whatever was told the last time it was on, nobody may have it any more.
   await forgetAll(s.id);
   await putSynced({ ...blank(s.id), once: true, ...(s.me && { who: { id: s.me.id, name: s.me.name } }) });
   flag(s.id, true);
-  await refreshServer();
   return r;
-}
-export async function turnOff(s: ServerConfig) {
+});
+export const turnOff = (s: ServerConfig) => turned(async () => {
   await setSync(s, { on: false });
   await forgetAll(s.id);
   flag(s.id, false);
-  await refreshServer();
-}
+});
 export const askSync = getSync;
 export async function accept(s: ServerConfig, device: string, yes: boolean) {
   await setSync(s, { device, yes });
@@ -512,6 +521,7 @@ const LISTENING = 30000;
 export function startSync() {
   let now = '';
   const look = () => {
+    if (turning) return;
     const s = activeServer(settings.get());
     const { id, state, info } = status.get();
     const mine = s && id === s.id && state === 'online' ? info?.sync : undefined;
