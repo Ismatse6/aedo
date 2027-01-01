@@ -17,6 +17,7 @@ import { Devices } from './Devices';
 import { Downloads } from './Download';
 import { Engines, mainEngine } from './Engines';
 import { UsePicker } from './Family';
+import { Backup } from './Backup';
 import { Icon, Lyre } from './icons';
 import { Command, IconButton, Segmented, Slider, Switch } from './kit';
 import { installPrompt } from './pwa';
@@ -226,6 +227,7 @@ function Storage() {
           <Slider label={t('cacheLimit')} text={bytes(s.audioLimitMb * 1e6)} min={100} max={5000} step={100} value={s.audioLimitMb} onChange={(audioLimitMb) => settings.set({ audioLimitMb })} />
         </div>
       </section>
+      <Backup />
     </>
   );
 }

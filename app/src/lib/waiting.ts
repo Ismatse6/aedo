@@ -97,7 +97,8 @@ async function one(d: DocMeta, scan: boolean) {
     );
     const { card, chapters } = digest(doc, kind, file);
     const now = find(id);
-    if (!now) return;
+    // A copy that was being restored may have brought its text already.
+    if (!now?.waiting) return;
     const own = new Set(now.own ?? []);
     const { waiting: _, ...rest } = now;
     // What the person or the catalogue has already put on the card stays.

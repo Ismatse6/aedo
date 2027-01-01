@@ -93,7 +93,7 @@ export const DEFAULTS: Settings = {
 const KEY = 'aedo.settings';
 
 /** Settings saved by an earlier version may lack some, or have a language that no longer exists. */
-function clean(s: Partial<Settings>): Settings {
+export function clean(s: Partial<Settings>): Settings {
   const looks = Array.isArray(s.looks) ? s.looks.filter((l) => l?.id && (l.light || l.dark)) : [];
   return { ...DEFAULTS, ...s, looks, library: { ...DEFAULTS.library, ...s.library }, uiLang: s.uiLang === 'es' ? 'es' : 'en' };
 }

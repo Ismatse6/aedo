@@ -272,7 +272,7 @@ En un servidor familiar eliges entre **Solo yo** y **La familia**, y la nota va 
 
 Escribir una nota nunca sube el libro. Si lo subes después, sus notas para la familia van con él. En un servidor anónimo no hay notas abiertas.
 
-Las demás solo están en tu dispositivo, salvo que [sincronices varios](#sincroniza-tus-dispositivos). Para guardar las de un libro, abre sus **Notas** y pulsa **Pasar a Word**.
+Las demás solo están en tu dispositivo, salvo que [sincronices varios](#sincroniza-tus-dispositivos). Para guardar las de un libro, abre sus **Notas** y pulsa **Pasar a Word**. Para guardarlas todas, haz una [copia de seguridad](#copia-de-seguridad).
 
 Si no aparece el interruptor, [actualiza el servidor](#actualizar-y-desinstalar).
 
@@ -293,6 +293,20 @@ Está desactivado hasta que lo enciendes, en cada dispositivo:
 **Para esto, las notas que solo lees tú también se guardan en el servidor, sin cifrar.** En Aedo nadie más las ve, pero quien pueda abrir los archivos de ese ordenador podría leerlas. Cuando el último dispositivo deja de sincronizarse o se desenlaza, se borran.
 
 En un servidor anónimo no hay sincronización.
+
+## Copia de seguridad
+
+Tus libros, tus notas y por dónde vas están en tu dispositivo. Si lo pierdes o lo cambias, se van con él, aunque uses un servidor. Para no perderlos, guarda una copia:
+
+1. Abre **Ajustes**, **Libros y descargas** y pulsa **Guardar una copia**. Es un solo archivo, que queda en tus descargas.
+2. Llévalo a otro sitio: otro ordenador, un disco o tu nube.
+3. Para recuperarla, también en otro dispositivo, pulsa **Recuperar una copia** en el mismo sitio y elige el archivo.
+
+La copia lleva los libros con su portada y el PDF original, las notas, los marcapáginas, las traducciones, los personajes y los ajustes. No lleva el audio descargado ni la conexión con tu servidor: en un dispositivo nuevo, [enlázalo](#enlaza-el-móvil) otra vez.
+
+Recuperarla no borra nada. De los libros que ya tienes solo se añade lo que les falte, y se sigue por el punto más reciente. Las notas que habías borrado después de hacer la copia vuelven. Las que los demás podían leer también, pero cerradas: si quieres, ábrelas otra vez.
+
+**El archivo no va cifrado.** Quien lo abra puede leer tus notas y tus libros, también los privados.
 
 ## Traducir un libro
 

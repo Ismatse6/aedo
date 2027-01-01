@@ -549,6 +549,12 @@ public class AedoPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void drop(PluginCall call) {
+        new File(getContext().getCacheDir(), "exportar.tmp").delete();
+        call.resolve();
+    }
+
+    @PluginMethod
     public void save(PluginCall call) {
         File f = new File(getContext().getCacheDir(), "exportar.tmp");
         String name = call.getString("name", "aedo.mp3").replaceAll("[\\\\/:*?\"<>|]", " ");
@@ -564,6 +570,10 @@ public class AedoPlugin extends Plugin {
                 if (u == null) throw new IOException("MediaStore");
                 try (InputStream in = new FileInputStream(f); OutputStream out = r.openOutputStream(u)) {
                     pump(in, out);
+                } catch (IOException e) {
+                    // What was left halfway would look like a good file.
+                    r.delete(u, null, null);
+                    throw e;
                 }
                 f.delete();
             } else {

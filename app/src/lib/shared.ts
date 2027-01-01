@@ -134,13 +134,18 @@ export function take(b: SharedBook): Promise<string> {
   return job;
 }
 
+/** Without keeping it here. */
+export async function borrow(d: DocMeta, signal?: AbortSignal): Promise<Blob> {
+  const s = settings.get().servers.find((x) => x.id === d.shared?.server);
+  if (!s) throw new ServerError('unreachable');
+  return getBookPart(s, d.shared!.id, 'original', signal);
+}
+
 /** The printed pages. Those of a book of the server stay there until they are asked for. */
 export async function originalOf(d: DocMeta, signal?: AbortSignal): Promise<ArrayBuffer> {
   const f = await getFile(d.id);
   if (f) return f.data;
-  const s = settings.get().servers.find((x) => x.id === d.shared?.server);
-  if (!s) throw new ServerError('unreachable');
-  const b = await getBookPart(s, d.shared!.id, 'original', signal);
+  const b = await borrow(d, signal);
   // Without room to keep it, at least it is seen.
   return putFile(d.id, b).catch(() => b.arrayBuffer());
 }

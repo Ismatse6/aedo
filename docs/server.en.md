@@ -272,7 +272,7 @@ On a family server you choose between **Only me** and **The family**, and the no
 
 Writing a note never uploads the book. If you upload it later, its notes for the family go with it. On an anonymous server there are no open notes.
 
-The others are only on your device, unless you [sync several](#sync-your-devices). To keep those of a book, open its **Notes** and press **Export to Word**.
+The others are only on your device, unless you [sync several](#sync-your-devices). To keep those of a book, open its **Notes** and press **Export to Word**. To keep them all, make a [backup](#backup).
 
 If you don't see the switch, [update the server](#update-and-uninstall).
 
@@ -293,6 +293,20 @@ It is off until you turn it on, on each device:
 **For this, the notes that only you read are also kept on the server, unencrypted.** Nobody else sees them in Aedo, but whoever can open the files of that computer could read them. When the last device stops syncing or is unlinked, they are deleted.
 
 There is no syncing on an anonymous server.
+
+## Backup
+
+Your books, your notes and where you are live on your device. If you lose it or change it, they go with it, even if you use a server. To keep them safe, save a copy:
+
+1. Open **Settings**, **Books and downloads** and press **Save a copy**. It is a single file, which goes to your downloads.
+2. Take it somewhere else: another computer, a disk or your cloud.
+3. To get it back, also on another device, press **Restore a copy** in the same place and choose the file.
+
+The copy has the books with their cover and the original PDF, the notes, the bookmarks, the translations, the characters and the settings. It leaves out downloaded audio and the link to your server: on a new device, [link it](#link-your-phone) again.
+
+Restoring it deletes nothing. Books you already have only get what they lack, and you go on from the latest place. Notes that you had deleted after making the copy come back. So do the ones others could read, but closed: open them again if you want to.
+
+**The file is not encrypted.** Whoever opens it can read your notes and your books, private ones included.
 
 ## Translate a book
 

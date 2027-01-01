@@ -47,6 +47,8 @@ You can also skip the server and start with your device's own voice. The [guide]
 - Finds the books already on your phone or in a folder, and you choose which to add.
 - Lets you put notes on a sentence, on a few words or on the whole book, and exports them to Word. Only you can see them, except those you let your household read.
 - Remembers where you were while you look at another part of the book, and lets you put as many bookmarks as you want.
+- Carries where you are, your bookmarks and your notes between your own devices, through your server, if you turn it on.
+- Saves your whole library in a single file, and brings it back on any device.
 - Tells you which page you are on, and how many there are.
 - Keeps books on your server for the whole household, each person with their own place. Any you like, only for you. You set how much space they can take.
 - Can be a family's server: each one says who they are and chooses whether to show what they read, their books or their notes. To begin with, nothing.

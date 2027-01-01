@@ -114,6 +114,8 @@ const latest = (...all: (Times | undefined)[]) => {
   return out;
 };
 const goneOf = (docs: DocMeta[]) => latest(...docs.map((d) => d.gone));
+/** What was deleted of a book, also if it was noted down in another copy of it. */
+export const goneHere = (id: string): Times => goneOf([...copies().values()].find((l) => l.some((d) => d.id === id)) ?? [find(id)].filter((d) => !!d));
 /** Where the person is, in any of them. */
 const ahead = (docs: DocMeta[]) => docs.reduce<DocMeta | undefined>((a, d) => (d.stop && (!a || later({ ...d.stop, progress: d.progress }, { ...a.stop!, progress: a.progress })) ? d : a), undefined);
 const notesIn = (docs: DocMeta[], list = notes.get().list) => list.filter((n) => docs.some((d) => d.id === n.doc));
@@ -249,10 +251,12 @@ async function notAhead() {
 }
 
 /** Documents from before this was noted down learn what text they are and when they were last read. */
-async function prepare() {
+export async function prepare(signal?: AbortSignal) {
   for (const { id } of library.get().docs.filter((d) => !d.waiting && (!d.print || !d.parts || (!d.stop && d.progress > 0.003)))) {
+    if (signal?.aborted) return;
     const d = library.get().docs.find((x) => x.id === id);
-    const [own, c] = d ? [await getContent(id), await contentOf(d)] : [];
+    // One that cannot be read does not keep the others waiting.
+    const [own, c] = d ? await Promise.all([getContent(id), contentOf(d)]).catch(() => []) : [];
     if (!d || !own || !c) continue;
     const print = printOf(own);
     const stop = stopOf(d, c);
