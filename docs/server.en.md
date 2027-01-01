@@ -169,6 +169,14 @@ If you add a scanned PDF or a photo of a page, your server recognises the text. 
 
 For the best result, photograph the page straight on, with good light and no shadows. Handwriting is not recognised well.
 
+## Free books
+
+In **Add**, **Find free books** looks for classics on [Project Gutenberg](https://www.gutenberg.org), by title or author and in the language you choose. Tap one and it is added to your library, without the legal text that each file carries.
+
+The Android app downloads them by itself. In a browser, your server brings them.
+
+They are in the public domain in the United States. In other countries, those of authors who died more recently may still be under copyright: check before you download them.
+
 ## If the server is off
 
 Aedo carries on with the voice of your phone or computer, from the same sentence, and goes back to your narrator when the server answers. You can choose that voice, or turn it off, in **Voice**, under **Backup voice**.
@@ -477,6 +485,7 @@ It also works the other way round: if you already have an OpenAI-compatible serv
 - The server keeps neither the text nor the audio of what you hear, except the books that someone has uploaded, the open notes, whatever each one shows to their family and whatever they sync between their devices. The audio of a download waits on the computer only until the phone collects it, and three days at most.
 - Each device has its own key, which doesn't travel over the network when it is used. You can revoke it whenever you want.
 - The backup voice is the one in your phone or browser. Some of those voices work over the internet: the sentence then goes to whoever offers them, such as Google. Aedo picks the ones that work offline first.
+- When you look for free books, what you write and the book you choose are sent to [Project Gutenberg](https://www.gutenberg.org/policy/privacy_policy.html). Only when you press **Search** or add one.
 - When you add a link, your server visits that page. When you import a theme, the app downloads it from the address you paste, almost always on GitHub.
 - When you install, your computer downloads the programs and the voices from GitHub, Hugging Face, PyPI, Astral and this website. After that, reading doesn't need the internet.
 - This website is hosted on Cloudflare. As on any website, the host sees the internet address of whoever visits. Aedo sets no cookies and doesn't count visits.

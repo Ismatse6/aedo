@@ -44,6 +44,7 @@ La [guía](docs/servidor.md) explica cómo escuchar fuera de casa y qué hacer s
 - Descarga el audio de un libro entero, de unos capítulos o de unas horas para escucharlo sin conexión, y lo exporta como audiolibro (M4B, con capítulos y portada) o en MP3.
 - Lee con la voz del dispositivo mientras no hay servidor, y sigue con ella si el servidor se apaga.
 - Distingue libros de otros documentos y completa autor, año y género. La biblioteca se filtra por todo eso y por etiquetas y favoritos, y eliges cómo se agrupa y se ve.
+- Encuentra clásicos gratis en Project Gutenberg y los añade a tu biblioteca.
 - Busca los libros que ya tienes en el móvil o en una carpeta, y tú eliges cuáles añadir.
 - Deja poner notas en una frase, en unas palabras o en el libro entero, y las pasa a Word. Solo las ves tú, salvo las que dejes leer en casa.
 - Recuerda dónde estabas mientras miras otra parte del libro, y te deja poner todos los marcapáginas que quieras.

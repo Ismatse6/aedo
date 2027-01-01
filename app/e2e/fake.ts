@@ -26,6 +26,9 @@ export function wav(seconds: number): Buffer {
 export interface Fake {
   spoken: { text: string; voice: string; lang: string; priority: number }[];
   seconds: number;
+  /** What it brings when the link is that of a file, and the links it has been asked for. */
+  file: object | null;
+  links: string[];
   /** A real recording for every sentence, instead of silence. */
   sound: Buffer | null;
   fail: number;
@@ -137,7 +140,7 @@ export interface Shelf {
 
 /** A voice server that lives inside the test. */
 export async function fakeServer(page: Page, o: Partial<Fake> = {}, base = SERVER): Promise<Fake> {
-  const f: Fake = { spoken: [], sound: null, seconds: 0.4, fail: 0, mute: '', delay: 0, resting: false, pages: [], reader: null, batch: true, orders: {}, bundle: 5, shelf: null, home: null, sync: null, open: false, down: false, stranger: false, arrivals: [], update: null, turns: null, cast: null, novels: {}, chores: {}, turned: 3, turnDelay: 0, turnAhead: Infinity, turnError: null, card: null, plans: {}, doing: 'working', left: null, heard: [], addresses: [], devices: [{ id: 'd1', name: 'Este', created: 1766600000, seen: 1766600000, me: true }], ...o };
+  const f: Fake = { spoken: [], file: null, links: [], sound: null, seconds: 0.4, fail: 0, mute: '', delay: 0, resting: false, pages: [], reader: null, batch: true, orders: {}, bundle: 5, shelf: null, home: null, sync: null, open: false, down: false, stranger: false, arrivals: [], update: null, turns: null, cast: null, novels: {}, chores: {}, turned: 3, turnDelay: 0, turnAhead: Infinity, turnError: null, card: null, plans: {}, doing: 'working', left: null, heard: [], addresses: [], devices: [{ id: 'd1', name: 'Este', created: 1766600000, seen: 1766600000, me: true }], ...o };
   const me = randomUUID();
   const mySync = () => {
     const s = f.sync!;
@@ -224,6 +227,8 @@ export async function fakeServer(page: Page, o: Partial<Fake> = {}, base = SERVE
       f.devices = f.devices.filter((d) => !path.endsWith(d.id));
       return json(r, { ok: true });
     }
+    if (path === '/api/extract') f.links.push(q.postDataJSON().url);
+    if (path === '/api/extract' && f.file) return json(r, f.file);
     if (path === '/api/extract') return json(r, { url: 'https://ejemplo.com/a', html: '<html lang="es"><head><title>El faro</title></head><body><nav>Menú que no se lee</nav><article><h1>El faro</h1>' + '<p>El faro de la isla llevaba apagado muchos años cuando llegó la nueva farera con su maleta.</p>'.repeat(8) + '</article></body></html>' });
     if (path.startsWith('/api/batch/') && f.batch) {
       const [, , , name, from] = path.split('/');

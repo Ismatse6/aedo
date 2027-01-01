@@ -171,14 +171,22 @@ export async function importFiles(files: File[], share = shareTo()): Promise<Doc
 
 export const importText = (text: string, title: string) => store(parseText(text, title.trim()), 'text', undefined, undefined, shareTo());
 
+const unpack = (b64: string) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+/** One that has been brought from somewhere else. `name`: of the file. `title`: if it has none inside. `source`: its page there. */
+export async function importEpub(b64: string, name: string, title: string, source: string, signal: AbortSignal, share?: Going): Promise<DocMeta> {
+  const file = new File([unpack(b64)], name, { type: 'application/epub+zip' });
+  const { kind, doc } = await parseFile(file, () => signal.throwIfAborted());
+  signal.throwIfAborted();
+  return store(doc.named ? { ...doc, title, named: undefined } : doc, kind, file, source, share);
+}
+
 export async function importLink(link: string): Promise<DocMeta> {
   const s = activeServer(settings.get());
   if (s?.kind !== 'aedo') throw new ParseError('needs-server');
   const url = /^https?:\/\//i.test(link.trim()) ? link.trim() : `https://${link.trim()}`;
   const r = (await extract(s, url)) as { url: string; html?: string; file?: string; name?: string; mime?: string };
   if (r.file) {
-    const bin = Uint8Array.from(atob(r.file), (c) => c.charCodeAt(0));
-    const file = new File([bin], r.name || 'document', { type: r.mime });
+    const file = new File([unpack(r.file)], r.name || 'document', { type: r.mime });
     const { kind, doc } = await parseFile(file);
     return store(doc, kind, file, r.url, shareTo());
   }

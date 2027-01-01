@@ -242,8 +242,8 @@ export const knowDevice = (s: ServerConfig, id: string) => call(s, `/api/devices
 export const setOwner = (s: ServerConfig, id: string, owner: boolean) => call(s, `/api/devices/${id}`, { body: { owner } });
 export const newPairing = async (s: ServerConfig) => (await (await call(s, '/api/pair/new', { method: 'POST' })).json()) as { code: string; link: string; svg: string; expires: number };
 
-export async function extract(s: ServerConfig, url: string): Promise<{ url: string; html: string }> {
-  return (await (await call(s, '/api/extract', { body: { url }, timeout: 30000 })).json()) as { url: string; html: string };
+export async function extract(s: ServerConfig, url: string, timeout = 30000): Promise<{ url: string; html: string }> {
+  return (await (await call(s, '/api/extract', { body: { url }, timeout })).json()) as { url: string; html: string };
 }
 
 // The books it keeps for everyone
