@@ -8,6 +8,7 @@ import { canScan } from '../lib/scan';
 import { ServerError } from '../lib/server';
 import { activeServer, useSettings } from '../lib/settings';
 import { AlsoShare } from './Shared';
+import { Gutenberg } from './Gutenberg';
 import { status } from '../lib/speech';
 import { useStore } from '../lib/store';
 import type { DocMeta } from '../lib/types';
@@ -17,7 +18,7 @@ import { go } from './router';
 
 export function Add({ onClose }: { onClose: () => void }) {
   const t = useT();
-  const [mode, setMode] = useState<'menu' | 'text' | 'link'>('menu');
+  const [mode, setMode] = useState<'menu' | 'text' | 'link' | 'free'>('menu');
   const [text, setText] = useState('');
   const [title, setTitle] = useState('');
   const [link, setLink] = useState('');
@@ -53,7 +54,7 @@ export function Add({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <Sheet title={t(mode === 'menu' ? 'addTitle' : mode === 'text' ? 'addText' : 'addLink')} onClose={onClose}>
+    <Sheet title={t(mode === 'menu' ? 'addTitle' : mode === 'text' ? 'addText' : mode === 'free' ? 'addFree' : 'addLink')} onClose={onClose}>
       {mode === 'menu' && (
         <div className="choices">
           <button className="choice" onClick={() => file.current!.click()}><Icon name="file" size={24} /><span><b>{t('addFile')}</b><small>{t('addFileHint')}</small></span></button>
@@ -61,6 +62,7 @@ export function Add({ onClose }: { onClose: () => void }) {
           {touch && scans && <button className="choice" onClick={() => camera.current!.click()}><Icon name="camera" size={24} /><span><b>{t('addPhoto')}</b><small>{t('addPhotoHint')}</small></span></button>}
           <button className="choice" onClick={() => setMode('text')}><Icon name="paste" size={24} /><span><b>{t('addText')}</b></span></button>
           <button className="choice" onClick={() => setMode('link')}><Icon name="link" size={24} /><span><b>{t('addLink')}</b></span></button>
+          <button className="choice" onClick={() => setMode('free')}><Icon name="globe" size={24} /><span><b>{t('addFree')}</b><small>{t('addFreeHint')}</small></span></button>
           <AlsoShare />
           <input
             ref={file}
@@ -73,6 +75,7 @@ export function Add({ onClose }: { onClose: () => void }) {
           <input ref={camera} type="file" hidden accept="image/*" capture="environment" onChange={(e) => void take(e.target.files)} />
         </div>
       )}
+      {mode === 'free' && <Gutenberg onClose={onClose} />}
       {mode === 'text' && (
         <form style={{ display: 'grid', gap: 12 }} onSubmit={(e) => { e.preventDefault(); void run(() => importText(text, title)); }}>
           <input className="field" placeholder={t('titleOptional')} aria-label={t('titleOptional')} value={title} onChange={(e) => setTitle(e.target.value)} />

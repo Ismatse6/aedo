@@ -169,6 +169,14 @@ Si añades un PDF escaneado o una foto de una página, tu servidor reconoce el t
 
 Para que salga bien, fotografía la página de frente, con buena luz y sin sombras. La letra manuscrita no se reconoce bien.
 
+## Libros gratis
+
+En **Añadir**, **Buscar libros gratis** encuentra clásicos en [Project Gutenberg](https://www.gutenberg.org), por título o autor y en el idioma que elijas. Toca uno y se añade a tu biblioteca, sin el texto legal que lleva cada archivo.
+
+La app de Android los descarga sola. En un navegador, los trae tu servidor.
+
+Son de dominio público en Estados Unidos. En España y en otros países, los de autores muertos hace menos tiempo pueden tener todavía derechos: compruébalo antes de descargarlos.
+
 ## Si el servidor está apagado
 
 Aedo sigue con la voz de tu móvil o de tu ordenador, desde la misma frase, y vuelve a tu narrador cuando el servidor responde. Puedes elegir esa voz, o quitarla, en **Voz**, en **Voz de reserva**.
@@ -477,6 +485,7 @@ Y al revés: si ya tienes un servidor compatible con OpenAI, como Kokoro-FastAPI
 - El servidor no guarda el texto ni el audio de lo que escuchas, salvo los libros que alguien haya subido, las notas abiertas, lo que cada uno enseñe a su familia y lo que sincronice entre sus dispositivos. El audio de una descarga espera en el ordenador solo hasta que el móvil lo recoge, y tres días como mucho.
 - Cada dispositivo tiene su propia clave, que no viaja por la red al usarla. Puedes anularla cuando quieras.
 - La voz de reserva es la de tu móvil o tu navegador. Algunas de esas voces funcionan por internet: la frase va entonces a quien las ofrece, como Google. Aedo elige antes las que funcionan sin conexión.
+- Cuando buscas libros gratis, lo que escribes y el libro que eliges se envían a [Project Gutenberg](https://www.gutenberg.org/policy/privacy_policy.html). Solo al pulsar **Buscar** o al añadir uno.
 - Cuando añades un enlace, tu servidor visita esa página. Cuando importas un tema, la app lo descarga de la dirección que pegues, casi siempre de GitHub.
 - Al instalar, tu ordenador descarga los programas y las voces de GitHub, Hugging Face, PyPI, Astral y esta web. Después, leer no necesita internet.
 - Esta web está alojada en Cloudflare. Como en cualquier web, quien la aloja ve la dirección de internet de quien la visita. Aedo no pone cookies ni cuenta visitas.

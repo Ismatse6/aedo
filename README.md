@@ -44,6 +44,7 @@ You can also skip the server and start with your device's own voice. The [guide]
 - Downloads the audio of a whole book, some chapters or a few hours, to listen without a connection, and exports it as an audiobook (M4B, with chapters and cover) or as MP3.
 - Reads with the device's own voice while there is no server, and carries on with it if the server goes off.
 - Tells books from other documents and fills in author, year and genre. The library filters by all of them, and by tags and favourites, and you choose how it is grouped and how it looks.
+- Finds free classics on Project Gutenberg and adds them to your library.
 - Finds the books already on your phone or in a folder, and you choose which to add.
 - Lets you put notes on a sentence, on a few words or on the whole book, and exports them to Word. Only you can see them, except those you let your household read.
 - Remembers where you were while you look at another part of the book, and lets you put as many bookmarks as you want.
