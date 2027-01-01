@@ -12,6 +12,11 @@ test('cada proyecto que va dentro de la app tiene su aviso', () => {
   expect(inside.filter((p) => !all.some((n) => `${n.name} ${n.version}` === p))).toEqual([]);
   for (const n of all) expect(n.text.length, n.name).toBeGreaterThan(200);
   expect(all.find((n) => n.name === 'pdfjs-dist')!.text).toMatch(/standard_fonts\/LICENSE_FOXIT[\s\S]*wasm\/LICENSE_OPENJPEG/);
+  // If the encoder comes with another version, its notice has to say so.
+  const aac = read('../node_modules/@mediabunny/aac-encoder/README.md');
+  const ffmpeg = all.find((n) => n.name.startsWith('FFmpeg'))!;
+  expect(ffmpeg.text).toContain('GNU LESSER GENERAL PUBLIC LICENSE');
+  expect(ffmpeg.text).toContain(/FFmpeg\/commit\/(\w{40})/.exec(aac)![1]);
 });
 
 test('Aedo lleva la misma licencia en todas partes', () => {

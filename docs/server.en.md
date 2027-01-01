@@ -347,6 +347,11 @@ Normally you listen with a connection: the server reads as you go. For a plane o
 
 Once it says **Downloaded**, neither the server nor the connection is needed. The audio takes around 30 MB per hour. How long it takes depends on the graphics card and the engine: on a laptop with an RTX 4060, Homero prepares about two hours of audio every hour. Get it done the night before.
 
+With the audio of the whole book downloaded, you can take it to another app. In the book's menu, choose **Export the audio** and the format:
+
+- **M4B**: an audiobook with its chapters and its cover, for Apple Books and other audiobook apps. It is prepared on your device and takes a few minutes.
+- **MP3**: any player opens it, and it is ready in a moment.
+
 If Aedo says that your server is an earlier version, [update it](#update-and-uninstall): older servers only prepare audio while the app is open.
 
 ## A computer with both Linux and Windows

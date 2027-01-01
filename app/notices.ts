@@ -47,6 +47,7 @@ export function notices(): Notice[] {
   const others: Notice[] = [
     ...found.values(),
     { name: 'AndroidX, Kotlin, Guava, JSpecify', license: 'Apache-2.0', text: read(here, 'licenses/apache-2.0.txt') },
+    { name: 'FFmpeg (libavcodec, libavutil)', version: 'n9.1-dev-2902-g60a2818f76d', license: 'LGPL-2.1-or-later', text: `${read(here, 'licenses/ffmpeg.txt')}\n\n---\n\n${read(folder('@mediabunny/aac-encoder', here), 'licenses/ffmpeg/COPYING.LGPLv2.1')}` },
     { name: 'qwentts.cpp, ggml', license: 'MIT', text: read(here, 'licenses/voz.txt') },
   ];
   return [

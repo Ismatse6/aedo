@@ -26,6 +26,8 @@ export function wav(seconds: number): Buffer {
 export interface Fake {
   spoken: { text: string; voice: string; lang: string; priority: number }[];
   seconds: number;
+  /** A real recording for every sentence, instead of silence. */
+  sound: Buffer | null;
   fail: number;
   /** Sentences with this text always fail. */
   mute: string;
@@ -135,7 +137,7 @@ export interface Shelf {
 
 /** A voice server that lives inside the test. */
 export async function fakeServer(page: Page, o: Partial<Fake> = {}, base = SERVER): Promise<Fake> {
-  const f: Fake = { spoken: [], seconds: 0.4, fail: 0, mute: '', delay: 0, resting: false, pages: [], reader: null, batch: true, orders: {}, bundle: 5, shelf: null, home: null, sync: null, open: false, down: false, stranger: false, arrivals: [], update: null, turns: null, cast: null, novels: {}, chores: {}, turned: 3, turnDelay: 0, turnAhead: Infinity, turnError: null, card: null, plans: {}, doing: 'working', left: null, heard: [], addresses: [], devices: [{ id: 'd1', name: 'Este', created: 1766600000, seen: 1766600000, me: true }], ...o };
+  const f: Fake = { spoken: [], sound: null, seconds: 0.4, fail: 0, mute: '', delay: 0, resting: false, pages: [], reader: null, batch: true, orders: {}, bundle: 5, shelf: null, home: null, sync: null, open: false, down: false, stranger: false, arrivals: [], update: null, turns: null, cast: null, novels: {}, chores: {}, turned: 3, turnDelay: 0, turnAhead: Infinity, turnError: null, card: null, plans: {}, doing: 'working', left: null, heard: [], addresses: [], devices: [{ id: 'd1', name: 'Este', created: 1766600000, seen: 1766600000, me: true }], ...o };
   const me = randomUUID();
   const mySync = () => {
     const s = f.sync!;
@@ -233,7 +235,7 @@ export async function fakeServer(page: Page, o: Partial<Fake> = {}, base = SERVE
       if (f.delay) await new Promise((x) => setTimeout(x, f.delay));
       const some = o.lines.slice(Number(from), Number(from) + f.bundle);
       const next = Number(from) + some.length;
-      const clips = some.map(([, text, pause]) => (f.mute && text.includes(f.mute) ? Buffer.alloc(0) : wav(f.seconds + pause)));
+      const clips = some.map(([, text, pause]) => (f.mute && text.includes(f.mute) ? Buffer.alloc(0) : (f.sound ?? wav(f.seconds + pause))));
       const head = Buffer.from(JSON.stringify({ tag: o.tag, total: o.lines.length, ready: next, next, error: null, items: some.map(([key], i) => [key, clips[i].length, f.seconds]) }));
       const n = Buffer.alloc(4);
       n.writeUInt32BE(head.length);
@@ -439,7 +441,7 @@ export async function fakeServer(page: Page, o: Partial<Fake> = {}, base = SERVE
         return json(r, { detail: 'roto' }, 500);
       }
       f.spoken.push(q.postDataJSON());
-      return r.fulfill({ headers: cors, contentType: 'audio/wav', body: wav(f.seconds + (q.postDataJSON().pause ?? 0)) }).catch(() => {});
+      return r.fulfill({ headers: cors, contentType: f.sound ? 'audio/mpeg' : 'audio/wav', body: f.sound ?? wav(f.seconds + (q.postDataJSON().pause ?? 0)) }).catch(() => {});
     }
     return json(r, { detail: 'Not found' }, 404);
   });

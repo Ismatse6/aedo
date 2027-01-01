@@ -64,7 +64,7 @@ function precache(): Plugin {
         }
       };
       walk(dir);
-      const keep = files.filter((f) => !/^(?:sw\.js|index\.html|pdfjs\/)|\.map$|cyrillic|vietnamese/.test(f)).sort();
+      const keep = files.filter((f) => !/^(?:sw\.js|index\.html|pdfjs\/|assets\/m4b-)|\.map$|cyrillic|vietnamese/.test(f)).sort();
       const h = createHash('sha256');
       for (const f of [...keep, 'index.html']) h.update(f).update(readFileSync(join(dir, f)));
       const sw = readFileSync(join(dir, 'sw.js'), 'utf8');

@@ -1,0 +1,7 @@
+The AAC encoder of Aedo is that of FFmpeg, unmodified, compiled to WebAssembly by the package @mediabunny/aac-encoder. It is only used to export audiobooks (M4B).
+
+This software uses code of FFmpeg (https://ffmpeg.org), licensed under the LGPL v2.1 or later. Its source code is at:
+https://github.com/FFmpeg/FFmpeg/commit/60a2818f76dcd1fee3155b1791304af104a0fc1b
+
+To use a modified version, build it as the package explains and build Aedo again with it:
+https://github.com/Vanilagy/mediabunny/tree/main/packages/aac-encoder
