@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { getContent } from '../lib/db';
 import { useT, type T } from '../lib/i18n';
-import { library, toast } from '../lib/library';
+import { library, newId, toast } from '../lib/library';
 import { inFamily } from '../lib/family';
 import { dropNote, inOrder, newNote, notes, notesOf, notesServer, readAt, saveNote, syncNotes, theirs } from '../lib/notes';
 import { pageAt } from '../lib/pages';
@@ -65,20 +65,37 @@ export function Notes() {
 
 function Editor({ note }: { note: Note }) {
   const t = useT();
-  const old = useStore(notes, (s) => s.list.some((n) => n.id === note.id));
+  // Another device may change it, or take it away, while it is open here.
+  const now = useStore(notes, (s) => s.list.find((n) => n.id === note.id));
+  const [old] = useState(!!now);
+  const base = now ?? note;
   useStore(shelf, (s) => s.books);
   const d = useStore(library, (s) => s.docs.find((x) => x.id === note.doc));
   const family = useSettings(inFamily);
   const server = notesServer(d);
   // Writing a note never uploads a book: if the others cannot get to it, there is nothing to choose.
   const where = family && readAt(d);
-  const [text, setText] = useState(note.text);
-  const [shown, show] = useState(!!note.open);
+  // Only what the person does here. The rest is what the note says now.
+  const [draft, setDraft] = useState<string>();
+  const [pick, show] = useState<boolean>();
+  const began = useRef('');
+  const text = draft ?? base.text;
+  const shown = pick ?? !!base.open;
   const [name, setName] = useState(settings.get().noteName);
   // However it is closed, what is written stays written.
   const keep = () => {
     if (shown && !family && name.trim() !== settings.get().noteName) settings.set({ noteName: name.trim() });
-    void saveNote({ ...note, text, open: shown || undefined });
+    // Without a change, a note that was closed or deleted on another device stays that way.
+    if (draft === undefined && (pick === undefined || !now)) return;
+    // Both wrote at the same time: nothing that someone has written is lost.
+    if (draft !== undefined && now && now.text !== began.current && now.text !== text.trim()) void saveNote({ ...now, id: newId(), open: undefined });
+    void saveNote({ ...base, text, open: shown || undefined });
+    setDraft(undefined);
+    show(undefined);
+  };
+  const write = (v: string) => {
+    if (draft === undefined) began.current = base.text;
+    setDraft(v);
   };
   const close = () => {
     open.set({ note: null });
@@ -96,7 +113,7 @@ function Editor({ note }: { note: Note }) {
   return (
     <Sheet title={t(note.place ? 'note' : 'bookNote')} onClose={close} calm={old}>
       {note.quote && <blockquote className="cite">{note.quote}</blockquote>}
-      <textarea className="field jotted" rows={5} aria-label={t(note.place ? 'note' : 'bookNote')} placeholder={t(note.place ? 'noteText' : 'noteBookText')} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && (e.ctrlKey || e.metaKey) && close()} />
+      <textarea className="field jotted" rows={5} aria-label={t(note.place ? 'note' : 'bookNote')} placeholder={t(note.place ? 'noteText' : 'noteBookText')} value={text} onChange={(e) => write(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && (e.ctrlKey || e.metaKey) && close()} />
       {server && !family && <Switch label={t('noteShare')} hint={t('noteShareHint', { s: server.name })} checked={shown} onChange={show} />}
       {family && !where && d && !isPrivate(d) && <p className="hint">{t('noteOnlyMine', { s: family.name })}</p>}
       {family && where && (
@@ -108,7 +125,7 @@ function Editor({ note }: { note: Note }) {
       )}
       {server && !family && shown && <label className="label">{t('noteName')}<input className="field sign" value={name} maxLength={60} autoComplete="given-name" onChange={(e) => setName(e.target.value)} /></label>}
       <div className="row end">
-        {old && <button className="btn quiet danger" onClick={() => { open.set({ note: null }); void dropNote(note); goOn(); }}>{t('del')}</button>}
+        {now && <button className="btn quiet danger" onClick={() => { open.set({ note: null }); void dropNote(base); goOn(); }}>{t('del')}</button>}
         <button className="btn main" onClick={close}>{t('save')}</button>
       </div>
     </Sheet>

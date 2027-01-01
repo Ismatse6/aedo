@@ -218,12 +218,13 @@ class Family:
                 self.shown = {}
                 self._save()
 
-    def profile(self, p: str) -> dict | None:
-        """Lo que los demás ven de alguien, juntando todos sus dispositivos."""
+    def profile(self, p: str, fresh=lambda _, notes: notes) -> dict | None:
+        """Lo que los demás ven de alguien, juntando todos sus dispositivos. `fresh` quita las notas que ya ha cerrado."""
         with self.lock:
             if p not in self.people:
                 return None
-            mine = [self.shown[d] for d, x in self.who.items() if x == p and d in self.shown]
+            theirs = [d for d, x in self.who.items() if x == p and d in self.shown]
+            mine = [self.shown[d] for d in theirs]
             out = self._public(p)
             for k in out["shows"]:
                 seen: dict[tuple, dict] = {}
@@ -232,8 +233,10 @@ class Family:
                     seen[key] = {**seen.get(key, {}), **b}
                 out[k] = sorted(seen.values(), key=lambda b: -b.get("at", 0)) if k == "reading" else list(seen.values())
             apart: dict[str, list[dict]] = {}
-            for b in (b for s in mine for b in s.get("books", []) if b.get("notes")):
-                apart.setdefault(b["title"], []).extend(b["notes"])
+            for device in theirs:
+                for b in self.shown[device].get("books", []):
+                    if notes := fresh(device, b.get("notes", [])):
+                        apart.setdefault(b["title"], []).extend(notes)
             out["notes"] = [{"title": t, "notes": sorted(once(n), key=lambda n: n["at"])} for t, n in apart.items()]
             for b in out.get("books", []):
                 b.pop("notes", None)

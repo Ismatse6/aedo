@@ -154,6 +154,59 @@ test('las notas y los marcadores se juntan, y lo borrado no vuelve', async ({ br
   await expect(b.getByRole('button', { name: /Corregida/ })).toBeVisible({ timeout: 10000 });
 });
 
+test('una nota abierta aquí no deshace lo que se hace con ella en otro dispositivo', async ({ browser }, info) => {
+  const { a, b } = await pair(browser, info);
+  const field = (page: Page) => page.getByPlaceholder('Lo que quieras recordar');
+  await open(a);
+  await open(b);
+  await goTo(a, 3);
+  await a.getByRole('button', { name: 'Poner una nota en esta frase' }).click();
+  await field(a).fill('Primera');
+  await a.locator('dialog').getByRole('button', { name: 'Guardar' }).click();
+  await b.locator('.pin').first().click({ timeout: 10000 });
+  await a.locator('.pin').first().click();
+  await field(a).fill('Segunda');
+  await a.locator('dialog').getByRole('button', { name: 'Guardar' }).click();
+  await expect(field(b)).toHaveValue('Segunda', { timeout: 10000 });
+  await a.locator('.pin').first().click();
+  await a.locator('dialog').getByRole('button', { name: 'Eliminar' }).click();
+  await expect(b.locator('.pin')).toHaveCount(0, { timeout: 10000 });
+  // Closing it without having written anything does not bring it back.
+  await b.keyboard.press('Escape');
+  await b.waitForTimeout(3000);
+  await expect(b.locator('.pin')).toHaveCount(0);
+  await expect(a.locator('.pin')).toHaveCount(0);
+});
+
+test('lo terminado en otro dispositivo sigue terminado, y al volver a activarlo no falta nada', async ({ browser }, info) => {
+  const { sync, a, b } = await pair(browser, info);
+  await open(b);
+  await goTo(b, 10);
+  await expect.poll(() => at(sync), { timeout: 10000 }).toBe(10);
+  await open(a);
+  await expect(a.locator('.s.on')).toContainText('día 11 ', { timeout: 10000 });
+  const last = a.locator('.s').nth(79);
+  await last.click();
+  // The fake voice takes long: what is left of the last sentence is skipped.
+  await a.getByRole('button', { name: 'Frase siguiente' }).click();
+  const done = () => (Object.values(sync.books)[0].stop as { done?: number }).done;
+  await expect.poll(done, { timeout: 10000 }).toBeTruthy();
+  await expect(b.locator('.s.on')).toContainText('día 80 ', { timeout: 10000 });
+  await b.goto('./#/');
+  await b.waitForTimeout(3000);
+  expect(done()).toBeTruthy();
+  for (const page of [a, b]) {
+    await page.goto('./#/settings/sync');
+    await page.getByRole('switch', { name: 'Sincronizar este dispositivo' }).click();
+    await expect(page.getByRole('switch', { name: 'Sincronizar este dispositivo' })).toHaveAttribute('aria-checked', 'false');
+  }
+  // The last one out takes everything with it.
+  sync.books = {};
+  sync.rev = 0;
+  await turnOn(a);
+  await expect.poll(() => Object.keys(sync.books).length, { timeout: 10000 }).toBe(1);
+});
+
 test('no sale nada de aquí hasta que se activa, y un servidor anterior no lo ofrece', async ({ browser, page }, info) => {
   const sync = carry();
   const { page: phone, fake } = await device(browser, info, sync);

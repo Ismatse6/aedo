@@ -1,12 +1,12 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 import { hash } from './clips';
-import { deleteNotes, getContent, getSynced, putNotes, putSynced, type Synced } from './db';
+import { changeNotes, getContent, getSynced, putSynced, type Synced } from './db';
 import { update } from './enrich';
 import { t } from './i18n';
 import { library, newId, toast } from './library';
 import { notes, syncNotes } from './notes';
-import { arrive, far, player, seatAt, stopOf } from './player';
+import { arrive, far, flush, player, seatAt, stopOf } from './player';
 import { getSync, setSync, swapBooks, ServerError, type Carried, type SyncInfo } from './server';
 import { activeServer, settings } from './settings';
 import { skew } from './sign';
@@ -20,7 +20,7 @@ import type { DocContent, DocMeta, Mark, Note, ServerConfig } from './types';
  * server. The books are not: each device has its own copy, and it is the same one when its text is. It is turned on
  * in each device, because from then on the notes that only they read are also on the server.
  */
-export const syncing = new Store<{ busy: boolean; /** The last time that everything was in its place. */ at: number; problem: boolean }>({ busy: false, at: 0, problem: false });
+export const syncing = new Store<{ busy: boolean; /** The last time that everything was in its place. */ at: number; problem: boolean; /** Books with more notes or bookmarks than what fits there. */ over: string[] }>({ busy: false, at: 0, problem: false, over: [] });
 
 /** The server in use, when what is read here is carried through it. */
 export const syncServer = (): ServerConfig | null => {
@@ -31,15 +31,25 @@ export const syncServer = (): ServerConfig | null => {
 
 const flag = (id: string, sync: boolean) => settings.set((x) => ({ servers: x.servers.map((y) => (y.id === id ? { ...y, sync } : y)) }));
 
+const blank = (id: string): Synced => ({ id, group: '', since: 0, at: 0, has: {} });
+async function forgetAll(id: string) {
+  turn++;
+  seen = '';
+  await putSynced(blank(id));
+}
+
 /** `join`: the devices of the person, when it is not of a family and another one has to accept this. */
 export async function turnOn(s: ServerConfig, join?: string): Promise<SyncInfo> {
   const r = await setSync(s, { on: true, join });
+  // Whatever was told the last time it was on, nobody may have it any more.
+  await forgetAll(s.id);
   flag(s.id, true);
   await refreshServer();
   return r;
 }
 export async function turnOff(s: ServerConfig) {
   await setSync(s, { on: false });
+  await forgetAll(s.id);
   flag(s.id, false);
   await refreshServer();
 }
@@ -96,7 +106,6 @@ export function packed(d: DocMeta, mine: Note[], has?: Facts): Carried {
 /** My notes of a book with those of another device. `seen`: until when that other one knew of mine. */
 export function blend(doc: string, mine: Note[], r: Pick<Carried, 'notes' | 'gone'>, gone: Record<string, number>, seen: number): { put: Note[]; drop: Note[] } {
   const put: Note[] = [];
-  const drop = mine.filter((n) => (r.gone?.[n.id] ?? -1) >= edited(n));
   for (const n of r.notes ?? []) {
     const old = mine.find((x) => x.id === n.id);
     if (old ? edited(n) <= edited(old) : (gone[n.id] ?? -1) >= edited(n)) continue;
@@ -104,7 +113,9 @@ export function blend(doc: string, mine: Note[], r: Pick<Carried, 'notes' | 'gon
     // Written on two devices that did not know of each other: nothing that someone has written is lost.
     if (old && edited(old) > seen && old.text !== n.text) put.push({ ...old, id: newId(), edited: undefined, open: undefined });
   }
-  return { put, drop };
+  // One that was taken away and came back has both things said of it.
+  const back = new Set(put.map((n) => n.id));
+  return { put, drop: mine.filter((n) => !back.has(n.id) && (r.gone?.[n.id] ?? -1) >= edited(n)) };
 }
 
 /** The one of my documents that goes with each text: the last one that was opened, if it is there twice. */
@@ -131,47 +142,72 @@ async function prepare() {
   }
 }
 
-/** Another device went on with this book. */
-async function move(d: DocMeta, s: NonNullable<Carried['stop']>) {
-  const { by, progress, page: _, done, ...stop } = s;
-  const open = player.get().doc?.id === d.id;
-  const c = open ? player.get().content : await contentOf(d);
-  const seat = c && seatAt(d, c, stop);
-  if (!seat) return;
-  // What is being heard here is the last thing read, and it is not taken away from whoever is listening.
-  if (open && player.get().playing) return arrive(stop, by ?? '');
-  const was = d.stop && d.progress > 0.003 && c && far(d, c, d.stop, stop) ? { by: by ?? '', back: d.stop } : undefined;
-  await update(d.id, (x) => ({
-    ...seat, stop, within: undefined, last: done ? undefined : { ...stop, at: stop.at }, finishedAt: done || undefined, progress: done ? 1 : (seat.progress ?? progress),
-    openedAt: Math.max(x.openedAt ?? 0, stop.at), ...(!open && { came: was }),
-  }));
-  if (open && !done) arrive(stop, by ?? '');
-}
+const find = (id: string) => library.get().docs.find((d) => d.id === id);
 
-async function apply(d: DocMeta, r: Carried, seen: number) {
-  if (r.stop && (!d.stop || later(r.stop, { ...d.stop, progress: d.progress }))) await move(d, r.stop);
-  const has = new Set((d.marks ?? []).map((m) => m.id));
-  const gone = (m: Mark) => Math.max(r.gone?.[m.id] ?? -1, library.get().docs.find((x) => x.id === d.id)?.gone?.[m.id] ?? -1) >= m.at;
-  const more = (r.marks ?? []).filter((m) => !has.has(m.id) && !gone(m));
-  if (more.length || (d.marks ?? []).some(gone)) await update(d.id, (x) => ({ marks: [...(x.marks ?? []).filter((m) => !gone(m)), ...more] }));
-  const mine = ofDoc(d.id);
-  // One that is already in another document of mine with the same text stays there.
-  const taken = new Set(notes.get().list.filter((n) => n.doc !== d.id).map((n) => n.id));
-  const { put, drop } = blend(d.id, mine, { ...r, notes: r.notes?.filter((n) => !taken.has(n.id)) }, d.gone ?? {}, seen);
-  if (!put.length && !drop.length) return;
-  const out = new Set([...put, ...drop].map((n) => n.id));
-  notes.set((s) => ({ list: [...s.list.filter((n) => !out.has(n.id)), ...put] }));
-  await Promise.all([putNotes(put), deleteNotes(drop.map((n) => n.id))]);
+/**
+ * What came of a book from the other devices. `has`: what the server knows of it. Returns what it knows now, unless there
+ * is something here that it has yet to be told.
+ */
+async function apply(id: string, r: Carried, seen: number, has?: Facts): Promise<Facts | undefined> {
+  const first = find(id);
+  if (!first) return;
+  const read = r.stop ? await contentOf(first) : undefined;
+  if (player.get().doc?.id === id) flush();
+  // From here on everything is changed in one go: whatever the person does comes before or after, and never in between.
+  const d = find(id);
+  if (!d) return;
+  const clean = String(factsOf(d, ofDoc(id))) === String(has);
+  const now = player.get();
+  const open = now.doc?.id === id;
+  const c = (open ? now.content : null) ?? read;
+  const change: Partial<DocMeta> = {};
+  let go: (() => void) | undefined;
+  if (r.stop && c && (!d.stop || later(r.stop, { ...d.stop, progress: d.progress }))) {
+    const { by = '', progress, page: _, done, ...stop } = r.stop;
+    const seat = seatAt(d, c, stop);
+    if (seat && open) go = () => arrive(id, stop, by);
+    // What is being heard here is the last thing read, and it is not taken away from whoever is listening.
+    if (seat && !(open && now.playing)) {
+      // If it goes on moving before it is opened here, the way back is still to where this one was.
+      const back = d.came?.back ?? d.stop;
+      Object.assign(change, seat, {
+        stop, within: undefined, last: done ? undefined : { ...stop }, finishedAt: done || undefined, progress: done ? 1 : (seat.progress ?? progress),
+        openedAt: Math.max(d.openedAt ?? 0, stop.at), came: !open && back && d.progress > 0.003 && far(d, c, back, stop) ? { by, back } : undefined,
+      });
+    }
+  }
+  const marks = d.marks ?? [];
+  const gone = (m: Mark) => Math.max(r.gone?.[m.id] ?? -1, d.gone?.[m.id] ?? -1) >= m.at;
+  const more = (r.marks ?? []).filter((m) => !marks.some((x) => x.id === m.id) && !gone(m));
+  if (more.length || marks.some(gone)) change.marks = [...marks.filter((m) => !gone(m)), ...more];
+  // A note that is already in another document of mine with the same text stays there.
+  const taken = new Set(notes.get().list.filter((n) => n.doc !== id).map((n) => n.id));
+  const { put, drop } = blend(id, ofDoc(id), { ...r, notes: r.notes?.filter((n) => !taken.has(n.id)) }, d.gone ?? {}, seen);
+  const saving: Promise<unknown>[] = [];
+  if (Object.keys(change).length) saving.push(update(id, () => change));
+  if (put.length || drop.length) {
+    const out = new Set([...put, ...drop].map((n) => n.id));
+    notes.set((s) => ({ list: [...s.list.filter((n) => !out.has(n.id)), ...put] }));
+    saving.push(changeNotes(put, drop.map((n) => n.id)));
+  }
+  const after = factsOf(find(id)!, ofDoc(id));
+  go?.();
+  await Promise.all(saving);
   // The others stop reading from here what was closed there.
-  if (d.told) void syncNotes(d.id, true);
+  if (d.told && (put.length || drop.length)) void syncNotes(id, true);
+  return clean && put.every((n) => r.notes?.some((x) => x.id === n.id)) ? after : undefined;
 }
 
 // When
 
+/** At once: books, and how much they take. The server takes ten megabytes, and each letter may be three. */
 const MANY = 40;
+const WEIGHT = 3e6;
 let again = false;
 /** What the server had from the others the last time. */
 let seen = '';
+/** Changes when it is turned on or off: what was on its way no longer counts. */
+let turn = 0;
 
 export async function run(): Promise<void> {
   clearTimeout(timer);
@@ -181,50 +217,73 @@ export async function run(): Promise<void> {
   if (syncing.get().busy) return void (again = true);
   syncing.set({ busy: true });
   const rev = `${s.id} ${status.get().info!.sync!.rev}`;
+  const mine = turn;
   try {
     await prepare();
-    let st: Synced = (await getSynced(s.id)) ?? { id: s.id, group: '', since: 0, at: 0, has: {} };
-    const here = chosen();
-    const live = new Set([...here.values()].map((d) => d.id));
+    let st: Synced = (await getSynced(s.id)) ?? blank(s.id);
+    const live = new Set([...chosen().values()].map((d) => d.id));
     st.has = Object.fromEntries(Object.entries(st.has).filter(([id]) => live.has(id)));
-    const facts = (id: string) => factsOf(library.get().docs.find((d) => d.id === id)!, ofDoc(id));
-    const differs = (id: string) => String(facts(id)) !== String(st.has[id]);
-    let todo = [...here.values()].map((d) => d.id).filter(differs);
+    const facts = (id: string) => factsOf(find(id)!, ofDoc(id));
+    let todo = [...live].filter((id) => find(id) && String(facts(id)) !== String(st.has[id]));
+    let over = new Set<string>();
     for (let more = rev !== seen; more || todo.length; ) {
       const by = Math.round(skew(s.token!));
-      const batch = todo.slice(0, MANY).flatMap((id) => library.get().docs.find((d) => d.id === id && d.print) ?? []);
-      const sent = new Map(batch.map((d) => [d.id, facts(d.id)]));
+      const sent = new Map<string, Facts>();
+      const books: Record<string, Carried> = {};
+      const want: string[] = [];
+      let weight = 0;
+      let used = 0;
+      for (const id of todo) {
+        const d = find(id);
+        if (d?.print) {
+          const x = timed(packed(d, ofDoc(id), st.has[id]), by);
+          const size = JSON.stringify(x).length;
+          if (sent.size && (sent.size >= MANY || weight + size > WEIGHT)) break;
+          weight += size;
+          sent.set(id, facts(id));
+          if (Object.keys(x).length) books[d.print] = x;
+          if (!st.has[id]) want.push(d.print);
+        }
+        used++;
+      }
       const started = Date.now();
-      const r = await swapBooks(s, {
-        group: st.group,
-        since: st.since,
-        want: batch.filter((d) => !st.has[d.id]).map((d) => d.print!),
-        books: Object.fromEntries(batch.map((d) => [d.print!, timed(packed(d, ofDoc(d.id), st.has[d.id]), by)] as const).filter(([, x]) => Object.keys(x).length)),
-      });
-      if (syncServer()?.id !== s.id) return;
+      let r: Awaited<ReturnType<typeof swapBooks>>;
+      try {
+        r = await swapBooks(s, { group: st.group, since: st.since, want, books });
+      } catch (e) {
+        if (!(e instanceof ServerError) || e.status !== 413 || sent.size !== 1) throw e;
+        // This one alone does not fit. The rest goes on.
+        over.add([...sent.keys()][0]);
+        todo = todo.slice(used);
+        continue;
+      }
+      if (syncServer()?.id !== s.id || turn !== mine) return;
       if (st.group && r.group !== st.group) {
         // Another group knows nothing of what was told to the one before.
-        st = { ...st, group: r.group, since: 0, at: 0, has: {} };
+        st = { ...blank(s.id), group: r.group };
         todo = [...live];
+        over = new Set();
         more = true;
         continue;
       }
-      for (const [id, f] of sent) st.has[id] = f;
+      // What did not fit there is not there, and what it has of a book may come in the next turn.
       const now = chosen();
+      const [no, left] = [r.over, r.left].map((l) => new Set((l ?? []).flatMap((print) => now.get(print)?.id ?? [])));
+      for (const id of no) over.add(id);
+      for (const [id, f] of sent) if (!no.has(id) && !left.has(id)) st.has[id] = f;
       for (const [print, x] of Object.entries(r.books)) {
         const d = now.get(print);
-        if (!d) continue;
-        const clean = !differs(d.id);
-        await apply(d, timed(x, -by), st.at);
-        if (clean && library.get().docs.some((y) => y.id === d.id)) st.has[d.id] = facts(d.id);
+        const f = d && (await apply(d.id, timed(x, -by), st.at, st.has[d.id]));
+        if (f) st.has[d.id] = f;
       }
+      if (turn !== mine) return;
       st = { ...st, group: r.group, since: r.rev, at: r.more ? st.at : started };
       await putSynced(st);
-      todo = todo.slice(MANY);
+      todo = [...todo.slice(used), ...[...left].filter((id) => sent.has(id))];
       more = r.more;
     }
     seen = rev;
-    syncing.set({ at: Date.now(), problem: false });
+    syncing.set({ at: Date.now(), problem: false, over: [...over].flatMap((id) => find(id)?.title ?? []) });
   } catch (e) {
     // It goes the next time that the server is seen.
     if (!(e instanceof ServerError)) console.error(e);

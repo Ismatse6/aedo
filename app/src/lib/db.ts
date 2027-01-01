@@ -82,6 +82,11 @@ export async function putNotes(list: Note[]) {
   const tx = (await open()).transaction('notes', 'readwrite');
   await Promise.all([...list.map((n) => tx.store.put(n)), tx.done]);
 }
+/** Some go in and others out, or nothing changes. */
+export async function changeNotes(put: Note[], drop: string[]) {
+  const tx = (await open()).transaction('notes', 'readwrite');
+  await Promise.all([...drop.map((id) => tx.store.delete(id)), ...put.map((n) => tx.store.put(n)), tx.done]);
+}
 export async function deleteNotes(ids: string[]) {
   const tx = (await open()).transaction('notes', 'readwrite');
   await Promise.all([...ids.map((id) => tx.store.delete(id)), tx.done]);

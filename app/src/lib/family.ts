@@ -2,6 +2,7 @@ import { library, toast } from './library';
 import { addPerson, changePerson, choosePerson, confirmDevice, dropPerson, getFamily, sendShown, ServerError, setAdmin, setUse } from './server';
 import { activeServer, settings } from './settings';
 import { notes, slip } from './notes';
+import { skew } from './sign';
 import { bookOf, shelf, visible } from './shared';
 import { refreshServer, status } from './speech';
 import { Store } from './store';
@@ -95,11 +96,11 @@ export async function expel(s: ServerConfig, id: string, gone: () => void) {
 const HOUR = 3600000;
 const RECENT = 60 * 24 * HOUR;
 
-export function shownBy(docs: DocMeta[], show: ServerConfig['show'] = {}, now = Date.now(), written: Note[] = []): { reading?: ShownBook[]; books?: ShownBook[] } {
+export function shownBy(docs: DocMeta[], show: ServerConfig['show'] = {}, now = Date.now(), written: Note[] = [], by = 0): { reading?: ShownBook[]; books?: ShownBook[] } {
   const card = (d: DocMeta): ShownBook => ({ title: d.title, author: d.author, book: bookOf(d)?.id });
   const mine = docs.filter(visible);
   // Those of a book of the server go with it.
-  const said = (d: DocMeta) => (bookOf(d) ? [] : written.filter((n) => n.open && n.doc === d.id).map(slip));
+  const said = (d: DocMeta) => (bookOf(d) ? [] : written.filter((n) => n.open && n.doc === d.id).map((n) => slip(n, by)));
   return {
     ...(show.reading && {
       reading: mine
@@ -127,7 +128,7 @@ async function send() {
   if (sending) return later(500);
   // Nor would it be known which ones are only mine. It comes back here when the list arrives.
   if (s.library && (shelf.get().server !== s.id || shelf.get().state !== 'ready')) return;
-  const what = shownBy(library.get().docs, s.show, Date.now(), s.apart ? notes.get().list : []);
+  const what = shownBy(library.get().docs, s.show, Date.now(), s.apart ? notes.get().list : [], Math.round(skew(s.token!)));
   const text = JSON.stringify([s.me!.id, what]);
   if (sent.get(s.id) === text) return;
   sending = true;

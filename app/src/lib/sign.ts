@@ -20,7 +20,12 @@ const digestOf = (token: string) => {
 /** How far the clock of each server is from this one, in seconds. */
 const clocks = new Map<string, number>();
 export const setClock = (token: string, theirs: number) => void clocks.set(token, theirs - Date.now() / 1000);
-/** The same, in milliseconds. Zero unless it is too far to be understood. */
+/** It says its time with what it answers, between `from` and `to`. What the way takes is not a difference between clocks. */
+export function tune(token: string, theirs: number, from: number, to: number) {
+  const off = theirs - (from + to) / 2000;
+  if (Math.abs(off - (clocks.get(token) ?? 0)) > Math.max(1.5, (to - from) / 2000)) clocks.set(token, off);
+}
+/** The same, in milliseconds. Zero while it is not worth it. */
 export const skew = (token: string) => (clocks.get(token) ?? 0) * 1000;
 
 export interface Signed {

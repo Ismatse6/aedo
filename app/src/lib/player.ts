@@ -228,6 +228,7 @@ let saveTimer: ReturnType<typeof setTimeout> | undefined;
 async function savePosition(now = false) {
   clearTimeout(saveTimer);
   const write = () => {
+    saveTimer = undefined;
     const { doc, content, chapter, index, segments, ended, playing } = player.get();
     if (!doc || !content) return;
     const latest = library.get().docs.find((d) => d.id === doc.id);
@@ -242,6 +243,8 @@ async function savePosition(now = false) {
     // PDFs added before their pages were counted.
     if (!next.pages && content.chapters.some((c) => c.blocks.some((b) => b.lines))) next.pages = pagesOf(latest, content);
     if (ended) next.finishedAt = Date.now();
+    // Where another device finished it, it stays finished until it is read again.
+    else if (still && latest.finishedAt) next.progress = latest.progress;
     else if (next.progress < 0.98) delete next.finishedAt;
     library.set((l) => ({ docs: l.docs.map((d) => (d.id === next.id ? next : d)) }));
     void putDoc(next).catch(() => {});
@@ -249,6 +252,9 @@ async function savePosition(now = false) {
   if (now) write();
   else saveTimer = setTimeout(write, 600);
 }
+
+/** What is about to be noted down, now. */
+export const flush = () => void (saveTimer !== undefined && savePosition(true));
 
 /** Seconds of the current sentence that have been heard, at normal speed. */
 function elapsed(): number | undefined {
@@ -344,11 +350,11 @@ export function far(d: DocMeta, c: DocContent, a: Place, b: Place): boolean {
   return Math.abs(x - y) > PAGE;
 }
 
-/** Another device went on with the open document. It goes there, unless someone is listening to it here. */
-export function arrive(p: Place, by: string) {
+/** Another device went on with this document. If it is the open one it goes there, unless someone is listening to it here. */
+export function arrive(id: string, p: Place, by: string) {
   const { playing, chapter, segments, index, doc, content } = player.get();
   const s = segments[index];
-  if (!doc || !content || !s) return;
+  if (doc?.id !== id || !content || !s) return;
   const back = placed({ chapter, block: s.block, from: s.from });
   const gone = far(doc, content, back, p);
   if (playing) {

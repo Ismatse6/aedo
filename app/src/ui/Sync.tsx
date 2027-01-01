@@ -13,7 +13,7 @@ import { Sheet, Switch } from './kit';
 /** In Settings: carrying what is read from one device of the person to another. */
 export function Syncing({ s, info }: { s: ServerConfig; info: ServerInfo }) {
   const t = useT();
-  const { busy, at, problem } = useStore(syncing, (x) => x);
+  const { busy, at, problem, over } = useStore(syncing, (x) => x);
   const [now, setNow] = useState<SyncInfo | null>(null);
   const [asking, setAsking] = useState(false);
   const [working, setWorking] = useState(false);
@@ -24,6 +24,8 @@ export function Syncing({ s, info }: { s: ServerConfig; info: ServerInfo }) {
     return () => void (live = false);
   }, [s.id, state, info.changes]);
   const oops = (e: unknown) => toast(e instanceof ServerError && e.detail ? e.detail : t('p_unreachable'), 'error');
+  // Which ones there are may have changed since this was opened.
+  const ask = () => askSync(s).then(setNow, () => {}).then(() => setAsking(true));
   const set = async (join?: string) => {
     setAsking(false);
     setWorking(true);
@@ -36,7 +38,7 @@ export function Syncing({ s, info }: { s: ServerConfig; info: ServerInfo }) {
     <>
       <section className="set">
         <p className="hint">{t('syncHint', { s: s.name })}</p>
-        <Switch label={t('syncHere')} checked={state !== 'off'} onChange={(on) => !working && (on ? setAsking(true) : void turnOff(s).catch(oops))} />
+        <Switch label={t('syncHere')} checked={state !== 'off'} onChange={(on) => !working && (on ? void ask() : void turnOff(s).catch(oops))} />
         {state === 'waiting' && (
           <div className="card claim">
             <b>{t('syncWait')}</b>
@@ -48,6 +50,7 @@ export function Syncing({ s, info }: { s: ServerConfig; info: ServerInfo }) {
             {busy ? t('syncNow') : problem ? t('syncLate') : at ? t('syncAt', { h: new Date(at).toLocaleTimeString(uiLang(), { hour: 'numeric', minute: '2-digit' }) }) : ''}
           </p>
         )}
+        {state === 'on' && over.map((d) => <p key={d} className="err">{t('syncOver', { d })}</p>)}
       </section>
       {state === 'on' && !!now?.devices.length && (
         <section>

@@ -140,7 +140,7 @@ class Api:
         self.family.tidy({d.id for d in cfg.devices})
         self._settle()
         use = cfg.use if cfg.use in USES else "personal"
-        self.sync.tidy({d.id for d in cfg.devices}, use, self.family.who)
+        self.sync.tidy({d.id for d in cfg.devices}, use, dict(self.family.who), set(self.family.sure))
         return use
 
     def _settle(self) -> None:
@@ -318,6 +318,8 @@ class Api:
                 "paused": cfg.paused,
                 # Lo que hay que enseñar a `/api/changes` para esperar al siguiente cambio.
                 "changes": changes,
+                # La hora de aquí, que es la que vale para saber qué fue antes.
+                "now": time.time(),
                 # Con `hands`, quien diga ser el dueño de este dispositivo pasa a administrar el servidor.
                 # Quién lo usa, si este dispositivo es del administrador y si puede tocar lo que es de todos.
                 "use": use,
@@ -807,6 +809,9 @@ class Api:
         b = await self.body(req, MAX_NOTES)
         if b and not self.family.person(me):
             return fail(409, tr("Primero di quién eres.", "Say who you are first."))
+        for x in b["books"] if isinstance(b.get("books"), list) else []:
+            if isinstance(x, dict) and isinstance(x.get("notes"), list):
+                x["notes"] = self.sync.fresh(me, x["notes"])
         await run_in_threadpool(self.family.show, me, b)
         return Json({"ok": True})
 
@@ -846,10 +851,10 @@ class Api:
             return Json(done) if done else gone
         if not mine:
             return fail(409, tr("Primero di quién eres.", "Say who you are first."))
-        out = await run_in_threadpool(self.family.profile, p)
+        out = await run_in_threadpool(self.family.profile, p, self.sync.fresh)
         if not out:
             return gone
-        notes = await run_in_threadpool(self.shelf.notes_from, self.family.devices(p))
+        notes = await run_in_threadpool(self.shelf.notes_from, self.family.devices(p), self.sync.fresh)
         notes = sorted([*notes, *out["notes"]], key=lambda x: -x["notes"][-1]["at"])
         return Json({**out, "admin": admin, "notes": notes})
 
@@ -868,17 +873,13 @@ class Api:
 
     # Entre los dispositivos de uno
 
-    def _sure(self, device: str) -> bool | None:
-        who = self.family.person(device) if self.use() == "family" else None
-        return who["sure"] if who else None
-
     def _named(self, devices: list[str]) -> list[dict]:
         names = {d.id: d.name for d in self.store.read().devices}
         return [{"device": d, "name": names[d]} for d in devices if d in names]
 
     def _synced(self, me: str) -> dict:
         """Si este dispositivo comparte con otros lo que lee, y quién espera a que lo acepte."""
-        state = self.sync.state(me, self._sure(me))
+        state = self.sync.state(me)
         if state != "on":
             return {"state": state}
         return {"state": state, "rev": self.sync.rev(me), "asks": self._named(self.sync.peers(me)["asks"])}
@@ -893,7 +894,7 @@ class Api:
                 if use == "family" and not who:
                     return fail(409, tr("Primero di quién eres.", "Say who you are first."))
                 join = b.get("join") if isinstance(b.get("join"), str) else None
-                if not self.sync.on(me, who and who["id"], join):
+                if not self.sync.on(me, who and who["id"], join, bool(who and who["sure"])):
                     return fail(404, tr("No existe.", "Not found."))
             elif b.get("on") is False:
                 self.sync.off(me)
@@ -911,23 +912,28 @@ class Api:
 
     async def sync_books(self, req: Request) -> Response:
         me = self._owner(req)
-        if self.sync.state(me, self._sure(me)) != "on":
-            return fail(409, tr("La sincronización no está activada.", "Syncing is not on."))
+        off = fail(409, tr("La sincronización no está activada.", "Syncing is not on."))
+        if self.sync.state(me) != "on":
+            return off
         b = await self.body(req, MAX_NOTES)
+        if not isinstance(b.get("books"), dict):
+            # Lo que no cabe llega vacío: no se puede dar por guardado.
+            return fail(413, tr("Es demasiado para una sola vez.", "That is too much at once."))
+        # Mientras llegaba, este dispositivo puede haber pasado a otra persona.
+        self.use()
         group = self.sync.peers(me)["group"]
         # Un grupo nuevo no sabe nada de lo que contó el anterior.
         since = b.get("since") if b.get("group") == group else 0
-        try:
-            out = await run_in_threadpool(self.sync.swap, me, b.get("books"), b.get("want"), since)
-        except Full as e:
-            return fail(507, said(e))
+        out = await run_in_threadpool(self.sync.swap, me, group, b["books"], b.get("want"), since)
         if not out:
-            return fail(409, tr("La sincronización no está activada.", "Syncing is not on."))
-        mine = set(self.sync.peers(me)["devices"])
+            return off
         # Lo que ha dejado de enseñar se retira ya, aunque lo hubiera traído otro dispositivo que ahora está apagado.
+        reach = self.sync.reach(group)
         for name, ids in out.pop("shut").items():
-            await run_in_threadpool(self.shelf.hush, name, mine, ids)
-            await run_in_threadpool(self.family.hush, mine, ids)
+            await run_in_threadpool(self.shelf.hush, name, reach, ids)
+            await run_in_threadpool(self.family.hush, reach, ids)
+        if out.pop("full"):
+            return fail(507, tr("No queda sitio en el servidor.", "There is no room left on the server."))
         names = {d.id: d.name for d in self.store.read().devices}
         for x in out["books"].values():
             if "stop" in x:
@@ -1121,7 +1127,7 @@ class Api:
         linked = {d.id for d in self.store.read().devices}
         family = self.use() == "family"
         if mine is not None:
-            mine["notes"] = self.sync.fresh(me, req.path_params["book"], mine["notes"])
+            mine["notes"] = self.sync.fresh(me, mine["notes"])
 
         def sign(device: str) -> dict:
             p = self.family.person(device)
@@ -1130,7 +1136,7 @@ class Api:
         if not self._seen(req, req.path_params["book"]):
             return fail(404, tr("Este libro ya no está en el servidor.", "This book is no longer on the server."))
         book, signs = req.path_params["book"], sign if family else None
-        found = await run_in_threadpool(self.shelf.notes, book, me, linked, mine, signs, self.sync.kin)
+        found = await run_in_threadpool(self.shelf.notes, book, me, linked, mine, signs, self.sync.kin, self.sync.fresh)
         if found is None:
             return fail(404, tr("Este libro ya no está en el servidor.", "This book is no longer on the server."))
         if family and not self.family.person(me):

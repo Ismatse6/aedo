@@ -1,5 +1,5 @@
 import { uiLang } from './i18n';
-import { setClock, sign } from './sign';
+import { setClock, sign, tune } from './sign';
 import type { Chapter, Character, Claim, EngineInfo, How, LibraryView, LinkedDevice, Mark, Note, Person, Profile, Relative, ServerConfig, ServerInfo, SharedBook, ShownBook, Stop, TheirNote, Uploads, Use, Voice } from './types';
 
 export type ServerProblem = 'unreachable' | 'mixed' | 'auth' | 'code' | 'not-aedo' | 'old' | 'busy' | 'failed' | 'bad-link';
@@ -218,7 +218,14 @@ export async function pair(url: string, code: string | null): Promise<ServerConf
   }
 }
 
-export const getInfo = async (s: ServerConfig, signal?: AbortSignal) => (await (await call(s, '/api/info', { signal })).json()) as ServerInfo;
+export async function getInfo(s: ServerConfig, signal?: AbortSignal): Promise<ServerInfo> {
+  const from = Date.now();
+  const r = await call(s, '/api/info', { signal });
+  const to = Date.now();
+  const info = (await r.json()) as ServerInfo & { now?: number };
+  if (info.now && s.token) tune(s.token, info.now, from, to);
+  return info;
+}
 /** Answers as soon as something is no longer as `seen`, or after a while if nothing changes. */
 export const nextChange = async (s: ServerConfig, seen: string, signal: AbortSignal) => ((await (await call(s, `/api/changes?seen=${encodeURIComponent(seen)}`, { signal, timeout: 40000 })).json()) as { changes: string }).changes;
 /** The narrators, and apart the voices for characters, which older servers do not have. */
@@ -277,7 +284,10 @@ export interface SyncInfo {
 export const getSync = async (s: ServerConfig) => (await (await call(s, '/api/sync')).json()) as SyncInfo;
 export const setSync = async (s: ServerConfig, o: { on: boolean; join?: string } | { device: string; yes: boolean }) => (await (await call(s, '/api/sync', { body: o })).json()) as SyncInfo;
 export const swapBooks = async (s: ServerConfig, o: { group: string; since: number; want: string[]; books: Record<string, Carried> }) =>
-  (await (await call(s, '/api/sync/books', { body: o, timeout: 60000 })).json()) as { group: string; rev: number; more: boolean; books: Record<string, Carried> };
+  (await (await call(s, '/api/sync/books', { body: o, timeout: 60000 })).json()) as {
+    group: string; rev: number; more: boolean; books: Record<string, Carried>;
+    /** Asked for, and still to come. */ left?: string[]; /** They do not fit, and there they are as they were. */ over?: string[];
+  };
 
 // The family
 

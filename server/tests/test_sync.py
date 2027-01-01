@@ -165,7 +165,7 @@ def test_it_is_still_there_after_a_restart(both):
     c, _, store = both
     swap(c, books={A: {"stop": stop(4), "notes": [note("n1")]}})
     again = Sync(store.root)
-    got = again.swap(device(c, None), {}, [], 0)["books"][A]
+    got = again.swap(me := device(c, None), again.peers(me)["group"], {}, [], 0)["books"][A]
     assert got["stop"]["chapter"] == 4 and got["notes"][0]["id"] == "n1"
     assert (store.root / "sync").stat().st_mode & 0o077 == 0
 
@@ -183,12 +183,17 @@ def test_the_last_one_out_takes_everything(both):
 @pytest.mark.parametrize(
     "bad",
     [
-        None,
-        [],
         {"x": 1},
         {A: 3},
         {"../../config": {"stop": stop()}},
-        {A: {"stop": {"chapter": "1"}, "marks": [3, {}], "notes": [None, {"id": 1}], "gone": {"../x": 1, "m": "a"}}},
+        {
+            A: {
+                "stop": {"chapter": "1"},
+                "marks": [3, {}],
+                "notes": [None, {"id": 1}, {"open": True}, {"open": True, "id": []}],
+                "gone": {"../x": 1, "m": "a"},
+            }
+        },
         {A: {"stop": stop(at=float("1e300"))}},
     ],
 )
@@ -265,3 +270,115 @@ def test_nobody_hides_the_note_of_another_with_the_same_name(both):
     c.post(url, json={"name": "Ana", "notes": [note("n1", "la mía")]})
     c.post(url, json={"name": "Otro", "notes": [note("n1", "la suya", edited=now())]}, headers=rude)
     assert {n["text"] for n in c.get(url, headers=reader).json()["notes"]} == {"la mía", "la suya"}
+
+
+def test_what_does_not_fit_is_said_and_nothing_is_lost(both, monkeypatch):
+    c, other, _ = both
+    swap(c, books={A: {"marks": [mark("m1"), mark("m2")]}})
+    monkeypatch.setattr(sync, "MARKS", 2)
+    got = swap(c, other, books={A: {"marks": [mark("m3")]}, B: {"marks": [mark("m4")]}})
+    assert got["over"] == [A]
+    assert {m["id"] for m in swap(c)["books"][A]["marks"]} == {"m1", "m2"} and B in swap(c)["books"]
+    # Quitar uno hace sitio.
+    assert swap(c, other, books={A: {"marks": [mark("m3")], "gone": {"m1": now()}}})["over"] == []
+    monkeypatch.setattr(sync, "TEXT", 10)
+    assert swap(c, books={A: {"notes": [note("n1", "x" * 11)]}})["over"] == [A]
+    # Lo que llega vacío por ser demasiado grande no se da por guardado.
+    assert c.post("/api/sync/books", json={"want": []}).status_code == 413
+
+
+def test_a_book_that_was_asked_for_is_not_forgotten_when_there_are_many(both, monkeypatch):
+    c, other, _ = both
+    first = swap(c, books={A: {"stop": stop()}, B: {"stop": stop()}})
+    monkeypatch.setattr(sync, "BATCH", 1)
+    got = swap(c, other, want=[A, B], since=first["rev"], group=first["group"])
+    assert len(got["books"]) == 1 and {*got["books"], *got["left"]} == {A, B}
+
+
+def test_closing_a_note_makes_room_even_when_there_is_none(both, monkeypatch):
+    c, other, store = both
+    reader = someone_else(store, "lector")
+    book = c.post("/api/library", json=a_book()).json()["id"]
+    url, opened = f"/api/library/{book}/notes", note("n1", "a la vista", edited=now() - 1000)
+    swap(c, books={book: {"notes": [{**opened, "open": True}]}})
+    c.post(url, json={"name": "Ana", "notes": [opened]})
+    monkeypatch.setattr(sync, "SIZE", 10)
+    # Lo demás no cabe, pero la nota deja de verse.
+    books = {B: {"stop": stop()}, book: {"notes": [{**opened, "edited": now() - 500}]}}
+    assert c.post("/api/sync/books", json={"books": books}, headers=other).status_code == 507
+    assert c.get(url, headers=reader).json()["notes"] == []
+
+
+def test_a_note_is_closed_even_if_its_device_no_longer_syncs_or_could_not_be_told(both, monkeypatch):
+    c, other, store = both
+    reader = someone_else(store, "lector")
+    book = c.post("/api/library", json=a_book()).json()["id"]
+    url, opened = f"/api/library/{book}/notes", note("n1", "a la vista", edited=now() - 1000)
+    swap(c, books={book: {"notes": [{**opened, "open": True}]}})
+    c.post(url, json={"name": "Ana", "notes": [opened]})
+    swap(c, other)
+    c.post("/api/sync", json={"on": False})
+    # Algo falla justo al retirarla: tampoco se enseña.
+    monkeypatch.setattr("aedo_server.shelf.Shelf.hush", lambda *_: None)
+    swap(c, other, books={book: {"notes": [{**opened, "edited": now() - 500}]}})
+    assert c.get(url, headers=reader).json()["notes"] == []
+    c.post(url, json={"name": "Ana", "notes": [opened]})
+    assert c.get(url, headers=reader).json()["notes"] == []
+
+
+def a_family(c, store):
+    """Ana con un móvil y una tableta que se sincronizan, y Luis."""
+    c.post("/api/use", json={"use": "family"})
+    ana = c.post("/api/family", json={"name": "Ana", "me": True}).json()["id"]
+    c.post("/api/sync", json={"on": True})
+    tablet, luis = someone_else(store, "tableta"), someone_else(store, "luis")
+    c.post("/api/family", json={"name": "Luis", "me": True}, headers=luis)
+    c.post("/api/family/me", json={"id": ana}, headers=tablet)
+    c.post("/api/sync", json={"on": True}, headers=tablet)
+    return ana, tablet, luis
+
+
+def test_a_closed_note_does_not_come_back_to_the_profile(linked):  # noqa: F811
+    c, store, _ = linked
+    ana, tablet, luis = a_family(c, store)
+    c.post("/api/family/sure", json={"device": device(c, tablet), "yes": True})
+    c.get("/api/info")
+    opened = note("n1", "a la vista", edited=now() - 1000)
+    shown = {"books": [{"title": "La Odisea", "notes": [opened]}]}
+    swap(c, books={A: {"notes": [{**opened, "open": True}]}})
+    c.post("/api/family/show", json=shown, headers=tablet)
+    assert len(c.get(f"/api/family/{ana}", headers=luis).json()["notes"]) == 1
+    swap(c, books={A: {"notes": [{**opened, "edited": now() - 500}]}})
+    assert c.get(f"/api/family/{ana}", headers=luis).json()["notes"] == []
+    # La tableta todavía no se ha enterado.
+    c.post("/api/family/show", json=shown, headers=tablet)
+    assert c.get(f"/api/family/{ana}", headers=luis).json()["notes"] == []
+
+
+def test_who_is_not_confirmed_does_not_count(linked):  # noqa: F811
+    c, store, _ = linked
+    _, tablet, _ = a_family(c, store)
+    swap(c, books={A: {"notes": [note("n1", "secreto")]}})
+    assert [d["name"] for d in c.get("/api/sync").json()["devices"]] == ["prueba"]
+    assert c.get("/api/info").json()["sync"]["asks"] == []
+    assert c.post("/api/sync", json={"device": device(c, tablet), "yes": True}).status_code == 404
+    # Al irse el único confirmado se borra todo, y quien esperaba sigue esperando.
+    c.post("/api/sync", json={"on": False})
+    assert not list((store.root / "sync").glob("*/*.json"))
+    assert c.get("/api/info", headers=tablet).json()["sync"]["state"] == "waiting"
+    c.post("/api/family/sure", json={"device": device(c, tablet), "yes": True})
+    assert c.get("/api/info", headers=tablet).json()["sync"]["state"] == "on"
+    assert swap(c, tablet)["books"] == {}
+
+
+def test_a_request_on_its_way_does_not_reach_the_books_of_another_person(tmp_path):
+    s = Sync(tmp_path)
+    s.on("movil", "ana", sure=True)
+    s.on("tableta", "luis", sure=True)
+    luis, ana = s.peers("tableta")["group"], s.peers("movil")["group"]
+    s.swap("tableta", luis, {A: {"notes": [note("n1", "de Luis")]}}, [], 0)
+    # El móvil pasa a ser de Luis sin que nadie lo haya confirmado, con una petición a medias.
+    s.tidy({"movil", "tableta"}, "family", {"movil": "luis", "tableta": "luis"}, {"tableta"})
+    s.on("movil", "luis", sure=False)
+    assert s.state("movil") == "waiting"
+    assert s.swap("movil", ana, {}, [A], 0) == {} and s.swap("movil", luis, {}, [A], 0) == {}

@@ -4,6 +4,7 @@ import { keepSafe, library, newId, toast } from './library';
 import { getNotes, sendNotes, ServerError } from './server';
 import { activeServer, settings } from './settings';
 import { bookOf, isPrivate, shelf, visible } from './shared';
+import { skew } from './sign';
 import { Store } from './store';
 import { update } from './enrich';
 import type { DocContent, DocMeta, Note, ServerConfig, Stretch, TheirNote } from './types';
@@ -103,8 +104,8 @@ export function readAt(d: DocMeta | null | undefined): 'book' | 'profile' | null
   return s?.kind === 'aedo' && s.use === 'family' && s.me && s.apart && s.show?.books && visible(d) && !bookOf(d) ? 'profile' : null;
 }
 
-/** What is sent of a note. */
-export const slip = ({ id, text, at, edited, place, quote }: Note) => ({ id, text, at, edited, place, quote });
+/** What is sent of a note. `by`: how far the clock of the server is. */
+export const slip = ({ id, text, at, edited, place, quote }: Note, by = 0) => ({ id, text, at: at + by, edited: edited && edited + by, place, quote });
 
 /** A book that has just gone up takes with it the notes that were in my profile. */
 export function startNotes() {
@@ -127,7 +128,7 @@ export function syncNotes(id: string, only = false): Promise<void> {
     const mine = notesOf(id).filter((n) => n.open);
     try {
       const all = mine.length || d.told
-        ? await sendNotes(s, bookOf(d)!.id, { name: settings.get().noteName, notes: mine.map(slip) })
+        ? await sendNotes(s, bookOf(d)!.id, { name: settings.get().noteName, notes: mine.map((n) => slip(n, Math.round(skew(s.token!)))) })
         : await getNotes(s, bookOf(d)!.id);
       if (!!d.told !== (mine.length > 0)) await update(id, () => ({ told: mine.length > 0 }));
       if (only) return;

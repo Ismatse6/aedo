@@ -28,6 +28,12 @@ test('las notas se juntan, y lo que alguien ha escrito no se pierde', () => {
   expect(put[1].id).not.toBe('a');
 });
 
+test('una nota borrada y recuperada en otro dispositivo se queda', () => {
+  const { put, drop } = blend('a', [note({ at: 1 })], { notes: [note({ text: 'otra vez', edited: 60 })], gone: { n: 30 } }, {}, 40);
+  expect(put.map((n) => n.text)).toEqual(['otra vez']);
+  expect(drop).toEqual([]);
+});
+
 test('solo se manda lo que ha cambiado', () => {
   const d = doc({ stop: { chapter: 0, block: 1, from: 0, at: 5 }, marks: [{ id: 'm', chapter: 0, block: 0, from: 0, at: 1 }] });
   const has = factsOf(d, []);
