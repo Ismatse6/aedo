@@ -49,6 +49,9 @@ export async function whose(s: ServerConfig): Promise<string | undefined> {
  */
 export async function relinked(id: string) {
   if (!(await getSynced(id))?.once) return;
+  // Nor in what is still to be told of the books that are no longer here.
+  const shut = (n: Omit<Note, 'doc'>) => (n.open ? { ...n, open: undefined, shown: 0 } : n);
+  await changeLate(id, (l) => Object.fromEntries(Object.entries(l).map(([k, x]) => [k, { ...x, what: { ...x.what, notes: x.what.notes?.map(shut) } }])));
   const list = notes.get().list.filter((n) => n.open).map((n) => ({ ...n, open: undefined, shown: 0 }));
   if (list.length) {
     notes.set((s) => ({ list: s.list.map((n) => list.find((x) => x.id === n.id) ?? n) }));
@@ -342,9 +345,10 @@ let turn = 0;
 const noRoom = (e: unknown) => {
   if (!(e instanceof ServerError) || e.status !== 507) throw e;
 };
-/** What is no longer here, one by one: it may be a lot, and nothing is expected back. Returns what does not fit there, which stays here. */
-async function sendLate(s: ServerConfig, group: string, live: () => boolean): Promise<string[]> {
+/** What is no longer here, one by one: it may be a lot, and nothing is expected back. Returns what does not fit there, which stays here, and whether it is for lack of room. */
+async function sendLate(s: ServerConfig, group: string, live: () => boolean): Promise<{ over: string[]; full?: ServerError }> {
   const over: string[] = [];
+  let full: ServerError | undefined;
   for (const [key, x] of Object.entries(await getLate(s.id))) {
     if (!live()) break;
     // That of whoever used this device before waits for them.
@@ -357,14 +361,17 @@ async function sendLate(s: ServerConfig, group: string, live: () => boolean): Pr
         if (!(e instanceof ServerError) || (e.status !== 413 && e.status !== 507)) throw e;
         // Without room, the server has already closed and deleted what had to be.
         if (e.status === 413) await send(ends(x.what)).catch(noRoom);
-        return false;
+        else full = e;
+        return e.status === 413 ? false : undefined;
       },
     );
+    // Without room, it is tried again later.
+    if (fits === undefined) continue;
     if (!fits) over.push(x.title);
     // It may have been added and deleted again meanwhile.
     else await changeLate(s.id, (l) => Object.fromEntries(Object.entries(l).filter(([k, y]) => k !== key || JSON.stringify(y) !== JSON.stringify(x))));
   }
-  return over;
+  return { over, full };
 }
 
 /** The server knows these versions: what is written from now on is over them. */
@@ -391,15 +398,15 @@ export async function run(): Promise<void> {
     await prepare();
     await notAhead();
     let st: Synced = (await getSynced(s.id)) ?? blank(s.id);
-    const over = new Set<string>();
-    for (const title of await sendLate(s, st.group, live)) over.add(title);
+    const late = await sendLate(s, st.group, live);
+    const over = new Set(late.over);
     const here = copies();
     const all = Object.keys(st.has).length;
     st.has = Object.fromEntries(Object.entries(st.has).filter(([print]) => here.has(print)));
     if (Object.keys(st.has).length < all) await putSynced(st);
     const facts = (docs: DocMeta[]) => factsOf(docs, notesIn(docs));
     let todo = [...here].filter(([print, docs]) => String(facts(docs)) !== String(st.has[print])).map(([print]) => print);
-    let full: ServerError | undefined;
+    let { full } = late;
     const tooMuch = (print: string) => void over.add(copies().get(print)?.[0].title ?? '');
     for (let more = rev !== seen; more || todo.length; ) {
       if (!live()) return;

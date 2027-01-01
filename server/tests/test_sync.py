@@ -627,3 +627,26 @@ def test_deleting_my_own_correction_does_not_take_away_that_of_another(tmp_path)
     # Otro escribió la suya después, sin conexión, y la borró.
     s.swap("movil", g, {A: {"gone": {"n1": t + 40}, "wiped": {"n1": [t, t + 30]}}}, [], 0)
     assert [n["text"] for n in s.swap("movil", g, {}, [A], 0)["books"][A]["notes"]] == ["la suya"]
+
+
+def test_deleting_after_many_corrections_still_knows_where_it_began(tmp_path):
+    s = Sync(tmp_path)
+    s.on("movil", None)
+    g, t = s.peers("movil")["group"], now() - 9000
+    s.swap("movil", g, {A: {"notes": [note("n1", "primera", at=t)]}}, [], 0)
+    s.swap("movil", g, {A: {"notes": [note("n1", "la suya", at=t, edited=t + 1, base=t)]}}, [], 0)
+    # Otro la corrigió muchas más veces de las que se recuerdan, sin conexión, y la borró.
+    s.swap("movil", g, {A: {"gone": {"n1": t + 900}, "wiped": {"n1": [t, *range(t + 2, t + 2 + 2 * sync.SEEN)]}}}, [], 0)
+    assert [n["text"] for n in s.swap("movil", g, {}, [A], 0)["books"][A]["notes"]] == ["la suya"]
+
+
+def test_without_room_a_note_that_never_arrived_is_no_longer_read_either(tmp_path, monkeypatch):
+    s = Sync(tmp_path)
+    s.on("movil", None)
+    g, t = s.peers("movil")["group"], now() - 9000
+    monkeypatch.setattr(sync, "SIZE", 10)
+    open_ = note("n1", "a la vista", at=t, open=True)
+    assert s.swap("movil", g, {A: {"notes": [open_]}}, [], 0)["full"]
+    assert [n["id"] for n in s.fresh("movil", [open_])] == ["n1"]
+    assert s.swap("movil", g, {A: {"stop": stop(), "gone": {"n1": t + 50}}}, [], 0)["full"]
+    assert s.fresh("movil", [open_]) == []

@@ -155,7 +155,7 @@ def blend(book: dict, new: dict, now: float, bound: bool = True) -> dict | None:
     # De cada nota borrada, las versiones que conocía quien la borró. Un texto que no conocía no se va con ella.
     known, apart = {**book.get("known", {})}, []
     for k, suyas in (new["wiped"] if isinstance(new.get("wiped"), dict) else {}).items():
-        its = [moment(v, now) for v in suyas[-SEEN:] if number(v)] if isinstance(suyas, list) else []
+        its = [moment(v, now) for v in (*suyas[:1], *suyas[1:][-SEEN:]) if number(v)] if isinstance(suyas, list) else []
         if k in gone and its:
             known[k] = sorted({*known.get(k, []), *its})[-SEEN:]
             # La primera es la última que le había llegado de los demás: lo de antes también lo conocía.
@@ -210,6 +210,8 @@ def less(book: dict, new: dict) -> dict:
     shut = {n["id"]: n.get("shown") for n in notes if isinstance(n, dict) and isinstance(n.get("id"), str) and not n.get("open")}
     shut |= new["shut"] if isinstance(new.get("shut"), dict) else {}
     gone = new["gone"] if isinstance(new.get("gone"), dict) else {}
+    # También la que nunca llegó aquí: los demás podrían estar leyéndola.
+    here |= {*[k for k in gone if k not in here][: max(0, GONE - len(book.get("gone", {})))]}
     return {"shut": shut, "gone": {k: v for k, v in gone.items() if k in here}, "wiped": new.get("wiped")}
 
 
