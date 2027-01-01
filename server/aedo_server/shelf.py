@@ -128,6 +128,16 @@ def card_of(raw, chapters: list[dict]) -> dict:
     return card
 
 
+def place_of(raw, keys: tuple[str, ...], parts: tuple[str, ...]) -> dict | None:
+    """Un punto del texto, o un tramo. Si se contó sobre una traducción, en cuál y qué parte del párrafo es."""
+    if not isinstance(raw, dict) or not all(number(raw.get(k)) and raw[k] >= 0 for k in keys):
+        return None
+    place = {k: int(raw[k]) for k in keys}
+    if lang := plain(raw.get("lang"), 12):
+        place |= {"lang": lang, **{k: min(1, max(0, raw[k])) for k in parts if number(raw.get(k))}}
+    return place
+
+
 def notes_of(raw) -> list[dict]:
     """Las notas que alguien deja leer. La que no se entiende se deja fuera."""
     out = []
@@ -137,17 +147,22 @@ def notes_of(raw) -> list[dict]:
         note = {"id": plain(n.get("id"), 40), "at": n["at"], "text": plain(n.get("text"), MAX_NOTE)}
         if not note["id"] or not note["text"]:
             continue
-        place = n.get("place")
-        keys = ("chapter", "block", "from", "last", "to")
-        if isinstance(place, dict) and all(number(place.get(k)) and place[k] >= 0 for k in keys):
-            note["place"] = {k: int(place[k]) for k in keys}
-            # Escrita sobre una traducción: en cuál, y qué parte del párrafo es.
-            if lang := plain(place.get("lang"), 12):
-                parts = {k: min(1, max(0, place[k])) for k in ("part", "partTo") if number(place.get(k))}
-                note["place"] |= {"lang": lang, **parts}
+        if number(n.get("edited")):
+            note["edited"] = n["edited"]
+        if place := place_of(n.get("place"), ("chapter", "block", "from", "last", "to"), ("part", "partTo")):
+            note["place"] = place
             note["quote"] = plain(n.get("quote"), MAX_NOTE)
         out.append(note)
     return out
+
+
+def once(notes: list[dict]) -> list[dict]:
+    """Quien lleva sus notas de un dispositivo a otro manda la misma desde varios: queda la última versión."""
+    best: dict[str, dict] = {}
+    for n in notes:
+        if n["id"] not in best or n.get("edited", n["at"]) > best[n["id"]].get("edited", best[n["id"]]["at"]):
+            best[n["id"]] = n
+    return list(best.values())
 
 
 def plain(v, limit: int) -> str:
@@ -356,10 +371,11 @@ class Shelf:
             self._settle(name)
             return True
 
-    def notes(self, name: str, device: str, linked: set[str], mine: dict | None = None, sign=None) -> list[dict] | None:
+    def notes(self, name: str, device: str, linked: set[str], mine: dict | None = None, sign=None, kin=None) -> list[dict] | None:
         """Lo que han escrito los demás en un libro. Con `mine`, antes cambia lo de este dispositivo.
 
-        En una familia, `sign` dice quién usa cada dispositivo, y las notas llevan su nombre de ahora.
+        En una familia, `sign` dice quién usa cada dispositivo, y las notas llevan su nombre de ahora. `kin` da lo mismo
+        para dos dispositivos que se sincronizan: la nota que traen los dos es una sola.
         """
         with self.lock:
             if name not in self.books or not self.books[name]["done"]:
@@ -380,12 +396,35 @@ class Shelf:
                 if before != all_.get(device):
                     self.said += 1
             # Las de un dispositivo que ya no está enlazado no las podría retirar nadie.
-            return [
-                {**n, "by": who["name"], **((sign and sign(d)) or {})}
-                for d, who in all_.items()
-                if d != device and d in linked
-                for n in who["notes"]
-            ]
+            kin = kin or (lambda d: d)
+            own = {n["id"] for n in all_.get(device, {}).get("notes", [])}
+            by: dict[str, list[dict]] = {}
+            for d, who in all_.items():
+                if d != device and d in linked:
+                    signed = {"by": who["name"], **((sign and sign(d)) or {})}
+                    # Nadie tapa la nota de otro dándole a la suya el mismo nombre: solo se miran entre sí las de uno.
+                    notes = [{**n, **signed} for n in who["notes"] if kin(d) != kin(device) or n["id"] not in own]
+                    by.setdefault(kin(d), []).extend(notes)
+            return [n for notes in by.values() for n in once(notes)]
+
+    def hush(self, name: str, devices: set[str], ids: list[str]) -> None:
+        """Retira notas de alguien en un libro, las haya traído el dispositivo que las haya traído."""
+        with self.lock:
+            path = self.root / name / "notes.json"
+            try:
+                all_ = json.loads(path.read_text("utf-8"))
+            except (OSError, ValueError):
+                return
+            left = {}
+            for d, who in all_.items():
+                notes = [n for n in who["notes"] if d not in devices or n["id"] not in ids]
+                if notes:
+                    left[d] = {**who, "notes": notes}
+            if left != all_:
+                tmp = path.with_suffix(".tmp")
+                tmp.write_text(json.dumps(left), "utf-8")
+                os.replace(tmp, path)
+                self.said += 1
 
     def notes_from(self, devices: set[str]) -> list[dict]:
         """Las notas que alguien deja leer, libro por libro."""
@@ -397,7 +436,7 @@ class Shelf:
                 all_ = json.loads((self.root / name / "notes.json").read_text("utf-8"))
             except (OSError, ValueError):
                 continue
-            if found := [n for d, who in all_.items() if d in devices for n in who["notes"]]:
+            if found := once([n for d, who in all_.items() if d in devices for n in who["notes"]]):
                 out.append({"book": name, "title": b["title"], "notes": sorted(found, key=lambda n: n["at"])})
         return sorted(out, key=lambda x: -x["notes"][-1]["at"])
 
