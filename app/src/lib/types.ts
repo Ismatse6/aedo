@@ -106,6 +106,13 @@ export interface Place {
   part?: number;
 }
 
+/** Where the reading was left, and when. */
+export interface Stop extends Place {
+  at: number;
+  /** From before this was noted down: it is only known when the document was last opened. */
+  old?: boolean;
+}
+
 /** A bookmark. Only the person puts it and takes it away. */
 export interface Mark extends Place {
   id: string;
@@ -124,6 +131,8 @@ export interface Note {
   doc: string;
   text: string;
   at: number;
+  /** When it was last changed. */
+  edited?: number;
   /** What it was written on. A note without it is about the whole book. */
   place?: Stretch;
   quote?: string;
@@ -210,6 +219,14 @@ export interface DocMeta {
   spot?: Place;
   /** Seconds of that sentence already heard, when the voice stopped in the middle of it. */
   within?: number;
+  /** The same, by its place in the text, with the moment when the reading got there. */
+  stop?: Stop;
+  /** The name of its text, by which another device of the person knows that it is the same book. */
+  print?: string;
+  /** Bookmarks and notes that were taken away, and when, so that another device does not bring them back. */
+  gone?: Record<string, number>;
+  /** Another device went on reading: which one, and where this one was. It is said when the document is opened. */
+  came?: { by: string; back: Place };
   /** Its translation: into what language, whether it is the one shown, and the voice chosen for it. */
   tongue?: { to: string; on: boolean; voice?: VoiceRef; /** All of it was asked for, and not only what is read. */ whole?: boolean; /** What to do if its model does not fit in the graphics card. */ how?: How };
   form?: DocForm;
@@ -380,6 +397,8 @@ export interface ServerConfig {
   show?: Partial<Record<Shown, boolean>>;
   /** My new notes begin in sight of the family. */
   noteOpen?: boolean;
+  /** What is read here goes to the other devices of the person. It is turned on here. */
+  sync?: boolean;
   /** Asked who uses it, its administrator left it for later. */
   useLater?: boolean;
   /** Only for OpenAI-compatible servers. */
@@ -432,6 +451,8 @@ export interface ServerInfo {
   changes?: string;
   /** The books it shares, and a number that changes with them. Older servers do not have it. */
   library?: { books: number; rev: number; notes?: boolean; private?: boolean; /** Those that only their owner sees. Only its administrator is told. */ hidden?: { books: number; used: number }; /** How it looks, which its administrator decides. */ view?: LibraryView | null; /** In bytes: what they take, the most they can take, and what is left on the disk. */ used?: number; limit?: number; free?: number; /** Whether I may upload, and how many new ones are left for today. */ upload?: { may: boolean; day: number | null; left: number | null } };
+  /** Whether this device carries what it reads to others of the person. `rev` changes with what those bring. Older servers do not have it. */
+  sync?: { state: 'off' | 'waiting' | 'on'; rev?: number; /** Those that another one of them has to accept. */ asks?: { device: string; name: string }[] };
   /** Who uses it and whether someone has said so. Its administrator (`owner`) decides; `manage` is for what belongs to everyone. */
   use?: Use;
   chosen?: boolean;

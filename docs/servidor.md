@@ -272,9 +272,27 @@ En un servidor familiar eliges entre **Solo yo** y **La familia**, y la nota va 
 
 Escribir una nota nunca sube el libro. Si lo subes después, sus notas para la familia van con él. En un servidor anónimo no hay notas abiertas.
 
-Las demás no tienen copia en ningún otro sitio: si borras los datos de la app o cambias de móvil, se pierden. Para guardarlas, abre las **Notas** del libro y pulsa **Pasar a Word**.
+Las demás solo están en tu dispositivo, salvo que [sincronices varios](#sincroniza-tus-dispositivos). Para guardar las de un libro, abre sus **Notas** y pulsa **Pasar a Word**.
 
 Si no aparece el interruptor, [actualiza el servidor](#actualizar-y-desinstalar).
+
+## Sincroniza tus dispositivos
+
+Empieza un libro en el móvil y síguelo en la tableta. Por dónde vas, los libros terminados, los marcapáginas y las notas pasan de un dispositivo tuyo a otro a través de tu servidor. Los libros y el audio no viajan: añade el libro en cada dispositivo, o [súbelo al servidor](#los-libros-de-toda-la-casa). Aedo sabe que es el mismo porque su texto es igual.
+
+Está desactivado hasta que lo enciendes, en cada dispositivo:
+
+1. En el primero, abre **Ajustes**, **Sincronización** y activa **Sincronizar este dispositivo**.
+2. En el segundo, haz lo mismo. Si el servidor es personal, elige cuál es el tuyo.
+3. Acepta el segundo desde el primero. En un servidor familiar se sincronizan los dispositivos que ya están [confirmados](#la-familia) como tuyos.
+
+- Si has leído el mismo libro en dos sitios, vale lo último. Aedo te avisa de que sigues por donde ibas en el otro, y puedes volver a donde estabas.
+- Las notas y los marcapáginas de todos se juntan. Lo que borras en uno se borra en los demás.
+- Si estás sin conexión, se pone al día cuando vuelve el servidor.
+
+**Para esto, las notas que solo lees tú también se guardan en el servidor, sin cifrar.** En Aedo nadie más las ve, pero quien pueda abrir los archivos de ese ordenador podría leerlas. Cuando el último dispositivo deja de sincronizarse o se desenlaza, se borran.
+
+En un servidor anónimo no hay sincronización.
 
 ## Traducir un libro
 
@@ -429,7 +447,7 @@ Y al revés: si ya tienes un servidor compatible con OpenAI, como Kokoro-FastAPI
 
 - No hay cuentas ni publicidad, y Aedo no registra qué lees ni qué haces. Solo contamos cuántas descargas y cuántas consultas de versión llegan cada día, sin guardar de quién son.
 - Los documentos y el audio guardado se quedan en tu móvil. Los libros que subas a tu servidor los ve cualquiera que esté enlazado a él, menos los que subas solo para ti.
-- Tus notas también se quedan en tu dispositivo. Al servidor solo van las que dejes leer a los demás. Puedes hacer que las nuevas nazcan abiertas a tu familia, y cambiarlo en cada una.
+- Tus notas también se quedan en tu dispositivo. Al servidor solo van las que dejes leer a los demás y, si activas la sincronización, todas, junto con tus marcapáginas y por dónde vas. Puedes hacer que las nuevas nazcan abiertas a tu familia, y cambiarlo en cada una.
 - En un servidor familiar, lo que lees y la lista de tus libros solo llegan al servidor si lo enciendes tú, en tu dispositivo. Al apagarlo, se borran.
 - Si pides traducir un libro o dar voz a sus personajes, su texto va a tu servidor. Lo tiene en la memoria mientras trabaja y no lo guarda en el disco.
 - Las páginas escaneadas y las fotos viajan a tu ordenador, que reconoce su texto y no guarda la imagen.
@@ -437,7 +455,7 @@ Y al revés: si ya tienes un servidor compatible con OpenAI, como Kokoro-FastAPI
 - En Android, **Buscar libros en este dispositivo** necesita permiso para ver todos tus archivos. Aedo solo abre PDF y EPUB, y solo cuando le pides que busque. Sin ese permiso, lo demás funciona igual.
 - La app de Android mira una vez al día en esta web si hay una versión nueva. No envía nada sobre ti ni sobre lo que lees.
 - El servidor también mira una vez al día en esta web si hay una versión nueva, sin enviar nada sobre ti. Se apaga con `aedo-server update --notices off`.
-- El servidor no guarda el texto ni el audio de lo que escuchas, salvo los libros que alguien haya subido, las notas abiertas y lo que cada uno enseñe a su familia. El audio de una descarga espera en el ordenador solo hasta que el móvil lo recoge, y tres días como mucho.
+- El servidor no guarda el texto ni el audio de lo que escuchas, salvo los libros que alguien haya subido, las notas abiertas, lo que cada uno enseñe a su familia y lo que sincronice entre sus dispositivos. El audio de una descarga espera en el ordenador solo hasta que el móvil lo recoge, y tres días como mucho.
 - Cada dispositivo tiene su propia clave, que no viaja por la red al usarla. Puedes anularla cuando quieras.
 - La voz de reserva es la de tu móvil o tu navegador. Algunas de esas voces funcionan por internet: la frase va entonces a quien las ofrece, como Google. Aedo elige antes las que funcionan sin conexión.
 - Cuando añades un enlace, tu servidor visita esa página. Cuando importas un tema, la app lo descarga de la dirección que pegues, casi siempre de GitHub.

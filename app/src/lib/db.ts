@@ -26,6 +26,15 @@ export interface Translated {
   blocks: Record<number, string>;
 }
 
+/** What a server and this device have told each other: up to when, and how each document was then. */
+export interface Synced {
+  id: string;
+  group: string;
+  since: number;
+  at: number;
+  has: Record<string, [stop: number, marks: string, notes: string, gone: string]>;
+}
+
 interface Schema extends DBSchema {
   docs: { key: string; value: DocMeta };
   content: { key: string; value: DocContent };
@@ -35,11 +44,12 @@ interface Schema extends DBSchema {
   notes: { key: string; value: Note };
   texts: { key: string; value: Translated; indexes: { doc: string } };
   casts: { key: string; value: Cast; indexes: { doc: string } };
+  synced: { key: string; value: Synced };
 }
 
 let db: Promise<IDBPDatabase<Schema>> | undefined;
 const open = () =>
-  (db ??= openDB<Schema>('aedo', 5, {
+  (db ??= openDB<Schema>('aedo', 6, {
     upgrade(d, from, _to, tx) {
       if (from < 1) {
         d.createObjectStore('docs', { keyPath: 'id' });
@@ -55,6 +65,7 @@ const open = () =>
       if (from < 3) d.createObjectStore('notes', { keyPath: 'id' });
       if (from < 4) d.createObjectStore('texts', { keyPath: 'key' }).createIndex('doc', 'doc');
       if (from < 5) d.createObjectStore('casts', { keyPath: 'key' }).createIndex('doc', 'doc');
+      if (from < 6) d.createObjectStore('synced', { keyPath: 'id' });
     },
     // A newer version in another tab needs this one to let go.
     blocking() {
@@ -62,6 +73,9 @@ const open = () =>
       db = undefined;
     },
   }));
+
+export const getSynced = async (server: string) => (await open()).get('synced', server);
+export const putSynced = async (s: Synced) => void (await (await open()).put('synced', s));
 
 export const allNotes = async () => (await open()).getAll('notes');
 export async function putNotes(list: Note[]) {

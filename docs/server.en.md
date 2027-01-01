@@ -272,9 +272,27 @@ On a family server you choose between **Only me** and **The family**, and the no
 
 Writing a note never uploads the book. If you upload it later, its notes for the family go with it. On an anonymous server there are no open notes.
 
-There is no copy of the others anywhere else: if you clear the data of the app or change phones, they are lost. To keep them, open the book's **Notes** and press **Export to Word**.
+The others are only on your device, unless you [sync several](#sync-your-devices). To keep those of a book, open its **Notes** and press **Export to Word**.
 
 If you don't see the switch, [update the server](#update-and-uninstall).
+
+## Sync your devices
+
+Start a book on your phone and go on with it on your tablet. Where you are, the books you have finished, your bookmarks and your notes go from one of your devices to another through your server. Books and audio don't travel: add the book on each device, or [upload it to the server](#books-for-the-whole-household). Aedo knows it is the same one because its text is the same.
+
+It is off until you turn it on, on each device:
+
+1. On the first one, open **Settings**, **Syncing** and turn on **Sync this device**.
+2. On the second one, do the same. If the server is personal, choose which one is yours.
+3. Accept the second one from the first. On a family server, the devices already [confirmed](#the-family) as yours are synced.
+
+- If you have read the same book in two places, the latest counts. Aedo tells you that you are going on from where you were on the other one, and you can go back to where you were.
+- The notes and bookmarks of all of them are put together. What you delete on one is deleted on the others.
+- If you are offline, it catches up when the server is back.
+
+**For this, the notes that only you read are also kept on the server, unencrypted.** Nobody else sees them in Aedo, but whoever can open the files of that computer could read them. When the last device stops syncing or is unlinked, they are deleted.
+
+There is no syncing on an anonymous server.
 
 ## Translate a book
 
@@ -429,7 +447,7 @@ It also works the other way round: if you already have an OpenAI-compatible serv
 
 - There are no accounts and no ads, and Aedo does not record what you read or what you do. We only count how many downloads and how many version checks arrive each day, without keeping whose they are.
 - Documents and saved audio stay on your phone. The books you upload to your server can be seen by anyone linked to it, except those you upload only for yourself.
-- Your notes stay on your device too. Only those you let others read go to the server. You can have new ones start open to your family, and change it on each one.
+- Your notes stay on your device too. Only those you let others read go to the server and, if you turn on syncing, all of them, along with your bookmarks and where you are. You can have new ones start open to your family, and change it on each one.
 - On a family server, what you read and the list of your books only reach the server if you turn it on yourself, on your device. When you turn it off, they are deleted.
 - If you ask to translate a book or to give voices to its characters, its text goes to your server. It is kept in memory while it works, and never on the disk.
 - Scanned pages and photos travel to your computer, which recognises their text and doesn't keep the image.
@@ -437,7 +455,7 @@ It also works the other way round: if you already have an OpenAI-compatible serv
 - On Android, **Find books on this device** needs permission to see all your files. Aedo only opens PDFs and EPUBs, and only when you ask it to look. Without that permission, everything else works.
 - The Android app checks this website once a day for a new version. It sends nothing about you or what you read.
 - The server also checks this website once a day for a new version, sending nothing about you. Turn it off with `aedo-server update --notices off`.
-- The server keeps neither the text nor the audio of what you hear, except the books that someone has uploaded, the open notes and whatever each one shows to their family. The audio of a download waits on the computer only until the phone collects it, and three days at most.
+- The server keeps neither the text nor the audio of what you hear, except the books that someone has uploaded, the open notes, whatever each one shows to their family and whatever they sync between their devices. The audio of a download waits on the computer only until the phone collects it, and three days at most.
 - Each device has its own key, which doesn't travel over the network when it is used. You can revoke it whenever you want.
 - The backup voice is the one in your phone or browser. Some of those voices work over the internet: the sentence then goes to whoever offers them, such as Google. Aedo picks the ones that work offline first.
 - When you add a link, your server visits that page. When you import a theme, the app downloads it from the address you paste, almost always on GitHub.

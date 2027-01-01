@@ -34,6 +34,7 @@ export async function loadLibrary() {
     startShelf();
     startFamily();
     startNotes();
+    void import('./sync').then((m) => m.startSync());
   } catch {
     library.set({ loaded: true });
   }

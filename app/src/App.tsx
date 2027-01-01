@@ -25,6 +25,7 @@ import { back, go, useRoute } from './ui/router';
 import { Notes } from './ui/Notes';
 import { AskUnshare, Shared } from './ui/Shared';
 import { SettingsScreen } from './ui/Settings';
+import { SyncAsk } from './ui/Sync';
 import { Update } from './ui/Update';
 import { VoiceScreen } from './ui/Voice';
 
@@ -167,6 +168,7 @@ export function App() {
       <AskUnshare />
       <AskWho reading={reading} />
       {!reading && <Arrivals />}
+      {!reading && <SyncAsk />}
       <Notes />
       <Update />
       <Toasts />

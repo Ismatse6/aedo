@@ -20,6 +20,8 @@ const digestOf = (token: string) => {
 /** How far the clock of each server is from this one, in seconds. */
 const clocks = new Map<string, number>();
 export const setClock = (token: string, theirs: number) => void clocks.set(token, theirs - Date.now() / 1000);
+/** The same, in milliseconds. Zero unless it is too far to be understood. */
+export const skew = (token: string) => (clocks.get(token) ?? 0) * 1000;
 
 export interface Signed {
   header: string;

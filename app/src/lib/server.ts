@@ -1,6 +1,6 @@
 import { uiLang } from './i18n';
 import { setClock, sign } from './sign';
-import type { Chapter, Character, Claim, EngineInfo, How, LibraryView, LinkedDevice, Person, Profile, Relative, ServerConfig, ServerInfo, SharedBook, ShownBook, TheirNote, Uploads, Use, Voice } from './types';
+import type { Chapter, Character, Claim, EngineInfo, How, LibraryView, LinkedDevice, Mark, Note, Person, Profile, Relative, ServerConfig, ServerInfo, SharedBook, ShownBook, Stop, TheirNote, Uploads, Use, Voice } from './types';
 
 export type ServerProblem = 'unreachable' | 'mixed' | 'auth' | 'code' | 'not-aedo' | 'old' | 'busy' | 'failed' | 'bad-link';
 
@@ -258,6 +258,26 @@ export const dropBook = (s: ServerConfig, id: string) => call(s, bookUrl(id), { 
 /** The notes of the others who have this book. Mine only come back if they are from another device. */
 export const getNotes = async (s: ServerConfig, id: string) => ((await (await call(s, bookUrl(id, 'notes'))).json()) as { notes: TheirNote[] }).notes;
 export const sendNotes = async (s: ServerConfig, id: string, body: { name: string; notes: object[] }) => ((await (await call(s, bookUrl(id, 'notes'), { body })).json()) as { notes: TheirNote[] }).notes;
+
+// Between the devices of a person
+
+/** What is carried of a book. `by`: the device where it was. */
+export interface Carried {
+  stop?: Stop & { progress: number; page?: number; done?: number; by?: string };
+  marks?: Mark[];
+  notes?: Omit<Note, 'doc'>[];
+  gone?: Record<string, number>;
+}
+export interface SyncInfo {
+  state: 'off' | 'waiting' | 'on';
+  devices: { device: string; name: string; me: boolean }[];
+  /** Devices that already carry what they read, among which the person can say which ones are theirs. */
+  groups: { id: string; devices: { device: string; name: string }[] }[];
+}
+export const getSync = async (s: ServerConfig) => (await (await call(s, '/api/sync')).json()) as SyncInfo;
+export const setSync = async (s: ServerConfig, o: { on: boolean; join?: string } | { device: string; yes: boolean }) => (await (await call(s, '/api/sync', { body: o })).json()) as SyncInfo;
+export const swapBooks = async (s: ServerConfig, o: { group: string; since: number; want: string[]; books: Record<string, Carried> }) =>
+  (await (await call(s, '/api/sync/books', { body: o, timeout: 60000 })).json()) as { group: string; rev: number; more: boolean; books: Record<string, Carried> };
 
 // The family
 

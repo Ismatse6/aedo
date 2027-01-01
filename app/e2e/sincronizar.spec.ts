@@ -1,0 +1,174 @@
+import { expect, test, type Browser, type Page, type TestInfo } from '@playwright/test';
+import { carry, fakeServer, linked, type Carry, type Fake } from './fake';
+
+const errors: string[] = [];
+test.beforeEach(() => void (errors.length = 0));
+test.afterEach(() => expect(errors).toEqual([]));
+
+const story = Array.from({ length: 80 }, (_, i) => `En el día ${i + 1} salió al camino por la mañana y no volvió hasta que se hizo de noche.`).join('\n\n');
+async function device(browser: Browser, info: TestInfo, sync: Carry, seconds = 20): Promise<{ page: Page; fake: Fake }> {
+  const context = await browser.newContext(info.project.use as object);
+  const page = await context.newPage();
+  page.on('pageerror', (e) => errors.push(String(e)));
+  const fake = await fakeServer(page, { sync, seconds });
+  await linked(page);
+  return { page, fake };
+}
+const add = async (page: Page, title = 'El camino') => {
+  await page.goto('./#/');
+  await page.getByRole('button', { name: 'Añadir', exact: true }).first().click();
+  await page.getByRole('button', { name: 'Pegar texto' }).click();
+  await page.getByPlaceholder('Título (opcional)').fill(title);
+  await page.getByRole('textbox', { name: 'Pegar texto' }).fill(story);
+  await page.locator('dialog').getByRole('button', { name: 'Añadir', exact: true }).click();
+  await expect(page.locator('.sheet')).toBeVisible();
+};
+const turnOn = async (page: Page, who?: string) => {
+  await page.goto('./#/settings/sync');
+  await page.getByRole('switch', { name: 'Sincronizar este dispositivo' }).click();
+  const ask = page.getByRole('dialog', { name: '¿Sincronizar este dispositivo?' });
+  await expect(ask).toContainText('sin cifrar');
+  await ask.getByRole('button', { name: who ?? 'Activar' }).click();
+};
+const open = async (page: Page) => {
+  await page.goto('./#/');
+  await page.getByRole('link', { name: /El camino/ }).first().click();
+  await expect(page.locator('.sheet')).toBeVisible();
+};
+/** Goes to a sentence without leaving it playing. */
+const goTo = async (page: Page, n: number) => {
+  await page.locator('.s').nth(n).click();
+  await expect(page.locator('.s.on')).toContainText(`día ${n + 1} `);
+  await page.getByRole('button', { name: 'Pausar' }).click();
+};
+const at = (c: Carry) => (Object.values(c.books)[0]?.stop as { block?: number } | undefined)?.block;
+
+test('el segundo dispositivo espera a que el primero lo acepte, y sigue por donde iba', async ({ browser }, info) => {
+  const sync = carry();
+  const { page: phone } = await device(browser, info, sync);
+  await add(phone);
+  await goTo(phone, 30);
+  await turnOn(phone);
+  await expect(phone.getByText(/^Al día/)).toBeVisible();
+  await expect.poll(() => at(sync)).toBe(30);
+  const { page: tablet } = await device(browser, info, sync);
+  await add(tablet);
+  await turnOn(tablet, 'Aparato 1');
+  await expect(tablet.getByText('Falta que aceptes este dispositivo')).toBeVisible();
+  expect(Object.values(sync.books)).toHaveLength(1);
+  const ask = phone.getByRole('dialog', { name: '¿Este dispositivo es tuyo?' });
+  await ask.getByRole('button', { name: 'Sí, es mío' }).click();
+  await expect(tablet.getByText(/^Al día/)).toBeVisible({ timeout: 10000 });
+  await open(tablet);
+  await expect(tablet.locator('.s.on')).toContainText('día 31 ');
+  // And what is read here goes back there, where the book is not open.
+  await goTo(tablet, 60);
+  await expect.poll(() => at(sync), { timeout: 10000 }).toBe(60);
+  await open(phone);
+  await expect(phone.locator('.s.on')).toContainText('día 61 ');
+});
+
+/** Two devices that already sync, with the same book. */
+async function pair(browser: Browser, info: TestInfo) {
+  const sync = carry();
+  const [a, b] = [await device(browser, info, sync), await device(browser, info, sync)];
+  await add(a.page);
+  await turnOn(a.page);
+  await expect(a.page.getByText(/^Al día/)).toBeVisible();
+  await add(b.page);
+  await turnOn(b.page, 'Aparato 1');
+  await a.page.getByRole('dialog').getByRole('button', { name: 'Sí, es mío' }).click();
+  await expect(b.page.getByText(/^Al día/)).toBeVisible({ timeout: 10000 });
+  return { sync, a: a.page, b: b.page };
+}
+
+test('dice de dónde viene el punto y deja volver al de aquí', async ({ browser }, info) => {
+  const { sync, a, b } = await pair(browser, info);
+  await open(b);
+  await goTo(b, 10);
+  await expect.poll(() => at(sync), { timeout: 10000 }).toBe(10);
+  await open(a);
+  await expect(a.locator('.s.on')).toContainText('día 11 ', { timeout: 10000 });
+  await goTo(a, 70);
+  // It is open there, and nobody is listening: it goes by itself.
+  await expect(b.locator('.s.on')).toContainText('día 71 ', { timeout: 10000 });
+  await b.getByRole('button', { name: 'Volver a donde estaba' }).click();
+  await expect(b.locator('.s.on')).toContainText('día 11 ');
+  await expect(a.locator('.s.on')).toContainText('día 11 ', { timeout: 10000 });
+  // With the book closed, it is said when it is opened.
+  await a.goto('./#/');
+  await expect(a.getByRole('heading', { name: 'El camino' }).first()).toBeVisible();
+  await a.evaluate(() => location.reload());
+  await goTo(b, 50);
+  await expect.poll(() => at(sync), { timeout: 10000 }).toBe(50);
+  await a.waitForTimeout(1500);
+  await open(a);
+  await expect(a.locator('.s.on')).toContainText('día 51 ');
+  await expect(a.getByText('Sigues por donde lo dejaste en «Aparato 2»')).toBeVisible();
+});
+
+test('abrir un libro no cuenta como leerlo, y a quien escucha no se le mueve', async ({ browser }, info) => {
+  const { sync, a, b } = await pair(browser, info);
+  await open(a);
+  await goTo(a, 40);
+  await expect.poll(() => at(sync), { timeout: 10000 }).toBe(40);
+  await open(b);
+  await expect(b.locator('.s.on')).toContainText('día 41 ', { timeout: 10000 });
+  await b.waitForTimeout(3000);
+  expect((Object.values(sync.books)[0].stop as { by: string }).by).toBe('Aparato 1');
+  await b.getByRole('button', { name: 'Escuchar', exact: true }).click();
+  await expect(b.getByRole('button', { name: 'Pausar' })).toBeVisible();
+  await goTo(a, 5);
+  await expect(b.getByText('En «Aparato 1» has seguido por otro sitio')).toBeVisible({ timeout: 10000 });
+  await expect(b.locator('.s.on')).toContainText(/día 4[01] /);
+});
+
+test('las notas y los marcadores se juntan, y lo borrado no vuelve', async ({ browser }, info) => {
+  const { a, b } = await pair(browser, info);
+  const note = async (page: Page, n: number, text: string) => {
+    await goTo(page, n);
+    await page.getByRole('button', { name: 'Poner una nota en esta frase' }).click();
+    await page.getByPlaceholder('Lo que quieras recordar').fill(text);
+    await page.locator('dialog').getByRole('button', { name: 'Guardar' }).click();
+  };
+  const mark = (page: Page) => page.getByRole('button', { name: 'Marcapáginas', exact: true });
+  await open(a);
+  await open(b);
+  await note(a, 3, 'Lo del móvil');
+  await expect(b.locator('.pin')).toHaveCount(1, { timeout: 10000 });
+  await note(b, 20, 'Lo de la tableta');
+  await expect(a.locator('.pin')).toHaveCount(2, { timeout: 10000 });
+  await mark(a).click();
+  await expect(mark(b)).toHaveAttribute('aria-pressed', 'true', { timeout: 10000 });
+  await mark(b).click();
+  await expect(mark(a)).toHaveAttribute('aria-pressed', 'false', { timeout: 10000 });
+  await b.locator('.pin').first().click();
+  await b.locator('dialog').getByRole('button', { name: 'Eliminar' }).click();
+  await expect(a.locator('.pin')).toHaveCount(1, { timeout: 10000 });
+  await b.getByRole('button', { name: 'Deshacer' }).last().click();
+  await expect(a.locator('.pin')).toHaveCount(2, { timeout: 10000 });
+  // What is corrected here is corrected there.
+  await a.locator('.pin').first().click();
+  await a.getByPlaceholder('Lo que quieras recordar').fill('Corregida');
+  await a.locator('dialog').getByRole('button', { name: 'Guardar' }).click();
+  await expect(b.getByRole('button', { name: /Corregida/ })).toBeVisible({ timeout: 10000 });
+});
+
+test('no sale nada de aquí hasta que se activa, y un servidor anterior no lo ofrece', async ({ browser, page }, info) => {
+  const sync = carry();
+  const { page: phone, fake } = await device(browser, info, sync);
+  await add(phone);
+  await goTo(phone, 12);
+  await phone.waitForTimeout(2500);
+  expect(sync.books).toEqual({});
+  await turnOn(phone);
+  await expect(phone.getByText(/^Al día/)).toBeVisible();
+  await phone.getByRole('switch', { name: 'Sincronizar este dispositivo' }).click();
+  await expect(phone.getByRole('switch', { name: 'Sincronizar este dispositivo' })).toHaveAttribute('aria-checked', 'false');
+  expect(fake.sync!.on).toEqual([]);
+  await fakeServer(page);
+  await linked(page);
+  await page.goto('./#/settings');
+  await expect(page.getByRole('link', { name: /Conexión y dispositivos/ })).toBeVisible();
+  await expect(page.getByRole('link', { name: /Sincronización/ })).toHaveCount(0);
+});
