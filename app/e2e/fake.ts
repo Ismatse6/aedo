@@ -318,7 +318,8 @@ export async function fakeServer(page: Page, o: Partial<Fake> = {}, base = SERVE
         for (const n of x.notes ?? []) {
           const o = old.notes[n.id];
           const who = o && o.shown > n.shown ? o : n;
-          old.notes[n.id] = { ...(o && o.edited >= n.edited ? o : n), shown: who.shown, open: who.open };
+          const text = o && o.edited >= n.edited ? o : n;
+          old.notes[n.id] = { ...text, shown: who.shown, open: who.open && (text === who || text.open || o?.edited === n.edited) };
         }
         for (const [id, at] of Object.entries(old.gone)) {
           if (old.marks[id]?.at <= at) delete old.marks[id];

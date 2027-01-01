@@ -176,8 +176,11 @@ export function blend(doc: string, mine: Note[], r: Pick<Carried, 'notes' | 'gon
     // The text and who can read it go each on their own: correcting a word does not open again what was closed.
     const words = edited(n) > edited(old);
     const who = shown(n) > shown(old) || (shown(n) === shown(old) && !n.open) ? n : old;
-    if (!words && !!who.open === !!old.open && shown(who) === shown(old)) continue;
-    put.push({ ...(words ? n : old), doc: old.doc, open: who.open || undefined, shown: shown(who) });
+    const text = words ? n : old;
+    // What is opened is the text that one had in front: a later one, written for oneself, is not shown until it is chosen again.
+    const open = (who.open && (text === who || text.open || edited(n) === edited(old))) || undefined;
+    if (!words && !!open === !!old.open && shown(who) === shown(old)) continue;
+    put.push({ ...text, doc: old.doc, open, shown: shown(who) });
     if (words && !told && old.base !== undefined && edited(old) > (base ?? 0) && old.text !== n.text) put.push(spare(old));
   }
   // One that was taken away and came back has both things said of it.

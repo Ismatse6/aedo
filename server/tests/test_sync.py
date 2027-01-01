@@ -653,3 +653,20 @@ def test_without_room_a_note_that_never_arrived_is_no_longer_read_either(tmp_pat
     s.swap("movil", g, {A: {"gone": {"x": t, "y": t}}}, [], 0)
     assert s.swap("movil", g, {A: {"stop": stop(), "gone": {"x": t, "y": t, "n1": t + 50}}}, [], 0)["full"]
     assert s.fresh("movil", [open_]) == []
+
+
+@pytest.mark.parametrize("first", [0, 1])
+def test_opening_a_note_does_not_show_a_later_text_that_was_written_for_oneself(tmp_path, first):
+    s = Sync(tmp_path)
+    s.on("movil", None)
+    g, t = s.peers("movil")["group"], now() - 9000
+    s.swap("movil", g, {A: {"notes": [note("n1", "primera", at=t)]}}, [], 0)
+    opened = note("n1", "primera", at=t, shown=t + 90, open=True)
+    private = note("n1", "lo que no quiero que lean", at=t, edited=t + 50, base=t)
+    for n in (opened, private) if first else (private, opened):
+        s.swap("movil", g, {A: {"notes": [n]}}, [], 0)
+    (got,) = s.swap("movil", g, {}, [A], 0)["books"][A]["notes"]
+    assert got["text"] == private["text"] and not got.get("open")
+    # Y una vez que se ha visto, se puede abrir.
+    s.swap("movil", g, {A: {"notes": [{**got, "open": True, "shown": t + 200}]}}, [], 0)
+    assert s.swap("movil", g, {}, [A], 0)["books"][A]["notes"][0]["open"]

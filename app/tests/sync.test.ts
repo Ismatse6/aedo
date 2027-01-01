@@ -101,3 +101,11 @@ test('borrar una nota en otro dispositivo no se lleva lo que se estaba escribien
   // The server, if it knew it, has already set it aside.
   expect(blend('a', mine, { gone: { n: 30 } }, {}, true).put).toEqual([]);
 });
+
+test('abrir una nota no enseña un texto posterior que se escribió solo para uno', () => {
+  const [opened, mine] = [note({ open: true, shown: 90 }), note({ text: 'en privado', edited: 50 })];
+  for (const [a, b] of [[opened, mine], [mine, opened]]) expect(blend('a', [a], { notes: [b] }, {}, true).put).toMatchObject([{ text: 'en privado', open: undefined, shown: 90 }]);
+  // The same text, or one corrected with the note already open.
+  expect(blend('a', [note({})], { notes: [opened] }, {}, true).put).toMatchObject([{ open: true }]);
+  expect(blend('a', [opened], { notes: [note({ text: 'otra', edited: 95, open: true, shown: 90 })] }, {}, true).put).toMatchObject([{ text: 'otra', open: true }]);
+});

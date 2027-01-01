@@ -107,7 +107,8 @@ def spare(n: dict) -> dict:
 
 def meet(a: dict, b: dict) -> tuple[dict, dict | None]:
     """La nota que había y la que llega. El texto y quién la lee van por separado: corregir una palabra no la vuelve a
-    abrir. También devuelve el texto que se perdería, si quien escribió el otro no lo conocía. Sale lo mismo sea cual sea el
+    abrir. Y abrirla vale para el texto que se tenía delante: uno más nuevo, escrito cuando era solo para uno, no se enseña
+    hasta que se vuelva a elegir. También devuelve el texto que se perdería, si quien escribió el otro no lo conocía. Sale lo mismo sea cual sea el
     orden en que se conecten los dispositivos.
     """
     newer = b["edited"] > a["edited"]
@@ -119,7 +120,10 @@ def meet(a: dict, b: dict) -> tuple[dict, dict | None]:
     who = b if b["shown"] > a["shown"] or (b["shown"] == a["shown"] and not b.get("open")) else a
     out = {k: v for k, v in text.items() if k != "open"} | {"shown": who["shown"]}
     out["seen"] = sorted({*a["seen"], b["edited"]})[-SEEN:]
-    return {**out, "open": True} if who.get("open") else out, spare(rest) if unknown and rest["text"] != text["text"] else None
+    seen = text is who or text.get("open") or text["edited"] == rest["edited"]
+    return {**out, "open": True} if who.get("open") and seen else out, spare(rest) if unknown and rest["text"] != text[
+        "text"
+    ] else None
 
 
 def closed(n: dict, at: int) -> dict:

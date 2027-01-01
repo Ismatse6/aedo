@@ -37,6 +37,14 @@ const open = async (page: Page) => {
 };
 /** Goes to a sentence without leaving it playing. */
 const goTo = async (page: Page, n: number) => {
+  // The page may still be gliding to the place that came from another device.
+  await page.evaluate(async () => {
+    let last = performance.now();
+    const moved = () => (last = performance.now());
+    addEventListener('scroll', moved, true);
+    while (performance.now() - last < 250) await new Promise((r) => setTimeout(r, 50));
+    removeEventListener('scroll', moved, true);
+  });
   await page.locator('.s').nth(n).click();
   await expect(page.locator('.s.on')).toContainText(`día ${n + 1} `);
   await page.getByRole('button', { name: 'Pausar' }).click();
