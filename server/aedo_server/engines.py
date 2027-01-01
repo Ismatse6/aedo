@@ -225,6 +225,12 @@ class Manager:
         except (OSError, ValueError):
             return registry.with_torch(gpu())
 
+    def vram(self, spec: Spec) -> int:
+        """Los MB de la tarjeta que ocupa: los de cómo se instaló, aunque hoy se instalara de otra manera."""
+        if self.installed(spec):
+            return spec.torch.vram_mb if self.uses_torch(spec) else spec.vram_mb
+        return registry.needs(spec, gpu())[0]
+
     def installed(self, spec: Spec) -> bool:
         return (self.dir(spec) / "ready.json").exists()
 
@@ -582,6 +588,22 @@ class Manager:
             threading.Thread(target=work, daemon=True).start()
         else:
             work()
+
+    def free(self, engine: str) -> None:
+        """El administrador pide la memoria. A media frase no: se cortaría, y el motor volvería con la siguiente."""
+        with self.swap:
+            with self.lock:
+                if self.current() != engine:
+                    return
+                if self.speaking or self.queue:
+                    raise EngineError(
+                        tr(
+                            "Ahora mismo está leyendo. Espera a que termine, o pausa los trabajos si prepara una descarga.",
+                            "It is reading right now. Wait until it ends, or pause the jobs if it is preparing a download.",
+                        )
+                    )
+                old, self.worker = self.worker, None
+            old.close()
 
     def unload(self, engine: str | None = None) -> None:
         """Suelta la memoria. La siguiente frase lo vuelve a cargar."""

@@ -18,6 +18,7 @@ from .text import localized, said, tr
 log = logging.getLogger("aedo")
 PER_DEVICE = 20
 KEEP = 86400  # lo que espera un trabajo sin que nadie lo recoja
+RETRY = 2  # segundos hasta volver a probar si ya hay sitio
 PIECE = 400  # resultados que se entregan cada vez
 
 
@@ -55,13 +56,20 @@ class Chore:
     moves: int = 0
     falls: int = 0  # tropiezos seguidos
     waits: str = ""  # `voice`: la voz está usando la tarjeta; `room`: espera a que haya sitio en ella
+    until: float = 0.0  # mientras espera no se vuelve a probar hasta entonces, y los demás pueden seguir
+    busy: bool = False  # hay una parte a medias, o hecha y sin apuntar todavía
     how: str | None = None  # qué hacer si no cabe con la voz (`Mind.how`)
     model: str | None = None  # el que lo está haciendo
     touched: float = field(default_factory=time.monotonic)  # la última vez que alguien lo ha pedido o ha leído en él
 
     @property
     def over(self) -> bool:
-        return self.closed or self.error is not None or self.work.over()
+        return self.closed or self.error is not None or self.done
+
+    @property
+    def done(self) -> bool:
+        """Está todo hecho, y lo último ya se puede recoger."""
+        return self.work.over() and not self.busy
 
 
 class Chores:
@@ -70,7 +78,8 @@ class Chores:
         mind.ready = self._ready
         self.all: dict[tuple[str, str], Chore] = {}
         self.news = threading.Condition()
-        self.now: Chore | None = None  # el que se está haciendo
+        self.now: Chore | None = None  # el que se está haciendo, para contarlo
+        self.at: Chore | None = None  # el que tiene el modelo, o lo está intentando
         self.stopped = False
         self.thread: threading.Thread | None = None
 
@@ -104,13 +113,14 @@ class Chores:
             c.touched = time.monotonic()
             c.work.move(at, whole)
             c.resting = False
+            c.until = 0
             self.news.notify_all()
 
     def drop(self, owner: str, name: str) -> bool:
         """Ya no lo quiere nadie. Si no queda nada más, el modelo suelta la tarjeta sin acabar la pregunta."""
         c = self._close(owner, name)
         with self.news:
-            alone = c is not None and not self._next()
+            alone = c is not None and self.at is not None and self.at.closed and all(x.waits for x in self._pending())
         if alone:
             self.mind.cut()
         return c is not None
@@ -151,16 +161,12 @@ class Chores:
         with self.news:
             if self.paused:
                 return None
-            row = sorted((x for x in self.all.values() if not x.over and not x.resting), key=self._turn, reverse=True)
-            if c not in row or any(x.waits for x in row):
+            # Los que esperan a tener sitio no hacen esperar a los demás.
+            row = sorted((x for x in self._pending() if not x.waits), key=self._turn, reverse=True)
+            if c not in row:
                 return None
             own = [self._own(x) for x in row[: row.index(c) + 1]]
             return None if own[-1] is None else sum(x or 0 for x in own)
-
-    def ahead(self) -> float:
-        """Los segundos de trabajo que ya hay encargados."""
-        with self.news:
-            return sum(self._own(x) or 0 for x in self.all.values() if not x.over and not x.resting)
 
     def _own(self, c: Chore) -> float | None:
         if not c.work.finite():
@@ -199,7 +205,7 @@ class Chores:
                 "total": c.work.total,
                 "done": c.work.done,
                 "next": start + len(items),
-                "over": c.work.over() and len(items) == len(c.made),
+                "over": c.done and len(items) == len(c.made),
                 "state": self.state(c),
                 "left": self.left(c),
                 "mark": self.mark(c),
@@ -220,12 +226,16 @@ class Chores:
     def _ready(self) -> None:
         """El modelo ya tiene la tarjeta: quien esperaba lo ve al momento."""
         with self.news:
+            self.now = self.at
             self.news.notify_all()
+
+    def _pending(self) -> list[Chore]:
+        return [c for c in self.all.values() if not c.over and not c.resting]
 
     def _next(self) -> Chore | None:
         """Primero quien espera para leer, y después el último que alguien ha pedido o abierto: de uno en uno, sin alternarlos."""
-        ready = [c for c in self.all.values() if not c.over and not c.resting]
-        return max(ready, key=self._turn, default=None)
+        now = time.monotonic()
+        return max((c for c in self._pending() if c.until <= now), key=self._turn, default=None)
 
     @staticmethod
     def _turn(c: Chore) -> tuple[bool, float]:
@@ -238,47 +248,53 @@ class Chores:
                     return
                 for k in [k for k, x in self.all.items() if time.time() - x.seen > KEEP]:
                     self.all.pop(k).closed = True
-                was, c = self.now, None if self.paused else self._next()
-                self.now = c
-                if c is not was:
+                # Antes de mirar si están parados: lo que se corte desde aquí también corta lo que se elija ahora.
+                self.mind.since = self.mind.cuts
+                paused = self.paused
+                was, c = self.now, None if paused else self._next()
+                self.at = c
+                if not (c and c.waits):
+                    self.now = c
+                if self.now is not was:
                     self.news.notify_all()
-                free = self.mind.spec is None
-                if not c and free:
-                    self.news.wait(600)
+                if not c and self.mind.spec is None:
+                    soon = min((x.until for x in self._pending()), default=None) if not paused else None
+                    self.news.wait(600 if soon is None else max(0.05, soon - time.monotonic()))
                     continue
+                if c:
+                    c.busy = True
                 moves = c.moves if c else 0
             if not c:
-                self.mind.rest()  # sin trabajo no ocupa la tarjeta ni un momento
+                # Sin trabajo no ocupa la tarjeta ni un momento. Tampoco si a los que quedan no les sirve este.
+                self.mind.rest()
                 continue
+            made, wrong = None, None
             try:
                 made = self._step(c)
-            except Busy as e:
-                with self.news:
-                    if c.waits != e.why:
-                        c.waits = e.why
-                        self.news.notify_all()
-                    if not (self.stopped or self.paused or c.closed):
-                        self.news.wait(2)
-                continue
             except Exception as e:  # noqa: BLE001  un libro que falla no deja sin traducir a los demás
-                known = isinstance(e, EngineError)
-                if not known:
+                wrong = e
+                if not isinstance(e, (EngineError, Busy)):
                     log.exception("Un trabajo con texto ha fallado")
-                with self.news:
+            with self.news:
+                c.busy = False
+                if isinstance(wrong, Busy):
+                    if not self.paused:
+                        c.waits = wrong.why
+                        c.until = time.monotonic() + RETRY
+                elif wrong:
                     # Un tropiezo no estropea un libro; tres seguidos son una avería.
                     c.falls += 1
                     if c.falls >= 3:
-                        c.error = said(e) if known else tr("El modelo de lenguaje ha fallado.", "The language model failed.")
-                        self.news.notify_all()
+                        known = isinstance(wrong, EngineError)
+                        c.error = said(wrong) if known else tr("El modelo de lenguaje ha fallado.", "The language model failed.")
                     elif not self.stopped:
                         self.news.wait(0.5)
-                continue
-            with self.news:
-                c.falls = 0
-                c.waits = ""
-                # Si la lectura se ha movido mientras tanto, hay que volver a mirarlo.
-                c.resting = made is None and c.moves == moves
-                c.made += made or []
+                else:
+                    c.falls = 0
+                    c.waits = ""
+                    # Si la lectura se ha movido mientras tanto, hay que volver a mirarlo.
+                    c.resting = made is None and c.moves == moves
+                    c.made += made or []
                 self.news.notify_all()
 
     def _step(self, c: Chore) -> list | None:

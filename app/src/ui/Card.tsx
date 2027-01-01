@@ -21,7 +21,7 @@ export function Estimate({ f, units, more = 0, whole, choose }: { f: Forecast; u
   const time = (h?: How) => rough(f.time(units, h) + more, t);
   return (
     <div className="plan">
-      {card && (p.fits || choose) && <p>{t(p.loaded ? 'planLoaded' : p.fits ? 'planFits' : p.why === 'others' ? 'planOthers' : 'planVoice', { m: p.ways[0].name, v: memory(p.ways[0].mb), f: memory(free), t: memory(p.total_mb) })}</p>}
+      {card && (p.fits || choose || p.why === 'others') && <p>{t(p.loaded ? 'planLoaded' : p.fits ? 'planFits' : p.why === 'others' ? 'planOthers' : 'planVoice', { m: p.ways[0].name, v: memory(p.ways[0].mb), f: memory(free), t: memory(p.total_mb) })}</p>}
       {!p.fits && choose && (
         <div className="choices" role="radiogroup" aria-label={t('planChoose')}>
           {p.ways.map((w) => w.how && (
@@ -122,7 +122,7 @@ export function Card({ s, info }: { s: ServerConfig; info: ServerInfo }) {
               </span>
               <em>{p.about && '≈ '}{memory(p.mb)}</em>
               {mine && (p.kind === 'voice'
-                ? <button className="btn small" disabled={busy} aria-label={t('cardFreeOf', { m: p.name })} onClick={() => void act(() => engineAction(s, p.id, 'unload'), t('cardFreed', { m: p.name }))}>{t('cardFree')}</button>
+                ? <button className="btn small" disabled={busy || p.busy} aria-label={t('cardFreeOf', { m: p.name })} onClick={() => void act(() => engineAction(s, p.id, 'unload'), t('cardFreed', { m: p.name }))}>{t('cardFree')}</button>
                 // It only stays while there is work, and would come back at once.
                 : <button className="btn small" disabled={busy} aria-label={t('cardStopOf', { m: p.name })} onClick={() => void act(() => pauseJobs(s, true).then(set), t('cardStopped', { m: p.name }))}>{t('cardStop')}</button>)}
             </li>

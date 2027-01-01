@@ -4,23 +4,25 @@ import { pieces } from './dialogue';
 import { t } from './i18n';
 import { library, toast } from './library';
 import { follows } from './offline';
-import { player, reseat } from './player';
+import { patchDoc, player, reseat } from './player';
 import { collectText, dropText, moveText, orderCast, ServerError, type CastItem, type CastOrder } from './server';
 import { activeServer, settings } from './settings';
 import { refreshServer, status, voiceOf } from './speech';
 import { Store } from './store';
-import { aborted, faceOf, follow, isWhole, merge, pause, shownIn, translating, turned, turningOf, unfollow, type Going } from './tongue';
+import { aborted, faceOf, follow, isWhole, merge, pause, shownIn, translating, turned, turnHow, turningOf, unfollow, type Going } from './tongue';
 import type { Cast, DocContent, DocMeta, How } from './types';
 
 /**
  * Finding out who speaks in a novel. The server reads it all to know its characters, and then goes scene by scene,
  * starting where the reading is. What arrives is used at once; meanwhile the narrator reads the rest.
  */
-type Casting = Going<'translating' | 'meeting' | 'sharing' | 'queued' | 'waiting' | 'room' | 'paused' | 'off' | 'failed'>;
+type Casting = Going<'translating' | 'meeting' | 'sharing' | 'queued' | 'waiting' | 'room' | 'paused' | 'off' | 'failed'> & { /** It is still about the translation. */ turning?: boolean };
 /** How each analysis is going: there may be several, and each one is seen in its book. */
 export const casting = new Store<Record<string, Casting | undefined>>({});
 
-const running = new Map<string, { ctl: AbortController; at: [number, number]; done: Promise<void> }>();
+/** `turning`: it waits for the translation into this language. */
+interface Job { ctl: AbortController; at: [number, number]; done: Promise<void>; turning?: string }
+const running = new Map<string, Job>();
 const chore = (key: string) => `c.${key}`;
 let rev = Date.now();
 
@@ -51,7 +53,7 @@ export async function analyseIn(id: string, to: string | undefined, again = fals
   const ctl = new AbortController();
   const p = player.get();
   const here = p.doc?.id === id ? ([p.chapter, p.segments[p.index]?.block ?? 0] as [number, number]) : ([d.position.chapter, 0] as [number, number]);
-  const job = { ctl, at: here, done: Promise.resolve() };
+  const job: Job = { ctl, at: here, done: Promise.resolve() };
   running.set(key, job);
   job.done = run(d, to, key, job, again, how).finally(() => running.get(key) === job && running.delete(key));
   return job.done;
@@ -63,7 +65,11 @@ export async function castHow(d: DocMeta, how: How) {
   await change(key, (c) => c && { ...c, how });
   const job = running.get(key);
   const s = activeServer(settings.get());
-  if (job && s?.kind === 'aedo') await moveText(s, chore(key), { at: job.at, whole: true, rev: ++rev, how }).catch(() => {});
+  // What waits for room is still the translation.
+  if (job?.turning) {
+    turnHow(d.id, job.turning, how);
+    if (d.tongue?.to === job.turning) void patchDoc(d.id, { tongue: { ...d.tongue, how } });
+  } else if (job && s?.kind === 'aedo') await moveText(s, chore(key), { at: job.at, whole: true, rev: ++rev, how }).catch(() => {});
 }
 
 /** It goes on by itself if it was left halfway. */
@@ -145,7 +151,7 @@ export function partsOf(blocks: CastOrder['blocks'], cast?: Cast | null): number
   return scenes + Number(left) + (known ? 0 : 6 * windows + 8);
 }
 
-async function run(d: DocMeta, to: string | undefined, key: string, job: { ctl: AbortController; at: [number, number] }, again: boolean, how?: How) {
+async function run(d: DocMeta, to: string | undefined, key: string, job: Job, again: boolean, how?: How) {
   const { signal } = job.ctl;
   const say = (state: Casting['state'], more: Partial<Casting> = {}) => {
     const { done, total } = casting.get()[key] ?? { done: 0, total: 0 };
@@ -171,9 +177,10 @@ async function run(d: DocMeta, to: string | undefined, key: string, job: { ctl: 
   if (to && !(await isWhole(d.id, to))) {
     const tell = () => {
       const x = turningOf(d.id, to);
-      if (x) say(x.state === 'working' || x.state === 'resting' || x.state === 'failed' ? 'translating' : x.state, { done: x.done, total: x.total });
+      if (x) say(x.state === 'working' || x.state === 'resting' || x.state === 'failed' ? 'translating' : x.state, { done: x.done, total: x.total, left: x.left, turning: true });
     };
     const off = translating.subscribe(tell);
+    job.turning = to;
     say('translating');
     try {
       if (!signal.aborted) await Promise.race([follow(d, to, job.at, 'cast'), aborted(signal)]);
@@ -181,6 +188,7 @@ async function run(d: DocMeta, to: string | undefined, key: string, job: { ctl: 
       fail(e);
     } finally {
       off();
+      job.turning = undefined;
       // Nobody else may want all of it.
       if (!running.has(key) || running.get(key) === job) unfollow(d.id, to, 'cast');
     }
@@ -277,7 +285,7 @@ async function meet(d: DocMeta, to: string | undefined, key: string, at: number,
   await switching(d.id, to, () =>
     change(key, (old) => {
       const first = !old?.people.length;
-      const cast: Cast = { key, doc: d.id, at, people, narrator, who: {}, fixed: {}, voices: {}, on: first ? !kept : old.on, later: first ? kept || undefined : old.later, ...(old && renumber(old, people)) };
+      const cast: Cast = { key, doc: d.id, at, people, narrator, who: {}, fixed: {}, voices: {}, on: first ? !kept : old.on, how: old?.how, later: first ? kept || undefined : old.later, ...(old && renumber(old, people)) };
       return fill(cast, main, status.get().cast);
     }),
   );

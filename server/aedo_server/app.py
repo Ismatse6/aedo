@@ -367,7 +367,7 @@ class Api:
             "load": m.load,
             "remove": m.remove,
             "cancel": m.abort_install,
-            "unload": m.unload,
+            "unload": m.free,
         }
         if eid not in registry.BY_ID or action not in actions:
             return fail(404, tr("No existe.", "Not found."))
@@ -382,7 +382,11 @@ class Api:
         if action == "unload" and registry.BY_ID[eid] in registry.TEXTS:
             await run_in_threadpool(self.mind.close, registry.BY_ID[eid])
         # Quien abre un libro con una voz de otro motor lo necesita ya, pero no lo elige para todos.
-        more = {"keep": False} if action == "load" and (await self.body(req)).get("keep") is False else {}
+        b = await self.body(req) if action == "load" else {}
+        more = {"keep": False} if b.get("keep") is False else {}
+        if b.get("spare") is True and await run_in_threadpool(self.mind.crowded, registry.BY_ID[eid]):
+            # Solo es por si acaso: no le quita el sitio a un trabajo. La voz se cargará al empezar a escuchar.
+            return Json((await run_in_threadpool(m.describe, [registry.BY_ID[eid]]))[0])
         await run_in_threadpool(partial(actions[action], eid, **more))
         return Json((await run_in_threadpool(m.describe, [registry.BY_ID[eid]]))[0])
 
@@ -596,21 +600,22 @@ class Api:
         def collect() -> dict | None:
             if kind in ("cast", "translate"):
                 plan = self.mind.plan(kind, lang)
-                return plan and {**plan, "ahead": self.chores.ahead(), "paused": self.store.read().paused}
+                return plan and {**plan, "ahead": 0, "paused": self.store.read().paused}
             spec = registry.BY_ID.get(req.query_params.get("engine") or "") or registry.BY_ID.get(self.store.read().engine or "")
             if kind != "voice" or spec not in registry.SPECS:
                 return None
             now, text = self.mind.look(), self.mind.current()
             pace, sure = m.pace.of(spec.id, bool(text))
             loaded = m.current() == spec.id
+            fits = loaded or now.room(spec, text)
             return {
                 # Con la voz puesta, el modelo de lenguaje sigue solo si caben los dos.
-                "fits": loaded or not text or now.room(spec, text),
+                "fits": fits,
                 "loaded": loaded,
-                "why": None,
+                "why": None if fits else "text" if now.room(spec) else "others",
                 "total_mb": now.gpu.vram_total_mb,
                 "used_mb": now.used,
-                "ways": [{"how": None, "name": spec.name, "mb": registry.needs(spec, now.gpu)[0], "pace": pace, "sure": sure}],
+                "ways": [{"how": None, "name": spec.name, "mb": m.vram(spec), "pace": pace, "sure": sure}],
                 "ahead": sum(self.batches.left(b) for b in list(self.batches.all.values()) if not b.over),
                 "paused": self.store.read().paused,
             }

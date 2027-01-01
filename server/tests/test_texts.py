@@ -456,6 +456,8 @@ def test_moving_while_it_decides_to_rest_wakes_it_up(tmp_path):
         made=[],
         taken=0,
         touched=0,
+        until=0,
+        busy=False,
         how=None,
         model=None,
     )

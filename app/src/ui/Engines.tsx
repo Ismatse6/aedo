@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { bytes, memory, useT } from '../lib/i18n';
 import { toast } from '../lib/library';
 import { engineAction, ServerError } from '../lib/server';
-import { refreshServer, status } from '../lib/speech';
+import { hasCard, refreshServer, status } from '../lib/speech';
 import { useStore } from '../lib/store';
 import type { EngineInfo, ServerConfig, ServerInfo } from '../lib/types';
 import { Icon } from './icons';
@@ -87,7 +87,7 @@ export function Engines({ s, info }: { s: ServerConfig; info: ServerInfo }) {
   return (
     <section className="set">
       <p className="hint">{t('enginesHint')}</p>
-      {info.card && d.kind !== 'cpu' ? (
+      {hasCard(info) ? (
         <a className="choice" href="#/settings/card"><Icon name="chip" /><span><b>{t('st_card')}</b>{d.vram_used_mb > 0 && <small>{t('cardUsed', { v: memory(d.vram_used_mb), t: memory(d.vram_total_mb) })}</small>}</span><Icon name="right" size={17} className="end" /></a>
       ) : d.vram_used_mb > 0 && (
         <div className="grid-tight">

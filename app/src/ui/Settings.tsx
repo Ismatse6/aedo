@@ -8,7 +8,7 @@ import { toast } from '../lib/library';
 import { isNative, native } from '../lib/native';
 import { liveUrl } from '../lib/server';
 import { activeServer, lookOf, settings, useSettings } from '../lib/settings';
-import { refreshServer, runs, status } from '../lib/speech';
+import { hasCard, refreshServer, runs, status } from '../lib/speech';
 import { useStore } from '../lib/store';
 import { show, update } from '../lib/update';
 import { Listening, lookName, PageLook, ThemePicker } from './Appearance';
@@ -67,7 +67,7 @@ export function SettingsScreen({ part }: { part?: string }) {
         { id: 'server', icon: 'phone', says: info?.update ? t('updateTo', { v: info.update }) : s ? t(st === 'online' ? 'online' : st === 'offline' ? 'offline' : 'checking') : t('noServer'), news: !!info?.update },
         ...(info?.use ? [{ id: 'use' as const, icon: info.use === 'anonymous' ? 'globe' : 'family', says: t(`u_${info.use}`) }] : []),
         ...(info && runs(info) ? [{ id: 'engines' as const, icon: 'voice', says: mainEngine(info)?.name ?? t('noEngine') }] : []),
-        ...(info?.card && info.device.kind !== 'cpu' ? [{ id: 'card' as const, icon: 'chip', says: info.paused ? t('jobPaused') : info.device.vram_used_mb > 0 ? t('cardUsed', { v: memory(info.device.vram_used_mb), t: memory(info.device.vram_total_mb) }) : info.device.name }] : []),
+        ...(info && hasCard(info) ? [{ id: 'card' as const, icon: 'chip', says: info.paused ? t('jobPaused') : info.device.vram_used_mb > 0 ? t('cardUsed', { v: memory(info.device.vram_used_mb), t: memory(info.device.vram_total_mb) }) : info.device.name }] : []),
         ...(l?.limit ? [{ id: 'room' as const, icon: 'library', says: t('roomUsed', { v: bytes(l.used ?? 0), m: bytes(l.limit) }) }] : []),
       ],
     },

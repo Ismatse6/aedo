@@ -1,5 +1,6 @@
 """La tarjeta gráfica: qué cabe, qué se cuenta de ella, cuándo se suelta y lo que se calcula que tarda cada cosa."""
 
+import shutil
 import sys
 import threading
 import time
@@ -259,3 +260,151 @@ def test_nobody_wants_it_and_the_card_is_free_at_once(real):
     assert mind.proc is first and mind.working
     c.request("DELETE", "/api/text/otro")
     assert until(lambda: mind.proc is None, 1)
+
+
+CASTING = {
+    "kind": "cast",
+    "blocks": [[0, 0, [[0, "—Hola, Fermín."]]], [0, 1, [[0, "—Buenos días, Ana."]]]],
+    "people": [{"name": "Ana"}, {"name": "Fermín"}],
+}
+
+
+@unix
+def test_it_is_not_over_until_the_last_part_can_be_collected(real, monkeypatch):
+    c, _, m, _ = real
+    arrived, release = threading.Event(), threading.Event()
+    monkeypatch.setattr(m.pace, "add", lambda *_: arrived.set() or release.wait(5))
+    chat = Mind.chat
+    monkeypatch.setattr(Mind, "chat", lambda *a, **k: chat(*a, **k) and ('{"1":"Ana","2":"Fermín"}', []))
+    assert c.post("/api/text/libro", json=CASTING).status_code == 200
+    assert arrived.wait(3)
+    for _ in range(3):
+        j = c.get("/api/text/libro/0?mark=").json()
+        assert not (j["over"] and not j["items"])
+    release.set()
+    items, last = gather(c)
+    assert last["over"] and len([x for x in items if x[0] == "who"]) == 2
+
+
+@unix
+def test_pausing_or_leaving_it_while_it_starts_stops_it(real, monkeypatch):
+    c, _, _, minds = real
+    launch = Mind._launch
+    for leave in (False, True):
+        arrived, release = threading.Event(), threading.Event()
+        monkeypatch.setattr(Mind, "_launch", lambda *a, go=(arrived, release): go[0].set() or go[1].wait(5) and launch(*a))
+        c.post("/api/text/libro", json={"lang": "en", "blocks": book(4, 4)})
+        mind = minds[-1]
+        assert arrived.wait(3) and not mind.proc
+        if leave:
+            c.request("DELETE", "/api/text/libro")
+        else:
+            c.post("/api/card", json={"paused": True})
+        release.set()
+        assert until(lambda mind=mind: mind.spec is None and not mind.lock.locked())
+        time.sleep(0.2)
+        assert mind.worked == 0 and mind.proc is None
+        if not leave:
+            assert c.get("/api/text/libro/0?mark=").json()["state"] == "paused"
+            c.request("DELETE", "/api/text/libro")
+            c.post("/api/card", json={"paused": False})
+
+
+def small(m):
+    """Iris, con el mismo programa de mentira que Hermes."""
+    have(m, IRIS)
+    shutil.copytree(m.dir(HERMES) / "bin", m.dir(IRIS) / "bin")
+
+
+@unix
+@pytest.mark.parametrize("order", [("cabe", "espera"), ("espera", "cabe")])
+@pytest.mark.parametrize("how", ["wait", "turn"])
+def test_one_that_waits_does_not_stop_the_others_nor_keeps_the_card(real, monkeypatch, order, how):
+    c, store, m, minds = real
+    small(m)
+    see(monkeypatch, LAPTOP)
+    m.worker = FakeWorker(HOMERO)
+    store.update(engine=HOMERO.id)
+    m.heard = time.monotonic()  # alguien escucha: por turnos, también tiene que esperar
+    c.post("/api/card", json={"paused": True})
+    for name in order:
+        c.post(f"/api/text/{name}", json={"lang": "en", "blocks": book(1, 1), "how": "small" if name == "cabe" else how})
+    c.post("/api/card", json={"paused": False})
+    assert gather(c, "cabe")[1]["over"]
+    assert until(lambda: c.get("/api/text/espera/0?mark=").json()["state"] == ("room" if how == "wait" else "voice"))
+    assert until(lambda: minds[-1].proc is None, 3) and m.worker
+    # En cuanto se va la voz, le toca.
+    m.worker = None
+    m.heard = -1e9
+    assert gather(c, "espera")[1]["over"]
+
+
+@unix
+def test_opening_a_book_does_not_take_the_card_from_a_job(real, monkeypatch):
+    c, store, m, minds = real
+    have(m, HOMERO)
+    see(monkeypatch, LAPTOP)
+    m.worker = None
+    store.update(engine=HOMERO.id)
+    loaded = []
+    monkeypatch.setattr(m, "load", lambda e, **_: loaded.append(e))
+    c.post("/api/text/libro", json={"lang": "en", "blocks": book(50, 5), "whole": True})
+    assert until(lambda: minds[-1].worked)
+    assert c.post("/api/engines/qwen/load", json={"spare": True}).json()["state"] == "installed"
+    assert not loaded and minds[-1].working | (minds[-1].proc is not None)
+    c.request("DELETE", "/api/text/libro")
+    assert until(lambda: minds[-1].proc is None)
+    c.post("/api/engines/qwen/load", json={"spare": True})
+    assert loaded == ["qwen"] or until(lambda: loaded)
+
+
+def test_the_voice_is_not_taken_away_in_the_middle_of_a_sentence(linked):  # noqa: F811
+    c, _, m = linked
+    w = m.worker
+    w.gate.clear()
+    job = m.submit("Hola.", w.spec.id, {"id": "x"}, "es", 0)
+    assert until(lambda: w.calls)
+    r = c.post(f"/api/engines/{w.spec.id}/unload")
+    assert r.status_code >= 400 and "reading right now" in r.text and m.worker is w
+    w.gate.set()
+    assert job.done.wait(2) and not job.error
+    assert until(lambda: not m.speaking)
+    assert c.post(f"/api/engines/{w.spec.id}/unload").status_code == 200 and m.worker is None
+
+
+def test_a_download_cancelled_while_paused_makes_nothing(linked):  # noqa: F811
+    c, _, m = linked
+    c.post("/api/card", json={"paused": True})
+    lines = [["uno", "Hola.", 0], ["dos", "Adiós.", 0]]
+    assert c.post("/api/batch/a", json={"lang": "es", "lines": lines}).status_code == 200
+    time.sleep(0.1)
+    c.request("DELETE", "/api/batch/a")
+    time.sleep(0.2)
+    assert not m.worker.calls
+
+
+def test_a_voice_without_card_bothers_nobody(linked, monkeypatch):  # noqa: F811
+    c, _, m = linked
+    have(m, HERMES)
+    see(monkeypatch, Gpu("portátil", "cuda", 8188, 600, vulkan=True))
+    assert m.current() == "kokoro" and c.get("/api/plan/cast").json()["fits"]
+
+
+def test_a_voice_does_not_fit_if_others_use_the_card(linked, monkeypatch):  # noqa: F811
+    c, _, m = linked
+    have(m, HOMERO)
+    see(monkeypatch, Gpu("portátil", "cuda", 8188, 7400, vulkan=True))
+    j = c.get("/api/plan/voice?engine=qwen").json()
+    assert not j["fits"] and j["why"] == "others"
+
+
+def test_an_engine_counts_as_it_was_installed(linked, monkeypatch):  # noqa: F811
+    c, store, m = linked
+    have(m, HOMERO, HERMES)
+    (m.dir(HOMERO) / "ready.json").write_text('{"torch": true}')
+    store.update(engine=HOMERO.id)
+    m.worker = FakeWorker(HOMERO)
+    monkeypatch.setattr(registry, "with_torch", lambda _: False)
+    see(monkeypatch, Gpu("torre", "cuda", 12288, 3200, vulkan=True), used=3200)
+    assert m.vram(HOMERO) == HOMERO.torch.vram_mb
+    assert not c.get("/api/plan/cast").json()["fits"]

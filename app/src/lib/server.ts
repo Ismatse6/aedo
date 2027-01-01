@@ -223,8 +223,8 @@ export const getInfo = async (s: ServerConfig, signal?: AbortSignal) => (await (
 export const nextChange = async (s: ServerConfig, seen: string, signal: AbortSignal) => ((await (await call(s, `/api/changes?seen=${encodeURIComponent(seen)}`, { signal, timeout: 40000 })).json()) as { changes: string }).changes;
 /** The narrators, and apart the voices for characters, which older servers do not have. */
 export const getVoices = async (s: ServerConfig) => (await (await call(s, '/api/voices')).json()) as { voices: Voice[]; cast?: Voice[] };
-export const engineAction = async (s: ServerConfig, id: string, action: 'install' | 'load' | 'unload' | 'remove' | 'cancel', /** Whether it becomes the engine of the server, for everyone. */ keep = true) =>
-  (await (await call(s, `/api/engines/${id}/${action}`, { method: 'POST', ...(!keep && { body: { keep } }) })).json()) as EngineInfo;
+export const engineAction = async (s: ServerConfig, id: string, action: 'install' | 'load' | 'unload' | 'remove' | 'cancel', /** Whether it becomes the engine of the server, for everyone. */ keep = true, /** Just in case: only if it takes the graphics card from nobody. */ spare = false) =>
+  (await (await call(s, `/api/engines/${id}/${action}`, { method: 'POST', ...((!keep || spare) && { body: { keep, spare } }) })).json()) as EngineInfo;
 
 export const getDevices = async (s: ServerConfig) => ((await (await call(s, '/api/devices')).json()) as { devices: LinkedDevice[] }).devices;
 export const removeDevice = (s: ServerConfig, id: string) => call(s, `/api/devices/${id}`, { method: 'DELETE' });
@@ -431,10 +431,15 @@ export interface TextDelivery<T = TextBlock> {
   items: T[];
 }
 
+const STATES: TextDelivery['state'][] = ['working', 'voice', 'room', 'queued', 'paused', 'resting'];
+
 /** What is new since a point. With nothing yet, and while it is still at `mark`, the server takes its time to answer. Null when it does not know of it. */
 export async function collectText<T = TextBlock>(s: ServerConfig, name: string, from: number, mark: string, signal?: AbortSignal): Promise<TextDelivery<T> | null> {
   try {
-    return (await (await call(s, `${textUrl(name, from)}?mark=${mark}`, { signal, timeout: 60000 })).json()) as TextDelivery<T>;
+    const r = (await (await call(s, `${textUrl(name, from)}?mark=${mark}`, { signal, timeout: 60000 })).json()) as TextDelivery<T> & { waits?: boolean };
+    // The first servers that could do this only told whether it was waiting for the voice, and a later one may know more states.
+    const state = STATES.includes(r.state) ? r.state : r.waits ? 'voice' : 'working';
+    return { ...r, state, mark: r.mark ?? '' };
   } catch (e) {
     if (e instanceof ServerError && e.status === 404) return null;
     throw e;

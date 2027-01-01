@@ -8,6 +8,7 @@ import os
 import re
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -30,6 +31,10 @@ class Look:
     gpu: Gpu
     parts: list[Part]
     others: int  # lo que ocupan los demás programas, en MB
+    vram: Callable[[Spec], int] | None = None  # lo que ocupa cada modelo tal como está instalado
+
+    def _mb(self, spec: Spec) -> int:
+        return self.vram(spec) if self.vram else registry.needs(spec, self.gpu)[0]
 
     @property
     def used(self) -> int:
@@ -44,13 +49,13 @@ class Look:
         # En un Mac la memoria es la de todo el equipo: la mitad es para lo demás.
         total = g.vram_total_mb / (2 if g.kind == "apple" else 1)
         spare = 300 if g.vram_used_mb else 500
-        return total - self.others >= sum(registry.needs(s, g)[0] for s in specs) + spare
+        return total - self.others >= sum(self._mb(s) for s in specs) + spare
 
     def alone(self, spec: Spec) -> bool:
         """Si cabe sin la voz. Puede quedarse algo corto: lo que no quepa lo hace el procesador, y apenas se nota."""
         g = self.gpu
         half = 2 if g.kind == "apple" else 1
-        return g.kind == "cpu" or g.vram_total_mb / half - self.others >= registry.needs(spec, g)[0] * 0.93
+        return g.kind == "cpu" or g.vram_total_mb / half - self.others >= self._mb(spec) * 0.93
 
 
 def memory_of(pids: list[int], g: Gpu) -> dict[int, int]:
@@ -82,19 +87,19 @@ def _from_kernel(pid: int) -> int:
     return sum(clients.values()) // 1024
 
 
-def look(loaded: list[tuple[Spec, int]]) -> Look:
+def look(loaded: list[tuple[Spec, int]], vram: Callable[[Spec], int] | None = None) -> Look:
     """Cómo está ahora, con los modelos que Aedo tiene en marcha y sus procesos."""
     loaded = [(s, pid) for s, pid in loaded if s.vram_mb]
     g = gpu(max_age=0.5)
     real = memory_of([pid for _, pid in loaded], g) if loaded else {}
     parts = []
     for s, pid in loaded:
-        usual = registry.needs(s, g)[0]
+        usual = vram(s) if vram else registry.needs(s, g)[0]
         mb = real.get(pid, 0)
         # Mientras se carga todavía no ocupa lo suyo, pero ese sitio ya está cogido.
         parts.append(Part(s, mb, False) if mb > usual / 4 else Part(s, usual, True))
     ours = sum(p.mb for p in parts)
-    return Look(g, parts, max(0, g.vram_used_mb - ours))
+    return Look(g, parts, max(0, g.vram_used_mb - ours), vram)
 
 
 # Lo que hace cada modelo en un segundo, hasta que se mide en este ordenador: segundos de voz, caracteres traducidos y escenas de

@@ -208,6 +208,8 @@ class Batches:
         try:
             while not b.closed and not self.stopped and len(b.made) < len(b.lines):
                 self._polite(b)
+                if b.closed or self.stopped:
+                    return
                 # Unas cuantas por delante, para que la tarjeta no pare mientras se comprime la anterior.
                 while len(asked) < AHEAD and following < len(b.lines):
                     _, text, _, voice = b.lines[following]
@@ -219,6 +221,9 @@ class Batches:
                 if not self._wait(b, jobs):
                     return
                 if any(j.error for j in jobs):
+                    self._polite(b)
+                    if b.closed or self.stopped:
+                        return
                     asked[0] = jobs = ask(self.manager, text, b.engine, voice or b.voice, b.lang, BEHIND)
                     if not self._wait(b, jobs):
                         return

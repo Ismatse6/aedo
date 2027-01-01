@@ -70,6 +70,9 @@ test('se ve qué ocupa la tarjeta, y quien administra libera la voz y para los t
   await here.getByRole('switch', { name: 'Pausar trabajos' }).click();
   await expect(here).toContainText('En marcha');
   expect(f.card!.paused).toBe(false);
+  // In the middle of a sentence it is not taken away.
+  await expect(here.getByRole('button', { name: 'Liberar Homero' })).toBeDisabled();
+  f.card!.parts = [{ ...voice, busy: false }];
   await here.getByRole('button', { name: 'Liberar Homero' }).click();
   await expect.poll(() => f.resting).toBe(true);
   await expect(here.getByRole('listitem').filter({ hasText: 'Homero' })).toHaveCount(0);
@@ -85,6 +88,15 @@ test('quien no administra lo ve, pero no lo toca', async ({ page }) => {
   await expect(here).toContainText('Los trabajos están en pausa');
   await expect(here.getByRole('button')).toHaveCount(0);
   await expect(here.getByRole('switch')).toHaveCount(0);
+});
+
+test('sin tarjeta también se reanudan los trabajos que quedaron en pausa', async ({ page }) => {
+  const f = await fakeServer(page, { card: { ...quiet, parts: [], paused: true }, cpu: true });
+  await linked(page);
+  await page.goto('./#/settings');
+  await page.getByRole('link', { name: /Tarjeta gráfica/ }).click();
+  await page.getByRole('switch', { name: 'Pausar trabajos' }).click();
+  await expect.poll(() => f.card!.paused).toBe(false);
 });
 
 test('un servidor anterior no enseña nada de la tarjeta', async ({ page }) => {

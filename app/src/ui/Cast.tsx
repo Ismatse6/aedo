@@ -131,7 +131,10 @@ export function Characters({ d, onClose, speaking }: { d: DocMeta; onClose: () =
   const content = useStore(player, (s) => (s.doc?.id === d.id ? s.content : null));
   const parts = useMemo(() => (ask && content ? partsOf(blocksOf(content), again || cast?.renew ? null : cast) : 0), [ask, content, again, !cast]);
   const raw = useMemo(() => (ask && shownIn(d) && content ? content.chapters.reduce((n, x) => n + x.blocks.reduce((m, b) => m + (b.raw ? b.text.length : 0), 0), 0) : 0), [ask, content]);
-  const turn = useForecast(raw ? `translate?lang=${encodeURIComponent(shownIn(d)!)}` : null, d.tongue?.how);
+  // While it waits for the translation, what has to fit is the model that does it.
+  const turning = useStore(casting, (x) => !!x[castKey(d.id, shownIn(d))]?.turning);
+  const turn = useForecast(raw ? `translate?lang=${encodeURIComponent(shownIn(d)!)}` : null, (turning ? picked : undefined) ?? d.tongue?.how);
+  const first = turning && turn ? turn : plan;
   const choose = (how: How) => {
     pick(how);
     if (busy) void castHow(d, how);
@@ -173,7 +176,7 @@ export function Characters({ d, onClose, speaking }: { d: DocMeta; onClose: () =
         !now && <p className="hint">{t('castOffline')}</p>
       ) : info?.cast ? (
         <>
-        {plan && ask && <Estimate f={plan} units={busy ? 0 : parts} more={turn && raw ? turn.time(raw) : 0} choose={choose} />}
+        {first && ask && <Estimate f={first} units={busy ? 0 : parts} more={turn && raw ? turn.time(raw) : 0} choose={choose} />}
         <div className="row wrap end">
           {now?.bad && cast && !cast.done && !cast.paused && <button className="btn" onClick={() => void giveUp(d)}>{t('castStop')}</button>}
           {busy ? <button className="btn" onClick={() => void giveUp(d)}>{t('castStop')}</button>
