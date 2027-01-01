@@ -152,7 +152,7 @@ test('un análisis a medias sigue otro día por donde iba', async ({ page }) => 
 });
 
 test('la descarga espera a saber quién habla, y lleva la voz de cada uno', async ({ page }) => {
-  await start(page, { turned: 1, turnDelay: 250 });
+  await start(page, { turned: 1, turnDelay: 1000 });
   await analyse(page);
   await close(page);
   await menu(page, 'Descargar audio');
