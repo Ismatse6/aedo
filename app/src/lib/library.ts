@@ -185,16 +185,16 @@ export async function importLink(link: string): Promise<DocMeta> {
   return store(await parseHtml(r.html ?? '', new URL(r.url).hostname, true), 'web', undefined, r.url, shareTo());
 }
 
-/** Deletes a document and returns how to bring it back while the notice is visible. */
+/** Deletes a document and returns how to bring it back while the notice is visible. It fails, and deletes nothing, if what the other devices do not know yet cannot be kept. */
 export async function removeDoc(id: string): Promise<() => Promise<void>> {
   const meta = library.get().docs.find((d) => d.id === id);
-  const written = notesOf(id);
   const [content, file, cover, texts, casts] = await Promise.all([getContent(id), getFile(id), getCover(id), allTexts(id), allCasts(id)]);
   if (meta?.saved) (await import('./offline')).forget(id);
   if (meta?.tongue) (await import('./tongue')).abandon(id);
   if (casts.length) (await import('./casting')).abandon(id);
   // What was done here and could not be told yet still has to be, although the book is no longer here.
-  if (meta) await (await import('./sync')).keepLate(meta, written);
+  if (meta && content) await (await import('./sync')).keepLate(meta, content);
+  const written = notesOf(id);
   // First from the list: whatever was being written about it would bring it back.
   library.set((l) => ({ docs: l.docs.filter((d) => d.id !== id) }));
   notes.set((s) => ({ list: s.list.filter((n) => n.doc !== id) }));

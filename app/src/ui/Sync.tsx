@@ -5,7 +5,7 @@ import { ServerError, type SyncInfo } from '../lib/server';
 import { activeServer, useSettings } from '../lib/settings';
 import { status } from '../lib/speech';
 import { useStore } from '../lib/store';
-import { accept, askSync, syncing, turnOff, turnOn } from '../lib/sync';
+import { accept, askSync, syncing, turnOff, turnOn, whose } from '../lib/sync';
 import type { ServerConfig, ServerInfo } from '../lib/types';
 import { Icon } from './icons';
 import { Sheet, Switch } from './kit';
@@ -16,6 +16,7 @@ export function Syncing({ s, info }: { s: ServerConfig; info: ServerInfo }) {
   const { busy, at, problem, over } = useStore(syncing, (x) => x);
   const [now, setNow] = useState<SyncInfo | null>(null);
   const [asking, setAsking] = useState(false);
+  const [was, setWas] = useState<string>();
   const [working, setWorking] = useState(false);
   const state = s.sync ? (info.sync?.state ?? 'off') : 'off';
   useEffect(() => {
@@ -25,7 +26,7 @@ export function Syncing({ s, info }: { s: ServerConfig; info: ServerInfo }) {
   }, [s.id, state, info.changes]);
   const oops = (e: unknown) => toast(e instanceof ServerError && e.detail ? e.detail : t('p_unreachable'), 'error');
   // Which ones there are may have changed since this was opened.
-  const ask = () => askSync(s).then(setNow, () => {}).then(() => setAsking(true));
+  const ask = () => Promise.all([askSync(s).then(setNow, () => {}), whose(s).then(setWas, () => {})]).then(() => setAsking(true));
   const set = async (join?: string) => {
     setAsking(false);
     setWorking(true);
@@ -78,6 +79,7 @@ export function Syncing({ s, info }: { s: ServerConfig; info: ServerInfo }) {
       {asking && (
         <Sheet title={t('syncAsk')} onClose={() => setAsking(false)} calm>
           <p>{t('syncAskBody', { s: s.name })}</p>
+          {was && <p className="err">{t('syncWas', { p: was })}</p>}
           {others.length ? (
             <>
               <h3>{t('syncWhich')}</h3>

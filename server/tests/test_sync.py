@@ -524,7 +524,9 @@ def test_correcting_twice_before_hearing_back_is_not_a_conflict(tmp_path):
     s.on("movil", None)
     g, t = s.peers("movil")["group"], now() - 9000
     for i in range(3):
-        s.swap("movil", g, {A: {"notes": [note("n1", f"versión {i}", at=t, edited=t + i, base=t)]}}, [], 0)
+        s.swap(
+            "movil", g, {A: {"notes": [note("n1", f"versión {i}", at=t, edited=t + i, base=t, trail=[*range(t, t + i)])]}}, [], 0
+        )
     assert [n["text"] for n in s.swap("movil", g, {}, [A], 0)["books"][A]["notes"]] == ["versión 2"]
 
 
@@ -558,3 +560,59 @@ def test_the_limit_counts_what_is_about_to_come_in(tmp_path, monkeypatch):
     monkeypatch.setattr(sync, "SIZE", 2000)
     assert not s.swap("movil", g, {A: {"notes": [note("n1", "x" * 500)]}}, [], 0)["full"]
     assert s.swap("movil", g, {B: {"notes": [note("n1", "x" * 1900)]}}, [], 0)["full"]
+
+
+@pytest.mark.parametrize("first", ["corregir", "borrar"])
+def test_deleting_a_note_does_not_take_away_what_another_one_was_writing(tmp_path, first):
+    s = Sync(tmp_path)
+    s.on("movil", None)
+    g, t = s.peers("movil")["group"], now() - 9000
+    s.swap("movil", g, {A: {"notes": [{**note("n1", "primera", at=t), "open": True}]}}, [], 0)
+    fix = {"notes": [{**note("n1", "corregida", at=t, edited=t + 20, base=t), "open": True}]}
+    wipe = {"gone": {"n1": t + 30}, "wiped": {"n1": t}}
+    for b in (fix, wipe) if first == "corregir" else (wipe, fix):
+        s.swap("movil", g, {A: b}, [], 0)
+    # Repetirlo, porque la respuesta se perdió, no la trae otra vez.
+    (got,) = s.swap("movil", g, {A: fix}, [A], 0)["books"][A]["notes"]
+    assert (got["id"], got["text"]) == (sha256(f"n1:{t + 20}".encode()).hexdigest()[:32], "corregida") and "open" not in got
+    s.swap("movil", g, {A: {"gone": {got["id"]: now()}, "wiped": {got["id"]: t + 20}}}, [], 0)
+    assert "notes" not in s.swap("movil", g, {A: fix}, [A], 0)["books"][A]
+
+
+def test_what_was_known_when_it_was_deleted_does_not_come_back(tmp_path):
+    s = Sync(tmp_path)
+    s.on("movil", None)
+    g, t = s.peers("movil")["group"], now() - 9000
+    fix = {"notes": [note("n1", "corregida", at=t, edited=t + 20, base=t)]}
+    s.swap("movil", g, {A: fix}, [], 0)
+    s.swap("movil", g, {A: {"gone": {"n1": t + 30}, "wiped": {"n1": t + 20}}}, [], 0)
+    assert "notes" not in s.swap("movil", g, {A: fix}, [A], 0)["books"][A]
+
+
+def test_two_windows_of_the_same_device_do_not_step_on_each_other(tmp_path):
+    s = Sync(tmp_path)
+    s.on("movil", None)
+    g, t = s.peers("movil")["group"], now() - 9000
+    for n in (
+        note("n1", "primera", at=t),
+        note("n1", "una", at=t, edited=t + 10, base=t),
+        note("n1", "otra", at=t, edited=t + 20, base=t),
+    ):
+        s.swap("movil", g, {A: {"notes": [n]}}, [], 0)
+    assert sorted(n["text"] for n in s.swap("movil", g, {}, [A], 0)["books"][A]["notes"]) == ["otra", "una"]
+
+
+def test_without_knowing_who_is_in_the_family_nothing_is_erased(linked):  # noqa: F811
+    c, store, m = linked
+    a_family(c, store)
+    swap(c, books={A: {"notes": [note("n1")]}})
+    path = store.root / "family.json"
+    good = path.read_text()
+    path.write_text(good[:20])
+    again = TestClient(app_module.create(store, m, web=store.root / "nada"), base_url="http://localhost:7333", headers=c.headers)
+    again.get("/api/info")
+    assert again.get("/api/family").status_code == 503
+    assert path.read_text() == good[:20] and list((store.root / "sync").glob("*/*.json"))
+    path.write_text(good)
+    assert again.get("/api/info").json()["sync"]["state"] == "on"
+    assert swap(again)["books"][A]["notes"][0]["id"] == "n1"

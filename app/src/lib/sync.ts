@@ -1,7 +1,7 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 import { hash } from './clips';
-import { changeLate, changeNotes, getContent, getLate, getSynced, putSynced, type Synced } from './db';
+import { changeLate, changeNotes, changeSynced, getContent, getLate, getSynced, putSynced, type Synced } from './db';
 import { update } from './enrich';
 import { t } from './i18n';
 import { library, toast } from './library';
@@ -35,7 +35,25 @@ const blank = (id: string): Synced => ({ id, group: '', since: 0, at: 0, has: {}
 async function forgetAll(id: string) {
   turn++;
   seen = '';
-  await Promise.all([putSynced(blank(id)), changeLate(() => ({}))]);
+  await Promise.all([changeSynced(id, (s) => ({ ...blank(id), who: s.who })), changeLate(id, () => ({}))]);
+}
+/** Who it was carried for the last time from this device, if it was someone else: what it has is theirs. */
+export async function whose(s: ServerConfig): Promise<string | undefined> {
+  const who = (await getSynced(s.id))?.who;
+  return who && who.id !== s.me?.id ? who.name : undefined;
+}
+/**
+ * The server has forgotten this device, and it is a new one for it. What was closed on the others meanwhile is not known:
+ * until it is, nobody reads from here what was open.
+ */
+export async function relinked(id: string) {
+  if (!(await getSynced(id))?.group) return;
+  const list = notes.get().list.filter((n) => n.open).map((n) => ({ ...n, open: undefined, shown: 0 }));
+  if (list.length) {
+    notes.set((s) => ({ list: s.list.map((n) => list.find((x) => x.id === n.id) ?? n) }));
+    await changeNotes(list, []);
+  }
+  await forgetAll(id);
 }
 
 /** `join`: the devices of the person, when it is not of a family and another one has to accept this. */
@@ -43,6 +61,7 @@ export async function turnOn(s: ServerConfig, join?: string): Promise<SyncInfo> 
   const r = await setSync(s, { on: true, join });
   // Whatever was told the last time it was on, nobody may have it any more.
   await forgetAll(s.id);
+  await putSynced({ ...blank(s.id), ...(s.me && { who: { id: s.me.id, name: s.me.name } }) });
   flag(s.id, true);
   await refreshServer();
   return r;
@@ -82,12 +101,14 @@ const latest = (...all: (Times | undefined)[]) => {
   return out;
 };
 const goneOf = (docs: DocMeta[]) => latest(...docs.map((d) => d.gone));
+/** Where the person is, in any of them. */
+const ahead = (docs: DocMeta[]) => docs.reduce<DocMeta | undefined>((a, d) => (d.stop && (!a || later({ ...d.stop, progress: d.progress }, { ...a.stop!, progress: a.progress })) ? d : a), undefined);
 const notesIn = (docs: DocMeta[], list = notes.get().list) => list.filter((n) => docs.some((d) => d.id === n.doc));
 
 /** Changes with each thing that has to be carried. */
 type Facts = Synced['has'][string];
 export const factsOf = (docs: DocMeta[], mine: Note[]): Facts => [
-  docs[0].stop?.at ?? 0,
+  ahead(docs)?.stop?.at ?? 0,
   hash(docs.flatMap((d) => d.marks ?? []).map((m) => m.id).sort().join()),
   hash(mine.map((n) => `${n.id}:${edited(n)}:${shown(n)}`).sort().join()),
   hash(Object.entries(goneOf(docs)).sort().join()),
@@ -114,25 +135,25 @@ export function placeIn<P extends Place & { last?: number }>(p: P, parts: number
 /** What is sent of a book: what has changed since the last time. `docs`: the copies of it that are here. */
 export function packed(docs: DocMeta[], mine: Note[], has?: Facts): Carried {
   const now = factsOf(docs, mine);
-  const [d] = docs;
+  const d = ahead(docs);
   const parts = new Map(docs.map((x) => [x.id, x.parts ?? []]));
   const marks = docs.flatMap((x) => (x.marks ?? []).map((m) => flat(m, parts.get(x.id)!)));
   const gone = goneOf(docs);
   return {
-    ...(d.stop && now[0] !== has?.[0] && { stop: { ...flat(d.stop, parts.get(d.id)!), progress: d.progress, page: d.page, done: d.finishedAt } }),
+    ...(d?.stop && now[0] !== has?.[0] && { stop: { ...flat(d.stop, parts.get(d.id)!), progress: d.progress, page: d.page, done: d.finishedAt } }),
     ...(marks.length && now[1] !== has?.[1] && { marks }),
     ...(mine.length && now[2] !== has?.[2] && { notes: mine.map(({ doc, ...n }) => ({ ...n, ...(n.place && { place: flat(n.place, parts.get(doc) ?? []) }) })) }),
-    ...(Object.keys(gone).length && now[3] !== has?.[3] && { gone }),
+    ...(Object.keys(gone).length && now[3] !== has?.[3] && { gone, wiped: latest(...docs.map((x) => x.wiped)) }),
   };
 }
 /** Of what does not fit, what takes something away: closing or deleting a note cannot wait until there is room. */
 const ends = (x: Carried): Carried => ({
-  gone: x.gone,
+  gone: x.gone, wiped: x.wiped,
   shut: latest(x.shut, Object.fromEntries((x.notes ?? []).filter((n) => !n.open && n.shown).map((n) => [n.id, n.shown!]))),
 });
 
 /** The text that is left behind when another device wrote over it without knowing of it. The server gives it the same name. */
-export const spare = (n: Note): Note => ({ ...n, id: bytesToHex(sha256(utf8ToBytes(`${n.id}:${edited(n)}`))).slice(0, 32), base: undefined, open: undefined, shown: undefined });
+export const spare = (n: Note): Note => ({ ...n, id: bytesToHex(sha256(utf8ToBytes(`${n.id}:${edited(n)}`))).slice(0, 32), base: undefined, trail: undefined, open: undefined, shown: undefined });
 
 /**
  * My notes of a book with those of another device. A new one goes to `doc`, and the rest stay in the copy where they are.
@@ -140,7 +161,7 @@ export const spare = (n: Note): Note => ({ ...n, id: bytesToHex(sha256(utf8ToByt
  */
 export function blend(doc: string, mine: Note[], r: Pick<Carried, 'notes' | 'gone'>, gone: Times, told: boolean): { put: Note[]; drop: Note[] } {
   const put: Note[] = [];
-  for (const { base, ...n } of r.notes ?? []) {
+  for (const { base, trail: _, ...n } of r.notes ?? []) {
     const old = mine.find((x) => x.id === n.id);
     const end = gone[n.id] ?? -1;
     if (!old) {
@@ -157,7 +178,10 @@ export function blend(doc: string, mine: Note[], r: Pick<Carried, 'notes' | 'gon
   }
   // One that was taken away and came back has both things said of it.
   const back = new Set(put.map((n) => n.id));
-  return { put, drop: mine.filter((n) => !back.has(n.id) && (r.gone?.[n.id] ?? -1) >= edited(n)) };
+  const drop = mine.filter((n) => !back.has(n.id) && (r.gone?.[n.id] ?? -1) >= edited(n));
+  // Deleted there without having seen what had just been written here.
+  if (!told) put.push(...drop.filter((n) => n.base !== undefined).map(spare));
+  return { put, drop };
 }
 
 /** The copies of each text, which may be here twice. What comes goes to the first one: the last that was opened. */
@@ -168,15 +192,22 @@ function copies(): Map<string, DocMeta[]> {
   return out;
 }
 
-/** A book goes away with things of it that the other devices do not know yet. */
-export async function keepLate(d: DocMeta, mine: Note[]) {
-  if (!d.print || !d.parts || !settings.get().servers.some((s) => s.sync)) return;
-  const x = packed([d], mine);
-  await changeLate((l) => ({ ...l, [d.print!]: merged(l[d.print!], x) })).catch(() => {});
+/** A book goes away, perhaps with things of it that the other devices do not know yet. If they cannot be kept, it fails. */
+export async function keepLate(d: DocMeta, content: DocContent) {
+  const to = settings.get().servers.filter((s) => s.sync);
+  if (!to.length) return;
+  const [print, parts] = [d.print ?? printOf(content), d.parts ?? content.chapters.map((x) => x.blocks.length)];
+  const now = { ...(find(d.id) ?? d), print, parts };
+  const what = packed([now], notesIn([now]));
+  for (const { id } of to) {
+    if (Object.keys(what).length) await changeLate(id, (l) => ({ ...l, [print]: { title: d.title, what: merged(l[print]?.what, what) } }));
+    // If it comes back, everything about it is asked for again.
+    await changeSynced(id, (s) => ({ ...s, has: Object.fromEntries(Object.entries(s.has).filter(([k]) => k !== print)) }));
+  }
 }
 function merged(a: Carried = {}, b: Carried): Carried {
   const all = <T extends { id: string }>(x: T[] = [], y: T[] = []) => [...new Map([...x, ...y].map((m) => [m.id, m])).values()];
-  return { stop: a.stop && (!b.stop || later(a.stop, b.stop)) ? a.stop : b.stop, marks: all(a.marks, b.marks), notes: all(a.notes, b.notes), gone: latest(a.gone, b.gone) };
+  return { stop: a.stop && (!b.stop || later(a.stop, b.stop)) ? a.stop : b.stop, marks: all(a.marks, b.marks), notes: all(a.notes, b.notes), gone: latest(a.gone, b.gone), wiped: latest(a.wiped, b.wiped) };
 }
 
 /** What was noted down with the clock ahead, before knowing it, would win over whatever came after. */
@@ -184,7 +215,7 @@ async function notAhead() {
   const top = moment();
   const min = <T extends number | undefined>(x: T) => (x === undefined ? x : Math.min(x, top)) as T;
   const list = notes.get().list.filter((n) => Math.max(n.at, edited(n), shown(n)) > top);
-  const fixed = new Map(list.map((n) => [n.id, { ...n, at: min(n.at), edited: min(n.edited), shown: min(n.shown), base: min(n.base) }]));
+  const fixed = new Map(list.map((n) => [n.id, { ...n, at: min(n.at), edited: min(n.edited), shown: min(n.shown), base: min(n.base), trail: n.trail?.map(min) }]));
   if (list.length) {
     notes.set((s) => ({ list: s.list.map((n) => fixed.get(n.id) ?? n) }));
     await changeNotes([...fixed.values()], []);
@@ -304,24 +335,31 @@ let failed = 0;
 /** Changes when it is turned on or off: what was on its way no longer counts. */
 let turn = 0;
 
-/** What is no longer here, one by one: it may be a lot, and nothing is expected back. */
-async function sendLate(s: ServerConfig, group: string, live: () => boolean) {
-  for (const [print, x] of Object.entries(await getLate())) {
-    if (!live()) return;
+/** What is no longer here, one by one: it may be a lot, and nothing is expected back. Returns what does not fit there, which stays here. */
+async function sendLate(s: ServerConfig, group: string, live: () => boolean): Promise<string[]> {
+  const over: string[] = [];
+  for (const [print, x] of Object.entries(await getLate(s.id))) {
+    if (!live()) break;
     const send = (o: Carried) => swapBooks(s, { group, since: 1e14, want: [], books: { [print]: o } });
-    await send(x).catch((e) => {
-      if (!(e instanceof ServerError) || e.status !== 413) throw e;
-      return send(ends(x));
-    });
+    const fits = await send(x.what).then(
+      (r) => !r.over?.includes(print),
+      async (e) => {
+        if (!(e instanceof ServerError) || e.status !== 413) throw e;
+        await send(ends(x.what));
+        return false;
+      },
+    );
+    if (!fits) over.push(x.title);
     // It may have been added and deleted again meanwhile.
-    await changeLate((l) => Object.fromEntries(Object.entries(l).filter(([k, y]) => k !== print || JSON.stringify(y) !== JSON.stringify(x))));
+    else await changeLate(s.id, (l) => Object.fromEntries(Object.entries(l).filter(([k, y]) => k !== print || JSON.stringify(y) !== JSON.stringify(x))));
   }
+  return over;
 }
 
 /** The server knows these versions: what is written from now on is over them. */
 async function known(list: Omit<Note, 'doc'>[]) {
   const now = new Map(list.filter((n) => n.base !== undefined).map((n) => [n.id, edited(n)]));
-  const done = notes.get().list.filter((n) => n.base !== undefined && now.get(n.id) === edited(n)).map((n) => ({ ...n, base: undefined }));
+  const done = notes.get().list.filter((n) => n.base !== undefined && now.get(n.id) === edited(n)).map((n) => ({ ...n, base: undefined, trail: undefined }));
   if (!done.length) return;
   notes.set((s) => ({ list: s.list.map((n) => done.find((x) => x.id === n.id) ?? n) }));
   await changeNotes(done, []);
@@ -342,12 +380,15 @@ export async function run(): Promise<void> {
     await prepare();
     await notAhead();
     let st: Synced = (await getSynced(s.id)) ?? blank(s.id);
-    await sendLate(s, st.group, live);
+    const over = new Set<string>();
+    for (const title of await sendLate(s, st.group, live)) over.add(title);
     const here = copies();
+    const all = Object.keys(st.has).length;
     st.has = Object.fromEntries(Object.entries(st.has).filter(([print]) => here.has(print)));
+    if (Object.keys(st.has).length < all) await putSynced(st);
     const facts = (docs: DocMeta[]) => factsOf(docs, notesIn(docs));
     let todo = [...here].filter(([print, docs]) => String(facts(docs)) !== String(st.has[print])).map(([print]) => print);
-    const over = new Set<string>();
+    const tooMuch = (print: string) => void over.add(copies().get(print)?.[0].title ?? '');
     for (let more = rev !== seen; more || todo.length; ) {
       if (!live()) return;
       const all = copies();
@@ -378,7 +419,7 @@ export async function run(): Promise<void> {
         // This one alone does not fit. The rest goes on.
         const [print] = sent.keys();
         todo = todo.slice(used);
-        over.add(print);
+        tooMuch(print);
         const docs = all.get(print)!;
         await swapBooks(s, { group: st.group, since: st.since, want: [], books: { [print]: ends(packed(docs, notesIn(docs))) } });
         continue;
@@ -386,7 +427,7 @@ export async function run(): Promise<void> {
       if (!live()) return;
       // What did not fit there is not there, and what it has of a book may come in the next turn.
       const left = new Set(r.left);
-      for (const print of r.over ?? []) over.add(print);
+      for (const print of r.over ?? []) tooMuch(print);
       for (const [print, f] of sent) if (!r.over?.includes(print) && !left.has(print)) st.has[print] = f;
       await known(Object.entries(books).flatMap(([print, x]) => (r.over?.includes(print) ? [] : (x.notes ?? []))));
       for (const [print, x] of Object.entries(r.books)) {
@@ -403,7 +444,7 @@ export async function run(): Promise<void> {
     }
     seen = rev;
     failed = 0;
-    syncing.set({ at: Date.now(), problem: false, over: [...over].flatMap((print) => copies().get(print)?.[0].title ?? []) });
+    syncing.set({ at: Date.now(), problem: false, over: [...over].filter(Boolean) });
   } catch (e) {
     if (!(e instanceof ServerError)) console.error(e);
     syncing.set({ problem: true });

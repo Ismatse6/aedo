@@ -126,7 +126,7 @@ function Editor({ note }: { note: Note }) {
   return (
     <Sheet title={t(note.place ? 'note' : 'bookNote')} onClose={close} calm={old}>
       {note.quote && <blockquote className="cite">{note.quote}</blockquote>}
-      <textarea className="field jotted" rows={5} aria-label={t(note.place ? 'note' : 'bookNote')} placeholder={t(note.place ? 'noteText' : 'noteBookText')} value={text} onChange={(e) => write(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && (e.ctrlKey || e.metaKey) && close()} />
+      <textarea className="field jotted" rows={5} maxLength={100000} aria-label={t(note.place ? 'note' : 'bookNote')} placeholder={t(note.place ? 'noteText' : 'noteBookText')} value={text} onChange={(e) => write(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && (e.ctrlKey || e.metaKey) && close()} />
       {server && !family && <Switch label={t('noteShare')} hint={t('noteShareHint', { s: server.name })} checked={shown} onChange={show} />}
       {elsewhere && <Switch label={t('noteShare')} hint={t('noteElsewhere')} checked={shown} onChange={show} />}
       {family && !where && !elsewhere && d && !isPrivate(d) && <p className="hint">{t('noteOnlyMine', { s: family.name })}</p>}

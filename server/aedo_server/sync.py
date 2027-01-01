@@ -79,7 +79,7 @@ def marks_of(raw, now: float) -> dict[str, dict]:
 def mine_of(raw, now: float) -> dict[str, dict]:
     """Las notas, también las que solo lee uno. `open`, si las deja leer a los demás, y `shown`, desde cuándo es así.
 
-    `base` es la versión de la que salió un texto que todavía no se había enviado.
+    `base` es la versión de la que salió un texto que todavía no se había enviado, y `trail`, las que hubo por el camino.
     """
     out = {}
     for x in raw if isinstance(raw, list) else []:
@@ -88,6 +88,9 @@ def mine_of(raw, now: float) -> dict[str, dict]:
                 n |= {k: moment(n.get(k, n["at"]), now) for k in ("edited", "shown", "at")}
                 if number(x.get("base")):
                     n["base"] = moment(x["base"], now)
+                    n["trail"] = (
+                        [moment(v, now) for v in x["trail"][-SEEN:] if number(v)] if isinstance(x.get("trail"), list) else []
+                    )
                 out[n["id"]] = {**n, "open": True} if x.get("open") is True else n
     return out
 
@@ -99,7 +102,7 @@ def spare(n: dict) -> dict:
     """
     name = hashlib.sha256(f"{n['id']}:{n['edited']}".encode()).hexdigest()[:32]
     keep = {k: n[k] for k in ("text", "at", "edited", "place", "quote") if k in n}
-    return {**keep, "id": name, "shown": n["at"], "who": n["who"], "seen": [n["edited"]]}
+    return {**keep, "id": name, "shown": n["at"], "seen": [n["edited"]]}
 
 
 def meet(a: dict, b: dict) -> tuple[dict, dict | None]:
@@ -109,9 +112,10 @@ def meet(a: dict, b: dict) -> tuple[dict, dict | None]:
     """
     newer = b["edited"] > a["edited"]
     text, rest = (b, a) if newer else (a, b)
-    unknown = (
-        (a["who"] != b["who"] and b.get("base", 0) < a["edited"]) if newer else ("base" in b and b["edited"] not in a["seen"])
-    )
+    if newer:
+        unknown = b.get("base", 0) < a["edited"] and a["edited"] not in b.get("trail", ())
+    else:
+        unknown = "base" in b and b["edited"] not in a["seen"]
     who = b if b["shown"] > a["shown"] or (b["shown"] == a["shown"] and not b.get("open")) else a
     out = {k: v for k, v in text.items() if k != "open"} | {"shown": who["shown"]}
     out["seen"] = sorted({*a["seen"], b["edited"]})[-SEEN:]
@@ -133,6 +137,7 @@ def gone_of(raw, now: float) -> dict[str, int]:
 def whole(raw: dict) -> bool:
     """Si cabe entero. De lo contrario se perdería una parte sin que nadie lo supiera."""
     sizes = ((raw.get("marks"), MARKS), (raw.get("notes"), NOTES), (raw.get("gone"), GONE), (raw.get("shut"), GONE))
+    sizes = (*sizes, (raw.get("wiped"), GONE))
     if any(isinstance(x, (list, dict)) and len(x) > most for x, most in sizes):
         return False
     notes = [n for n in raw["notes"] if isinstance(n, dict)] if isinstance(raw.get("notes"), list) else []
@@ -147,23 +152,39 @@ def blend(book: dict, new: dict, now: float, bound: bool = True) -> dict | None:
         gone[k] = max(at, gone.get(k, 0))
     marks = {**marks_of(new.get("marks"), now), **book.get("marks", {})}
     notes, came = {**book.get("notes", {})}, mine_of(new.get("notes"), now)
+    # De cada nota borrada, las versiones que conocía quien la borró. Un texto que no conocía no se va con ella.
+    known, apart = {**book.get("known", {})}, []
+    for k, at in gone_of(new.get("wiped"), now).items():
+        if k in gone:
+            known[k] = sorted({*known.get(k, []), at})[-SEEN:]
+            if k in notes and at < notes[k]["edited"] <= gone[k]:
+                apart.append(notes[k])
     # Lo que se ha cerrado alguna vez, aunque después se borre la nota.
     shut = {**book.get("shut", {})}
     ends = [*gone_of(new.get("shut"), now).items()]
     for k, at in [*ends, *((k, n["shown"]) for k, n in came.items() if not n.get("open") and n["shown"] > n["at"])]:
         shut[k] = max(at, shut.get(k, 0))
     for k, n in came.items():
-        n |= {"who": new["by"], "seen": [n["edited"]]}
+        n["seen"] = [n["edited"]]
+        if "base" in n and n["edited"] <= gone.get(k, -1) and n["edited"] not in known.get(k, ()):
+            apart.append(n)
         notes[k], lost = meet(notes[k], n) if k in notes else (n, None)
         if lost:
             notes.setdefault(lost["id"], lost)
+        notes[k].pop("trail", None)
+    for n in apart:
+        notes.setdefault((lost := spare(n))["id"], lost)
     out = {
         "stop": {**stop, "by": new["by"]} if rank(stop) > rank(old) else old,
         "marks": {k: m for k, m in marks.items() if gone.get(k, -1) < m["at"]},
         "notes": {k: closed(n, max(shut.get(k, -1), gone.get(k, -1))) for k, n in notes.items() if gone.get(k, -1) < n["edited"]},
         "gone": gone,
         "shut": shut,
+        "known": known,
     }
+    for k, n in book.get("notes", {}).items():
+        if k not in out["notes"]:
+            known[k] = sorted({*known.get(k, []), *n["seen"]})[-SEEN:]
     for k, most in (("marks", MARKS), ("notes", NOTES), ("gone", GONE), ("shut", GONE)):
         # Quitar siempre se puede.
         if bound and len(out[k]) > most and len(out[k]) > len(book.get(k, {})):
@@ -187,7 +208,7 @@ def less(book: dict, new: dict) -> dict:
     shut = {n["id"]: n.get("shown") for n in notes if isinstance(n, dict) and isinstance(n.get("id"), str) and not n.get("open")}
     shut |= new["shut"] if isinstance(new.get("shut"), dict) else {}
     gone = new["gone"] if isinstance(new.get("gone"), dict) else {}
-    return {"shut": shut, "gone": {k: v for k, v in gone.items() if k in here}}
+    return {"shut": shut, "gone": {k: v for k, v in gone.items() if k in here}, "wiped": new.get("wiped")}
 
 
 Shut = dict[str, dict[str, int]]
@@ -469,7 +490,7 @@ class Sync:
                 if not NAME.fullmatch(name) or not isinstance(raw, dict):
                     continue
                 old = self._read(group, name) if name in all_ else {}
-                was = {k: old[k] for k in ("stop", "marks", "notes", "gone", "shut") if k in old}
+                was = {k: old[k] for k in ("stop", "marks", "notes", "gone", "shut", "known") if k in old}
                 size, raw = all_.get(name, {}).get("size", 0), {**raw, "by": device}
                 new = blend(was, bar(raw, before), now) if whole(raw) else None
                 if new is None:
@@ -509,9 +530,7 @@ class Sync:
                 if k not in asked:
                     last = all_[k]["rev"]
                 out[k] = {x: b[x] for x in ("stop", "gone") if x in b} | {
-                    x: [{k: v for k, v in y.items() if k not in ("who", "seen")} for y in b[x].values()]
-                    for x in ("marks", "notes")
-                    if x in b
+                    x: [{k: v for k, v in y.items() if k != "seen"} for y in b[x].values()] for x in ("marks", "notes") if x in b
                 }
                 weight += all_[k]["size"]
             left = [k for k in asked if k not in out]

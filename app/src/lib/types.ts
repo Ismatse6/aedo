@@ -142,10 +142,12 @@ export interface Note {
   shown?: number;
   /** When the text it was corrected over was from, until the other devices know about it. */
   base?: number;
+  /** And those of the texts there were in between, which nobody else has seen. */
+  trail?: number[];
 }
 
 /** What someone else has written about a book of the server. */
-export interface TheirNote extends Omit<Note, 'doc' | 'open' | 'shown' | 'base'> {
+export interface TheirNote extends Omit<Note, 'doc' | 'open' | 'shown' | 'base' | 'trail'> {
   by: string;
   /** The person of the family, when the server is one. */
   who?: string;
@@ -231,6 +233,8 @@ export interface DocMeta {
   parts?: number[];
   /** Bookmarks and notes that were taken away, and when, so that another device does not bring them back. */
   gone?: Record<string, number>;
+  /** Of each of those notes, when the text that was deleted was from: another one that was not known here does not go with it. */
+  wiped?: Record<string, number>;
   /** Another device went on reading: which one, and where this one was. It is said when the document is opened. */
   came?: { by: string; back: Place };
   /** Its translation: into what language, whether it is the one shown, and the voice chosen for it. */

@@ -57,14 +57,22 @@ class Family:
         self.path = root / "family.json"
         self.lock = threading.RLock()
         self.rev = secrets.randbelow(10**9)
+        self.people: dict[str, dict] = {}
+        self.who: dict[str, str] = {}  # dispositivo: persona
+        self.shown: dict[str, dict] = {}  # dispositivo: lo que enseña
+        self.sure: set[str] = set()  # dispositivos que son de quien dicen
+        # Está, pero no se puede leer. Darla por vacía borraría lo que cada uno tiene en otros sitios.
+        self.broken = False
+        self.open()
+
+    def open(self) -> None:
         try:
-            raw = json.loads(self.path.read_text("utf-8"))
+            raw = json.loads(self.path.read_text("utf-8")) if self.path.exists() else {}
         except (OSError, ValueError):
-            raw = {}
-        self.people: dict[str, dict] = raw.get("people", {})
-        self.who: dict[str, str] = raw.get("who", {})  # dispositivo: persona
-        self.shown: dict[str, dict] = raw.get("shown", {})  # dispositivo: lo que enseña
-        self.sure: set[str] = set(raw.get("sure", []))  # dispositivos que son de quien dicen
+            self.broken = True
+            return
+        self.people, self.who, self.shown = (raw.get(k, {}) for k in ("people", "who", "shown"))
+        self.sure, self.broken = set(raw.get("sure", [])), False
 
     def _save(self) -> None:
         tmp = self.path.with_suffix(".tmp")

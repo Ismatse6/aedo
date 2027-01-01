@@ -312,3 +312,23 @@ test('una nota que se lee desde otro dispositivo se cierra también desde el que
   await expect(a.locator('dialog')).toBeVisible();
   await expect(share).toHaveCount(0);
 });
+
+test('un libro añadido, anotado y borrado sin conexión no se pierde', async ({ browser }, info) => {
+  const { sync, b, off } = await pair(browser, info);
+  off(true);
+  await b.goto('./#/');
+  await b.getByRole('button', { name: 'Añadir', exact: true }).first().click();
+  await b.getByRole('button', { name: 'Pegar texto' }).click();
+  await b.getByPlaceholder('Título (opcional)').fill('Otro');
+  await b.getByRole('textbox', { name: 'Pegar texto' }).fill(story.replaceAll('camino', 'monte'));
+  await b.locator('dialog').getByRole('button', { name: 'Añadir', exact: true }).click();
+  await jot(b, 2, 'Sin conexión');
+  await b.goto('./#/');
+  await b.locator('.doc').filter({ hasText: 'Otro' }).getByRole('button', { name: 'Más opciones' }).click();
+  await b.getByRole('menuitem', { name: 'Eliminar' }).click();
+  await b.getByRole('dialog', { name: /notas/i }).getByRole('button', { name: 'Eliminar' }).click();
+  await expect(b.locator('.doc')).toHaveCount(1);
+  off(false);
+  await b.evaluate(() => location.reload());
+  await expect.poll(() => JSON.stringify(sync.books), { timeout: 15000 }).toContain('Sin conexión');
+});

@@ -132,6 +132,7 @@ export function Connect() {
     setErr('');
     try {
       const s = await pair(url, c);
+      await (await import('../lib/sync')).relinked(s.id);
       addServer(s);
       toast(t('connected', { n: s.name }));
       go('/', true);

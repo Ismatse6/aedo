@@ -135,6 +135,11 @@ class Api:
     def use(self) -> str:
         """Quién usa este servidor. También se cambia desde la línea de comandos, así que se mira cada vez."""
         cfg = self.store.read()
+        if self.family.broken:
+            self.family.open()
+        if self.family.broken:
+            # Sin saber quién es quién no se retira nada de nadie.
+            return cfg.use if cfg.use in USES else "personal"
         if cfg.use != "family":
             self.family.forget()
         self.family.tidy({d.id for d in cfg.devices})
@@ -200,6 +205,10 @@ class Api:
         async def inner(req: Request) -> Response:
             if self.use() != "family":
                 return fail(409, tr("Este servidor no es de una familia.", "This server is not for a family."))
+            if self.family.broken:
+                return fail(
+                    503, tr("El servidor no puede leer quién es de la familia.", "The server cannot read who is in the family.")
+                )
             return await handler(req)
 
         return self.guard(inner)

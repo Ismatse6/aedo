@@ -34,10 +34,12 @@ export interface Synced {
   since: number;
   at: number;
   has: Record<string, [stop: number, marks: string, notes: string, gone: string]>;
+  /** The person of the family who used this device then. */
+  who?: { id: string; name: string };
 }
-/** What is still to be told of books that are no longer here. It goes with the rest, under a name that no server has. */
-const LATE = 'late';
-export type Late = Record<string, Carried>;
+/** What is still to be told to a server of books that are no longer here. It goes with the rest, under a name that no server has. */
+const late = (server: string) => `late:${server}`;
+export type Late = Record<string, { title: string; what: Carried }>;
 
 interface Schema extends DBSchema {
   docs: { key: string; value: DocMeta };
@@ -79,11 +81,16 @@ const open = () =>
   }));
 
 export const getSynced = async (server: string) => (await (await open()).get('synced', server)) as Synced | undefined;
-export const getLate = async () => ((await (await open()).get('synced', LATE)) as { late: Late } | undefined)?.late ?? {};
-export async function changeLate(change: (l: Late) => Late) {
+export async function changeSynced(server: string, change: (s: Synced) => Synced) {
   const tx = (await open()).transaction('synced', 'readwrite');
-  const old = (await tx.store.get(LATE)) as { late: Late } | undefined;
-  await Promise.all([tx.store.put({ id: LATE, late: change(old?.late ?? {}) }), tx.done]);
+  const old = (await tx.store.get(server)) as Synced | undefined;
+  await Promise.all([old && tx.store.put(change(old)), tx.done]);
+}
+export const getLate = async (server: string) => ((await (await open()).get('synced', late(server))) as { late: Late } | undefined)?.late ?? {};
+export async function changeLate(server: string, change: (l: Late) => Late) {
+  const tx = (await open()).transaction('synced', 'readwrite');
+  const old = (await tx.store.get(late(server))) as { late: Late } | undefined;
+  await Promise.all([tx.store.put({ id: late(server), late: change(old?.late ?? {}) }), tx.done]);
 }
 export const putSynced = async (s: Synced) => void (await (await open()).put('synced', s));
 

@@ -86,5 +86,18 @@ test('solo se manda lo que ha cambiado', () => {
   expect(Object.keys(packed([d], []))).toEqual(['stop', 'marks']);
   expect(packed([d], [], has)).toEqual({});
   expect(Object.keys(packed([{ ...d, stop: { ...d.stop!, at: 6 } }], [], has))).toEqual(['stop']);
-  expect(packed([{ ...d, marks: [], gone: { m: 9 } }], [note({})], has)).toEqual({ notes: [{ id: 'n', text: 'x', at: 1 }], gone: { m: 9 } });
+  expect(packed([{ ...d, marks: [], gone: { m: 9 } }], [note({})], has)).toEqual({ notes: [{ id: 'n', text: 'x', at: 1 }], gone: { m: 9 }, wiped: {} });
+});
+
+test('de dos copias vale el último punto, aunque después se haya abierto la otra', () => {
+  const [a, b] = [doc({ id: 'b', parts: [9], stop: { chapter: 0, block: 1, from: 0, at: 5 } }), doc({ parts: [9], progress: 0.9, stop: { chapter: 0, block: 8, from: 0, at: 50 } })];
+  expect(packed([a, b], []).stop).toMatchObject({ block: 8, at: 50, progress: 0.9 });
+});
+
+test('borrar una nota en otro dispositivo no se lleva lo que se estaba escribiendo aquí', () => {
+  const mine = [note({ at: 1, edited: 20, base: 1, text: 'a medias' })];
+  const { put, drop } = blend('a', mine, { gone: { n: 30 } }, {}, false);
+  expect([put, drop]).toEqual([[spare(mine[0])], mine]);
+  // The server, if it knew it, has already set it aside.
+  expect(blend('a', mine, { gone: { n: 30 } }, {}, true).put).toEqual([]);
 });

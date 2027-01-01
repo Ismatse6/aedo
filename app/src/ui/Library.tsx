@@ -46,7 +46,11 @@ export async function deleteWithUndo(d: DocMeta) {
 
 async function remove(d: DocMeta) {
   if (player.get().doc?.id === d.id) closeDoc();
-  const undo = await removeDoc(d.id);
+  const undo = await removeDoc(d.id).catch((e) => {
+    console.error(e);
+    toast(tr('delFailed', { t: d.title }), 'error');
+  });
+  if (!undo) return;
   toast(tr('deleted', { t: d.title }), 'info', { label: tr('undo'), run: () => void undo() });
 }
 
