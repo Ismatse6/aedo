@@ -37,3 +37,16 @@ test.skipIf(!has)('un audiolibro de más de cuatro gigas y de treinta horas sigu
     rmSync(dir, { recursive: true });
   }
 });
+
+test('un título larguísimo se corta entre dos letras', () => {
+  const title = `${'я'.repeat(126)}😀${'я'.repeat(600)}`;
+  const { inside, after } = closing({ title: 'x', note: '', marks: [{ title, start: 0, end: 1 }], rate: 24000, config: new Uint8Array([0x11, 0x88]), sizes: [9], frame: 1024, delay: 0 });
+  const strict = new TextDecoder('utf-8', { fatal: true });
+  const long = new DataView(inside.buffer, inside.byteOffset).getUint16(0);
+  expect(title.startsWith(strict.decode(inside.subarray(2, 2 + long)))).toBe(true);
+  expect(long).toBe(1000);
+  // In the other list there is only room for 255, and the face would not fit whole.
+  const at = new TextDecoder('latin1').decode(after).indexOf('chpl') + 4 + 4 + 4 + 1 + 8;
+  expect(after[at]).toBe(252);
+  expect(strict.decode(after.subarray(at + 1, at + 253))).toBe('я'.repeat(126));
+});

@@ -85,3 +85,42 @@ test('exportar se puede cancelar', async ({ page, browserName }) => {
   await page.waitForTimeout(500);
   expect(came).toBe(false);
 });
+
+// What the app keeps for when there is no connection would answer before the test does.
+test.describe('sin lo que la app guarda', () => {
+  test.use({ serviceWorkers: 'block' });
+  test('cancelar para el trabajo de verdad, y la primera vez sin conexión se explica', async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', 'los demás navegadores de prueba no traen MP3');
+    // What the encoders are working on.
+    await page.addInitScript(() => {
+      const w = window as unknown as { alive: number };
+      w.alive = 0;
+      const Real = window.Worker;
+      window.Worker = class extends Real {
+        constructor(...a: ConstructorParameters<typeof Worker>) {
+          super(...a);
+          w.alive++;
+        }
+        terminate() {
+          w.alive--;
+          super.terminate();
+        }
+      };
+    });
+    const online = (on: boolean) => page.evaluate((v) => void Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => v }), on);
+    await page.route('**/assets/m4b-*', (r) => r.abort());
+    const d = await start(page);
+    const go = d.getByRole('button', { name: 'Exportar', exact: true });
+    await online(false);
+    await go.click();
+    await expect(page.getByText('La primera vez que exportas en M4B hace falta conexión')).toBeVisible();
+    await online(true);
+    await page.unroute('**/assets/m4b-*');
+    const before = await page.evaluate(() => (window as unknown as { alive: number }).alive);
+    await go.click();
+    await expect.poll(() => page.evaluate(() => (window as unknown as { alive: number }).alive), { intervals: [5] }).toBeGreaterThan(before);
+    await d.getByRole('button', { name: 'Cancelar' }).click({ timeout: 3000 });
+    await expect(go).toBeVisible({ timeout: 2000 });
+    expect(await page.evaluate(() => (window as unknown as { alive: number }).alive)).toBe(before);
+  });
+});

@@ -19,9 +19,17 @@ const FRAME = 1024;
 /** In packets: the most that each piece has of its own, and what it shares at each end. */
 const PIECE = 3000;
 const LEAD = 4;
+/** In packets: what is handed to the encoder each time. It only waits, or stops, between one and the next. */
+const FEED = 64;
 /** In packets: where the best place to cut is looked for. There is a pause between two sentences. */
 const LOOK = 500;
 const AHEAD = 4;
+/** Of a book, how many clips may turn out to be damaged: the rest is still worth having. */
+const DAMAGED = 3;
+/** Too many of the clips are damaged: they have to be downloaded again. */
+export class BadClips extends Error {
+  name = 'BadClips';
+}
 /** How many at once: all but one of the processors, so that the page still answers, and never so many that the memory of a phone suffers. */
 const LANES = Math.max(1, Math.min(6, (navigator.hardwareConcurrency || 2) - 1));
 
@@ -65,21 +73,24 @@ async function encode(pcm: Float32Array, rate: number, signal: AbortSignal): Pro
   // It is only used to lead the encoder: the file is put together here, with its chapters.
   const output = new Output({ format: new Mp4OutputFormat({ fastStart: false }), target: new NullTarget() });
   output.addAudioTrack(source);
-  const stop = () => void output.cancel().catch(() => {});
+  const stop = () => output.cancel().catch(() => {});
   signal.addEventListener('abort', stop);
   try {
     signal.throwIfAborted();
     await output.start();
-    const s = new AudioSample({ data: pcm, format: 'f32', numberOfChannels: 1, sampleRate: rate, timestamp: 0 });
-    try {
-      await source.add(s);
-    } finally {
-      s.close();
+    for (let at = 0; at < pcm.length; at += FEED * FRAME) {
+      signal.throwIfAborted();
+      const s = new AudioSample({ data: pcm.subarray(at, at + FEED * FRAME), format: 'f32', numberOfChannels: 1, sampleRate: rate, timestamp: at / rate });
+      try {
+        await source.add(s);
+      } finally {
+        s.close();
+      }
     }
     await output.finalize();
     signal.throwIfAborted();
   } catch (e) {
-    stop();
+    await stop();
     throw e;
   } finally {
     signal.removeEventListener('abort', stop);
@@ -88,7 +99,7 @@ async function encode(pcm: Float32Array, rate: number, signal: AbortSignal): Pro
   return { packets, config, delay };
 }
 
-export async function m4b(about: Pick<Audiobook, 'title' | 'artist' | 'note' | 'cover'>, clips: { key: string; chapter: number; title: string }[], outside: AbortSignal, step: (share: number) => void): Promise<Blob> {
+export async function m4b(about: Pick<Audiobook, 'title' | 'artist' | 'note' | 'cover'>, clips: { key: string; chapter: number; title: string }[], outside: AbortSignal, step: (share: number) => void): Promise<{ file: Blob; damaged: number }> {
   registerAacEncoder();
   // If one piece fails, the others are not needed.
   const control = new AbortController();
@@ -126,6 +137,7 @@ export async function m4b(about: Pick<Audiobook, 'title' | 'artist' | 'note' | '
 
   let rate = 0;
   let ctx: OfflineAudioContext | undefined;
+  let damaged = 0;
   const sound = async (key: string): Promise<Float32Array | undefined> => {
     const c = await getClip(key);
     if (!c) return;
@@ -133,7 +145,11 @@ export async function m4b(about: Pick<Audiobook, 'title' | 'artist' | 'note' | '
       rate = frames(new Uint8Array(c.data)).rate || 24000;
       ctx = new OfflineAudioContext(1, 1, rate);
     }
-    const a = await ctx.decodeAudioData(c.data.slice(0));
+    const a = await ctx.decodeAudioData(c.data.slice(0)).catch((e) => console.error(e));
+    if (!a) {
+      if (++damaged > DAMAGED) throw new BadClips();
+      return;
+    }
     const one = a.getChannelData(0);
     if (a.numberOfChannels > 1) {
       const two = a.getChannelData(1);
@@ -180,17 +196,19 @@ export async function m4b(about: Pick<Audiobook, 'title' | 'artist' | 'note' | '
       }
       step(i / clips.length);
     }
-    if (!samples) throw new Error('empty');
+    if (!samples) throw new BadClips();
     await start(pcm.slice(0, used));
     while (making.length) await collect();
     signal.throwIfAborted();
   } catch (e) {
     control.abort();
+    // Nothing of this one is left working, or taking memory, when someone asks for the next.
+    await Promise.allSettled(making.map((x) => x.job));
     throw e;
   } finally {
     outside.removeEventListener('abort', stop);
   }
   const { inside, after } = closing({ ...about, marks, rate, config: config!, sizes, frame: FRAME, delay });
   const bytes = sizes.reduce((n, x) => n + x, 0) + inside.length;
-  return new Blob([opening(bytes), ...parts, inside, after], { type: 'audio/mp4' });
+  return { file: new Blob([opening(bytes), ...parts, inside, after], { type: 'audio/mp4' }), damaged };
 }

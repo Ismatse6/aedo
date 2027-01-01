@@ -57,6 +57,17 @@ export interface Audiobook {
   delay: number;
 }
 
+/** As much of a text as fits in so many bytes, without leaving half a character. */
+const fit = (s: string, most: number): Bytes => {
+  let n = 0;
+  let out = '';
+  for (const c of s) {
+    if ((n += utf8(c).length) > most) break;
+    out += c;
+  }
+  return utf8(out);
+};
+
 /** Packets of sound in each piece of the table. */
 const CHUNK = 64;
 const MS = 1000;
@@ -72,7 +83,7 @@ export function closing(o: Audiobook): { inside: Bytes; after: Bytes } {
   const marks = o.marks.length ? o.marks : [{ title: o.title, start: 0, end: seconds }];
   const from = marks.map((m, i) => (i ? Math.min(length, Math.round(m.start * MS)) : 0));
   const names = marks.map((m) => {
-    const s = utf8(m.title).slice(0, 1000);
+    const s = fit(m.title, 1000);
     // The last twelve say that it is UTF-8.
     return cat(u16(s.length), s, u32(12), 'encd', u32(0x100));
   });
@@ -130,9 +141,8 @@ export function closing(o: Audiobook): { inside: Bytes; after: Bytes } {
   // The same chapters, as other players look for them. This list only has room for 255.
   const old = marks.slice(0, 255);
   const chpl = full('chpl', 1, 0, u32(0), u8(old.length), ...old.flatMap((m, i) => {
-    let s = m.title;
-    while (utf8(s).length > 255) s = s.slice(0, -1);
-    return [u64(from[i] * 10000), u8(utf8(s).length), utf8(s)];
+    const s = fit(m.title, 255);
+    return [u64(from[i] * 10000), u8(s.length), s];
   }));
   const moov = box(
     'moov', full('mvhd', 0, 0, zeros(8), u32(MS), u32(length), u32(0x10000), u16(0x100), zeros(10), MATRIX, zeros(24), u32(3)),

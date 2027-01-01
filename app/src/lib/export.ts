@@ -46,7 +46,11 @@ async function mp3({ d, clips }: Book, signal: AbortSignal, step: Step): Promise
 async function picture(id: string): Promise<{ data: Uint8Array<ArrayBuffer>; png: boolean } | undefined> {
   const c = await getCover(id);
   if (!c) return;
-  if (c.mime === 'image/jpeg' || c.mime === 'image/png') return { data: new Uint8Array(c.data), png: c.mime === 'image/png' };
+  // What it says it is, is not always what it is.
+  const data = new Uint8Array(c.data);
+  const starts = (...b: number[]) => b.every((x, i) => data[i] === x);
+  if (starts(0xff, 0xd8, 0xff)) return { data, png: false };
+  if (starts(0x89, 0x50, 0x4e, 0x47)) return { data, png: true };
   try {
     const b = await createImageBitmap(new Blob([c.data], { type: c.mime }));
     const canvas = Object.assign(document.createElement('canvas'), { width: b.width, height: b.height });
@@ -75,17 +79,25 @@ export async function exportAudio(id: string, format: Format): Promise<boolean> 
     const book = await recorded(id);
     if (!book) return true;
     const step = (share: number) => taking.set({ share: share * (1 - SAVING) });
-    const blob = format === 'mp3' ? await mp3(book, signal, step) : await (await import('./m4b')).m4b({ title: book.d.title, artist: book.d.author, note: t('madeByMachine'), cover: await picture(id) }, book.clips, signal, step);
+    const made = format === 'm4b' ? await import('./m4b').catch((e) => void console.error(e)) : undefined;
+    if (format === 'm4b' && !made) {
+      // It is not among what the app keeps from the start, because few people need it and it is big.
+      toast(t(navigator.onLine ? 'exportReload' : 'exportFirst'), 'error');
+      return false;
+    }
+    signal.throwIfAborted();
+    const { file: blob, damaged } = !made ? { file: await mp3(book, signal, step), damaged: 0 } : await made.m4b({ title: book.d.title, artist: book.d.author, note: t('madeByMachine'), cover: await picture(id) }, book.clips, signal, step);
     signal.throwIfAborted();
     await deliver(blob, book.d.title, format, t('exported', { f: format.toUpperCase() }), (share) => {
       signal.throwIfAborted();
       taking.set({ share: 1 - SAVING + share * SAVING });
     });
+    if (damaged) toast(t('exportShort', { n: damaged }), 'error');
     return true;
   } catch (e) {
     if (signal.aborted) return false;
     console.error(e);
-    toast(t('exportFailed'), 'error');
+    toast(t((e as Error).name === 'BadClips' ? 'exportDamaged' : 'exportFailed'), 'error');
     return false;
   } finally {
     void awake?.release();
