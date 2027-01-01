@@ -117,10 +117,14 @@ def test_what_was_already_shared_is_not_asked_again(able):  # noqa: F811
     t.answer = lambda text, schema: reads()(text, schema)
     people = [{"name": "Ana"}, {"name": "Fermín"}]
     order = {"kind": "cast", "blocks": NOVEL, "people": people, "who": [[0, 1, [0]], [0, 2, [1, 0]], ["x"], [9, 9, [99]]]}
-    assert c.post("/api/text/n", json=order).json()["total"] == 1
+    t.gate.clear()
+    total = c.post("/api/text/n", json=order).json()["total"]
+    # Lo que ya se sabía cuenta: el porcentaje no vuelve a empezar.
+    assert c.get("/api/text/n/0?mark=").json()["done"] == total - 1 > 0
+    t.gate.set()
     items, last = gather(c, "n")
     assert [i[:3] for i in items] == [["who", 1, 0], ["who", 1, 1]] and len(t.asked) == 1
-    assert last["over"]
+    assert last["over"] and last["done"] == total
 
 
 def test_a_batch_has_a_voice_for_each_line(linked):  # noqa: F811
@@ -161,7 +165,7 @@ def test_what_the_app_knew_has_to_fit_the_novel(able, monkeypatch):  # noqa: F81
     # Filas de otro tamaño, párrafos repetidos y personajes que no existen.
     who = [[0, 1, [0] * 5000], [0, 2, [1]], [1, 0, [77]], [0, 0, [1]]]
     order = {"kind": "cast", "blocks": NOVEL[:5] * 50, "people": people, "who": who}
-    assert c.post("/api/text/n", json=order).json()["total"] == 1
+    assert c.post("/api/text/n", json=order).status_code == 200
     items, _ = gather(c, "n")
     assert [i[:3] for i in items] == [["who", 0, 1], ["who", 0, 2]]
     monkeypatch.setattr("aedo_server.app.MAX_LINES", 2)

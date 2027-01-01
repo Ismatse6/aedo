@@ -12,7 +12,7 @@ import { useStore } from '../lib/store';
 import { shownIn } from '../lib/tongue';
 import type { Cast, Character, DocMeta, Segment, Voice } from '../lib/types';
 import { Icon } from './icons';
-import { Sheet, Switch } from './kit';
+import { Going, Sheet, Switch, type GoingProps } from './kit';
 import { go } from './router';
 import { VoicePicker } from './VoicePicker';
 
@@ -52,14 +52,15 @@ export function useCasts(d: DocMeta | null): { can: boolean; cast: Cast | null }
 export const nameOf = (cast: Cast, who: number, t: T): string =>
   who === MAN ? t('castMan') : who === WOMAN ? t('castWoman') : who === NARRATOR ? t('castNarrator') : (cast.people.find((p) => p.id === who)?.name ?? t('castNarrator'));
 
-function useProgress(d: DocMeta): { text: string; share: number; bad?: boolean } | null {
+/** How its analysis is going, in a few words. */
+export function useCasting(d: DocMeta): GoingProps | null {
   const t = useT();
-  const s = useStore(casting, (x) => x);
-  if (s.key !== castKey(d.id, shownIn(d)) || s.state === 'idle') return null;
-  const share = s.total ? s.done / s.total : 0;
+  const s = useStore(casting, (x) => x[castKey(d.id, shownIn(d))]);
+  if (!s) return null;
+  const share = s.total ? s.done / s.total : undefined;
   if (s.state === 'failed') return { text: s.detail || (s.problem && s.problem !== 'failed' ? t(`p_${s.problem}`) : t('castFailed')), share, bad: true };
-  const key = ({ translating: 'castTurns', meeting: 'castMeets', sharing: 'castShares', waiting: 'castVoice', off: 'castWaits' } as const)[s.state];
-  return { text: t(key, { p: Math.floor(share * 100) }), share };
+  const key = ({ translating: 'castTurns', meeting: 'castMeets', sharing: 'castShares', queued: 'castQueue', waiting: 'castVoice', off: 'castWaits' } as const)[s.state];
+  return { text: t(key) + (share === undefined ? '…' : `: ${Math.floor(share * 100)} %`), share };
 }
 
 /** The voices someone can have, with those that suit them first. */
@@ -104,13 +105,13 @@ function Role({ d, cast, engine, list, name, about, who, person, lines }: { d: D
   );
 }
 
-/** The characters of a novel, each with their voice. */
-export function Characters({ d, onClose }: { d: DocMeta; onClose: () => void }) {
+/** The characters of a novel, each with their voice. `speaking`: who is speaking, and how to correct it. */
+export function Characters({ d, onClose, speaking }: { d: DocMeta; onClose: () => void; speaking?: { name: string; fix: () => void } }) {
   const t = useT();
   const cast = useCast(d);
   const { info, state, cast: voices } = useStore(status, (s) => s);
   const main = useStore(player, (s) => s.voice);
-  const now = useProgress(d);
+  const now = useCasting(d);
   const [picking, setPicking] = useState(false);
   useEffect(() => stopPreview, []);
   const lines = useMemo(() => (cast ? countLines(cast) : new Map<number, number>()), [cast]);
@@ -125,10 +126,11 @@ export function Characters({ d, onClose }: { d: DocMeta; onClose: () => void }) 
   return (
     <Sheet wide calm title={t('castTitle')} onClose={onClose}>
       {!people.length && <p className="hint">{t('castHint')}</p>}
-      {now && (
-        <div style={{ display: 'grid', gap: 8 }} role="status">
-          <div className={now.share ? 'meter' : busy ? 'meter idle' : 'meter'}><i style={now.share ? { width: `${Math.max(2, now.share * 100)}%` } : undefined} /></div>
-          <p className={now.bad ? 'err' : 'hint'}>{now.text}</p>
+      {now && <Going {...now} />}
+      {speaking && (
+        <div className="setrow">
+          <div><b>{t('castNow', { n: speaking.name })}</b><p className="hint">{t('castFix')}</p></div>
+          <button className="btn small" onClick={speaking.fix}>{t('castChange')}</button>
         </div>
       )}
       {people.length > 0 && cast && (

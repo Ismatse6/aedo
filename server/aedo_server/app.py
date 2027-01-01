@@ -631,7 +631,7 @@ class Api:
         if not chore:
             return fail(404, tr("No existe.", "Not found."))
         start = req.path_params["start"]
-        await run_in_threadpool(self.chores.wait, chore, start, 20)
+        await run_in_threadpool(self.chores.wait, chore, start, 20, req.query_params.get("mark"))
         return Json(self.chores.take(chore, start, speaks_spanish.get()))
 
     # Quién lo usa

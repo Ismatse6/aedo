@@ -47,16 +47,16 @@ class Casting:
         self.narrator = narrator
         self.found: list[dict] = []
         self.views: Counter[str] = Counter()  # en qué persona cuenta cada trozo, y quién
-        self.windows = [] if people is not None else self._windows()
+        self.windows = self._windows()
         self.scenes = self._scenes()
         # Párrafo -> quién dice cada intervención, empezando por lo que la app ya sabía.
         known = known or {}
         self.out = {i: [(p, 1.0) for p in known[b[:2]]] for i, b in enumerate(blocks) if b[:2] in known}
         self.left = {n for n, s in enumerate(self.scenes) if any(i not in self.out and self._talks(i) for i in s)}
         self.read = 0
-        # Leer una ventana cuesta más o menos lo que repartir una escena.
-        self.total = max(1, len(self.windows) + bool(self.windows) + len(self.left))
-        self.done = 0
+        # Leer una ventana cuesta más o menos lo que repartir una escena. Lo que la app ya sabía cuenta como hecho.
+        self.total = len(self.windows) + 1 + len(self.scenes)
+        self.done = self.total - len(self.left) if people is not None else 0
 
     def over(self) -> bool:
         return self.people is not None and not self.left

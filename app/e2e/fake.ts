@@ -222,7 +222,7 @@ export async function fakeServer(page: Page, o: Partial<Fake> = {}, base = SERVE
       }
       const items = f.turnError ? [] : all.slice(Number(from), Number(from) + f.turned);
       const next = Number(from) + items.length;
-      return json(r, { tag: o.tag, total: all.length, done: next, next, over: !f.turnError && next >= all.length, waits: false, error: f.turnError, items }).catch(() => {});
+      return json(r, { tag: o.tag, total: all.length, done: next, next, over: !f.turnError && next >= all.length, state: 'working', mark: String(next), error: f.turnError, items }).catch(() => {});
     }
     if (path.startsWith('/api/text/') && f.turns) {
       const [, , , name, from] = path.split('/');
@@ -237,7 +237,7 @@ export async function fakeServer(page: Page, o: Partial<Fake> = {}, base = SERVE
       if (!f.turnError) o.made.push(...(o.whole || f.turnAhead === Infinity ? [...ahead, ...left.filter((b) => !ahead.includes(b))] : ahead.filter((b) => b[1] < o.at[1] + f.turnAhead)).slice(0, f.turned));
       for (let i = 0; i < 20 && o.made.length <= Number(from) && !f.turnError; i++) await new Promise((x) => setTimeout(x, 50));
       const items = o.made.slice(Number(from)).map(([c, b, text]) => [c, b, text.replace(/(^|[.?!…] )(\p{Lu})/gu, `$1${o.lang.toUpperCase()} $2`)]);
-      return json(r, { tag: o.tag, total: 1, done: 1, next: Number(from) + items.length, over: o.made.length === o.blocks.length, waits: false, error: f.turnError, items }).catch(() => {});
+      return json(r, { tag: o.tag, total: 1, done: 1, next: Number(from) + items.length, over: o.made.length === o.blocks.length, state: 'working', mark: '', error: f.turnError, items }).catch(() => {});
     }
     if (path === '/api/uploads' && f.shelf && f.home) {
       const now = (f.shelf.rules ??= { who: 'all', day: null, may: f.home.people.map((p) => p.id) });

@@ -52,6 +52,7 @@ class Chore:
     moves: int = 0
     falls: int = 0  # tropiezos seguidos
     waits: bool = False  # la voz está usando la tarjeta
+    touched: float = field(default_factory=time.monotonic)  # la última vez que alguien lo ha pedido o ha leído en él
 
     @property
     def over(self) -> bool:
@@ -63,6 +64,7 @@ class Chores:
         self.mind = mind
         self.all: dict[tuple[str, str], Chore] = {}
         self.news = threading.Condition()
+        self.now: Chore | None = None  # el que se está haciendo
         self.stopped = False
         self.thread: threading.Thread | None = None
 
@@ -92,6 +94,7 @@ class Chores:
                 return
             c.rev = rev
             c.moves += 1
+            c.touched = time.monotonic()
             c.work.move(at, whole)
             c.resting = False
             self.news.notify_all()
@@ -104,11 +107,30 @@ class Chores:
                 self.news.notify_all()
             return c is not None
 
-    def wait(self, c: Chore, start: int, seconds: float) -> None:
+    def state(self, c: Chore) -> str:
+        """Qué pasa con él: se está haciendo, espera a la voz, va detrás de otro o no le hace falta nada más por ahora."""
+        if c.resting or c.over:
+            return "resting"
+        if c.waits:
+            return "voice"
+        return "working" if self.now in (c, None) else "queued"
+
+    def mark(self, c: Chore) -> str:
+        """Cambia con lo que la app enseña de él, aunque no haya nada nuevo que recoger."""
+        return f"{c.work.done}-{self.state(c)}"
+
+    def wait(self, c: Chore, start: int, seconds: float, mark: str | None = None) -> None:
+        """Hasta que haya algo nuevo. Con `mark`, también si ya no va por donde la app cree."""
         until = time.monotonic() + seconds
         start = max(start, c.taken)
         with self.news:
-            while not self.stopped and not c.over and c.taken + len(c.made) <= start and (left := until - time.monotonic()) > 0:
+            while (
+                not self.stopped
+                and not c.over
+                and c.taken + len(c.made) <= start
+                and mark in (None, self.mark(c))
+                and (left := until - time.monotonic()) > 0
+            ):
                 self.news.wait(left)
 
     def take(self, c: Chore, start: int, spanish: bool = True) -> dict:
@@ -124,7 +146,8 @@ class Chores:
                 "done": c.work.done,
                 "next": start + len(items),
                 "over": c.work.over() and len(items) == len(c.made),
-                "waits": c.waits,
+                "state": self.state(c),
+                "mark": self.mark(c),
                 "error": localized(c.error, spanish),
                 "items": items,
             }
@@ -140,9 +163,9 @@ class Chores:
     # El trabajo
 
     def _next(self) -> Chore | None:
-        """Primero quien espera para leer, y después el que alguien ha mirado hace menos."""
+        """Primero quien espera para leer, y después el último que alguien ha pedido o abierto: de uno en uno, sin alternarlos."""
         ready = [c for c in self.all.values() if not c.over and not c.resting]
-        return max(ready, key=lambda c: (c.work.urgent(), c.seen), default=None)
+        return max(ready, key=lambda c: (c.work.urgent(), c.touched), default=None)
 
     def _loop(self) -> None:
         while True:
@@ -151,7 +174,10 @@ class Chores:
                     return
                 for k in [k for k, x in self.all.items() if time.time() - x.seen > KEEP]:
                     self.all.pop(k).closed = True
-                c = self._next()
+                was, c = self.now, self._next()
+                self.now = c
+                if c is not was:
+                    self.news.notify_all()
                 if not c:
                     self.news.wait(600)
                     continue
@@ -160,7 +186,9 @@ class Chores:
                 made = c.work.step(self.mind)
             except Busy:
                 with self.news:
-                    c.waits = True
+                    if not c.waits:
+                        c.waits = True
+                        self.news.notify_all()
                     if not self.stopped:
                         self.news.wait(2)
                 continue

@@ -14,7 +14,7 @@ import { collectBatch, dropBatch, orderBatch, ServerError } from './server';
 import { settings } from './settings';
 import { refreshServer, resolveVoice, sameVoice, serverOf, status } from './speech';
 import { Store } from './store';
-import { aborted, contentOf, faceOf, follow, isWhole, seat, shownIn, translating, turned, unfollow } from './tongue';
+import { aborted, contentOf, faceOf, follow, isWhole, seat, shownIn, translating, turned, turningOf, unfollow } from './tongue';
 import type { Block, DocContent, DocMeta, Saved, ServerConfig, VoiceRef } from './types';
 
 /**
@@ -359,8 +359,8 @@ async function attempt(d: DocMeta): Promise<boolean> {
 /** The audio of a translation needs all of it: the order of a sentence depends on those around it. */
 async function translateFirst(d: DocMeta, to: string, signal: AbortSignal) {
   const say = () => {
-    const { id, done, total, state } = translating.get();
-    if (id === d.id) setJob(d.id, { state: state === 'off' ? 'waiting' : 'translating', p: total ? done / total : 0, left: undefined });
+    const now = turningOf(d.id, to);
+    if (now) setJob(d.id, { state: now.state === 'off' ? 'waiting' : 'translating', p: now.total ? now.done / now.total : 0, left: undefined });
   };
   if (signal.aborted) return;
   const off = translating.subscribe(say);
@@ -378,8 +378,8 @@ async function translateFirst(d: DocMeta, to: string, signal: AbortSignal) {
 /** Who says each thing has to be known before it is said. If it cannot be, the person decides: to try again, or to leave it. */
 async function castFirst(d: DocMeta, to: string | undefined, signal: AbortSignal) {
   const say = () => {
-    const { key, done, total, state } = casting.get();
-    if (key === castKey(d.id, to)) setJob(d.id, { state: state === 'off' ? 'waiting' : 'casting', p: total ? done / total : 0, left: undefined });
+    const now = casting.get()[castKey(d.id, to)];
+    if (now) setJob(d.id, { state: now.state === 'off' ? 'waiting' : 'casting', p: now.total ? now.done / now.total : 0, left: undefined });
   };
   const off = casting.subscribe(say);
   setJob(d.id, { state: 'casting', p: 0, left: undefined });
