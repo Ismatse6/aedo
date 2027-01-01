@@ -81,6 +81,8 @@ function Editor({ note }: { note: Note }) {
   const server = notesServer(d);
   // Writing a note never uploads a book: if the others cannot get to it, there is nothing to choose.
   const where = family && readAt(d);
+  // From here the others cannot get to it, but perhaps from another device of mine. It can be closed from any of them.
+  const elsewhere = !!base.open && synced && !server && !where;
   // Only what the person does here. The rest is what the note says now.
   const [draft, setDraft] = useState<string>();
   const [pick, show] = useState<boolean>();
@@ -126,7 +128,8 @@ function Editor({ note }: { note: Note }) {
       {note.quote && <blockquote className="cite">{note.quote}</blockquote>}
       <textarea className="field jotted" rows={5} aria-label={t(note.place ? 'note' : 'bookNote')} placeholder={t(note.place ? 'noteText' : 'noteBookText')} value={text} onChange={(e) => write(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && (e.ctrlKey || e.metaKey) && close()} />
       {server && !family && <Switch label={t('noteShare')} hint={t('noteShareHint', { s: server.name })} checked={shown} onChange={show} />}
-      {family && !where && d && !isPrivate(d) && <p className="hint">{t('noteOnlyMine', { s: family.name })}</p>}
+      {elsewhere && <Switch label={t('noteShare')} hint={t('noteElsewhere')} checked={shown} onChange={show} />}
+      {family && !where && !elsewhere && d && !isPrivate(d) && <p className="hint">{t('noteOnlyMine', { s: family.name })}</p>}
       {family && where && (
         <div className="whosees">
           <span>{t('noteWho')}</span>
@@ -143,12 +146,16 @@ function Editor({ note }: { note: Note }) {
   );
 }
 
-function Read({ note }: { note: TheirNote }) {
+function Read({ note: was }: { note: TheirNote }) {
   const t = useT();
+  const now = useStore(theirs, (s) => s.list.find((n) => n.id === was.id && n.who === was.who));
+  const note = now ?? was;
   const close = () => {
     open.set({ read: null });
     goOn();
   };
+  // Whoever wrote it no longer lets it be read.
+  useEffect(() => void (now || close()), [!now]);
   return (
     <Sheet title={t('noteOf', { p: note.by || t('someone') })} onClose={close}>
       {note.quote && <blockquote className="cite theirs">{note.quote}</blockquote>}
@@ -220,7 +227,7 @@ function List({ id }: { id: string }) {
           <ul className="slips">{placed.map(item)}</ul>
         </section>
       )}
-      <p className="hint">{t(mine.some((n) => n.open) && readAt(d) ? 'notesOpen' : synced ? 'notesSync' : 'notesPrivate')}</p>
+      <p className="hint">{t(mine.some((n) => n.open) && (readAt(d) || synced) ? 'notesOpen' : synced ? 'notesSync' : 'notesPrivate')}</p>
       {mine.length > 0 && content && (
         <div className="row sticky">
           <button className="btn main grow" onClick={() => void word(d, content, mine, t)}><Icon name="file" size={19} />{t('toWord')}</button>

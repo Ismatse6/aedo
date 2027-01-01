@@ -1,11 +1,15 @@
 """Lo que va de un dispositivo a otro de la misma persona: posición, marcadores y notas."""
 
 import time
+from hashlib import sha256
 
 import pytest
+from starlette.testclient import TestClient
 from test_server import a_book, linked, server, someone_else  # noqa: F401
 
+from aedo_server import app as app_module
 from aedo_server import sync
+from aedo_server.engines import Manager
 from aedo_server.sync import Sync
 
 A, B = "a" * 32, "b" * 32
@@ -402,7 +406,10 @@ def test_correcting_a_note_does_not_open_it_again(both):
     swap(c, books={A: {"notes": [{**opened, "open": True}]}})
     swap(c, books={A: {"notes": [{**opened, "shown": now() - 5000}]}})
     # La tableta no sabía que estaba cerrada, y corrige después una palabra.
-    swap(c, other, books={A: {"notes": [{**opened, "open": True, "text": "corregida", "edited": now() - 1000}]}})
+    fixed = {**opened, "open": True, "text": "corregida", "edited": now() - 1000, "base": opened["at"]}
+    # Y se entera enseguida, sin esperar a que otro toque algo.
+    (got,) = swap(c, other, books={A: {"notes": [fixed]}}, since=10**9)["books"][A]["notes"]
+    assert got["text"] == "corregida" and "open" not in got and got["shown"] > opened["at"]
     (got,) = swap(c)["books"][A]["notes"]
     assert got["text"] == "corregida" and "open" not in got
 
@@ -453,3 +460,101 @@ def test_a_disk_that_fails_does_not_erase_what_there_was(both, monkeypatch):
         m.setattr(Sync, "_read", broken)
         assert c.post("/api/sync/books", json={"books": {A: {"stop": stop()}}}).status_code == 503
     assert swap(c)["books"][A]["notes"][0]["id"] == "n1"
+
+
+def test_editing_a_note_that_was_deleted_brings_it_back_only_for_me(tmp_path):
+    s = Sync(tmp_path)
+    s.on("movil", None)
+    g, t = s.peers("movil")["group"], now() - 9000
+    n = {**note("n1", at=t), "open": True}
+    s.swap("movil", g, {A: {"notes": [n]}}, [], 0)
+    s.swap("movil", g, {A: {"notes": [{**n, "open": False, "shown": t + 50}]}}, [], 0)
+    s.swap("movil", g, {A: {"gone": {"n1": t + 40}}}, [], 0)
+    # Otro la corrige sin saber que se ha borrado, ni que antes se había cerrado.
+    fixed = {**n, "text": "corregida", "edited": t + 90, "shown": t + 45, "base": t}
+    (got,) = s.swap("movil", g, {A: {"notes": [fixed]}}, [], 0)["books"][A]["notes"]
+    assert got["text"] == "corregida" and "open" not in got
+    assert s.fresh("movil", [{k: v for k, v in fixed.items() if k != "open"}]) == []
+    # Volver a abrirla a propósito sí vale.
+    (got,) = s.swap("movil", g, {A: {"notes": [{**fixed, "shown": t + 95}]}}, [A], 0)["books"][A]["notes"]
+    assert got["open"]
+
+
+def test_what_was_closed_in_a_group_stays_closed_in_the_next_one(both):
+    c, other, store = both
+    opened = note("n1", "a la vista", edited=now() - 1000)
+    swap(c, books={A: {"notes": [{**opened, "open": True}]}})
+    c.post("/api/sync", json={"on": False}, headers=other)
+    swap(c, books={A: {"notes": [{**opened, "shown": now() - 500}]}})
+    c.post("/api/sync", json={"on": False})
+    # La tableta no se enteró, y empieza de nuevo con un tercero, que la enseñaría.
+    third = someone_else(store, "portátil")
+    c.post("/api/sync", json={"on": True}, headers=other)
+    (got,) = swap(c, other, books={A: {"notes": [{**opened, "open": True}]}})["books"][A]["notes"]
+    assert "open" not in got
+    group = c.get("/api/sync", headers=third).json()["groups"][0]["id"]
+    c.post("/api/sync", json={"on": True, "join": group}, headers=third)
+    c.post("/api/sync", json={"device": device(c, third), "yes": True}, headers=other)
+    assert "open" not in swap(c, third)["books"][A]["notes"][0]
+    assert Sync(store.root).fresh(device(c, third), [opened]) == []
+
+
+@pytest.mark.parametrize("order", [(0, 1, 2), (2, 1, 0), (1, 2, 0), (2, 0, 1)])
+def test_no_text_is_lost_whatever_the_order_in_which_they_connect(tmp_path, order):
+    s = Sync(tmp_path)
+    s.on("d0", None)
+    g, t = s.peers("d0")["group"], now() - 9000
+    s.swap("d0", g, {A: {"notes": [note("n1", "primera", at=t)]}}, [], 0)
+    for d in ("d1", "d2"):
+        s.on(d, None, g)
+        s.confirm("d0", d, True)
+    for i in order:
+        n = note("n1", f"versión {i}", at=t, edited=t + 10 * (i + 1), base=t)
+        # Repetirlo, porque la respuesta se perdió, no cambia nada.
+        for _ in range(2):
+            s.swap(f"d{i}", g, {A: {"notes": [n]}}, [], 0)
+    got = {n["id"]: n["text"] for n in s.swap("d0", g, {}, [A], 0)["books"][A]["notes"]}
+    assert got.pop("n1") == "versión 2"
+    assert sorted(got.values()) == ["versión 0", "versión 1"]
+    assert got.keys() == {sha256(f"n1:{t + 10 * k}".encode()).hexdigest()[:32] for k in (1, 2)}
+
+
+def test_correcting_twice_before_hearing_back_is_not_a_conflict(tmp_path):
+    s = Sync(tmp_path)
+    s.on("movil", None)
+    g, t = s.peers("movil")["group"], now() - 9000
+    for i in range(3):
+        s.swap("movil", g, {A: {"notes": [note("n1", f"versión {i}", at=t, edited=t + i, base=t)]}}, [], 0)
+    assert [n["text"] for n in s.swap("movil", g, {}, [A], 0)["books"][A]["notes"]] == ["versión 2"]
+
+
+def test_without_knowing_who_is_with_whom_nothing_is_touched(both):
+    c, _, store = both
+    swap(c, books={A: {"notes": [note("n1")]}})
+    book = c.post("/api/library", json=a_book()).json()["id"]
+    path, devices = store.root / "sync" / "groups.json", {d["id"] for d in c.get("/api/devices").json()["devices"]}
+    good = path.read_text()
+    path.write_text(good[:20])
+    s = Sync(store.root)
+    s.tidy(set(), "personal", {}, set())
+    assert s.broken and s.fresh("x", [note("n1")]) == []
+    assert list((store.root / "sync").glob("*/*.json")) and path.read_text() == good[:20]
+    again = TestClient(
+        app_module.create(store, Manager(store), web=store.root / "nada"), base_url="http://localhost:7333", headers=c.headers
+    )
+    assert "sync" not in again.get("/api/info").json()
+    assert again.get("/api/sync").status_code == again.post("/api/sync/books", json={"books": {}}).status_code == 503
+    assert again.post(f"/api/library/{book}/notes", json={"name": "Ana", "notes": []}).status_code == 503
+    # En cuanto se puede leer, sigue por donde estaba.
+    path.write_text(good)
+    s.tidy(devices, "personal", {}, set())
+    assert not s.broken and s.groups and s.books
+
+
+def test_the_limit_counts_what_is_about_to_come_in(tmp_path, monkeypatch):
+    s = Sync(tmp_path)
+    s.on("movil", None)
+    g = s.peers("movil")["group"]
+    monkeypatch.setattr(sync, "SIZE", 2000)
+    assert not s.swap("movil", g, {A: {"notes": [note("n1", "x" * 500)]}}, [], 0)["full"]
+    assert s.swap("movil", g, {B: {"notes": [note("n1", "x" * 1900)]}}, [], 0)["full"]

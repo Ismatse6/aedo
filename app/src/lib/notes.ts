@@ -4,7 +4,7 @@ import { keepSafe, library, newId, toast } from './library';
 import { getNotes, sendNotes, ServerError } from './server';
 import { activeServer, settings } from './settings';
 import { bookOf, isPrivate, shelf, visible } from './shared';
-import { skew } from './sign';
+import { after, moment } from './sign';
 import { Store } from './store';
 import { update } from './enrich';
 import type { DocContent, DocMeta, Note, ServerConfig, Stretch, TheirNote } from './types';
@@ -49,8 +49,11 @@ export async function saveNote(n: Note) {
   const old = notes.get().list.find((x) => x.id === n.id);
   if (!text) return old && dropNote(old);
   if (old && old.text === text && !!old.open === !!n.open) return;
-  const now = Date.now();
-  const next: Note = { ...n, text, ...(old && old.text !== text && { edited: now }), ...(old && !!old.open !== !!n.open && { shown: now }) };
+  const next: Note = {
+    ...n, text,
+    ...(old && old.text !== text && { edited: after(old.edited ?? old.at), base: old.base ?? old.edited ?? old.at }),
+    ...(old && !!old.open !== !!n.open && { shown: after(old.shown ?? old.at) }),
+  };
   notes.set((s) => ({ list: [...s.list.filter((x) => x.id !== n.id), next] }));
   if (!old) keepSafe();
   try {
@@ -61,25 +64,25 @@ export async function saveNote(n: Note) {
   if (next.open || old?.open) void syncNotes(next.doc);
 }
 
-export const newNote = (doc: string, place?: Stretch, quote?: string): Note => ({ id: newId(), doc, text: '', at: Date.now(), ...(place && { place, quote }) });
+export const newNote = (doc: string, place?: Stretch, quote?: string): Note => ({ id: newId(), doc, text: '', at: moment(), ...(place && { place, quote }) });
 
 export async function dropNote(n: Note) {
   // All at once: what comes from another device in the meantime must not bring it back.
   notes.set((s) => ({ list: s.list.filter((x) => x.id !== n.id) }));
-  await Promise.all([forget(n.doc, n.id), deleteNotes([n.id])]);
+  await Promise.all([forget(n.doc, n.id, n.edited ?? n.at), deleteNotes([n.id])]);
   if (n.open) void syncNotes(n.doc);
   toast(t('noteDeleted'), 'info', { label: t('undo'), run: () => void restoreNotes([n]) });
 }
 
 /** When what is read here goes to other devices, they also have to know what was taken away. */
-export const forget = (doc: string, id: string) =>
-  settings.get().servers.some((s) => s.sync) ? update(doc, (d) => ({ gone: { ...d.gone, [id]: Date.now() } })) : Promise.resolve();
+export const forget = (doc: string, id: string, last?: number) =>
+  settings.get().servers.some((s) => s.sync) ? update(doc, (d) => ({ gone: { ...d.gone, [id]: after(last) } })) : Promise.resolve();
 
 export async function restoreNotes(all: Note[]) {
   if (!all.length) return;
   const gone = library.get().docs.find((d) => d.id === all[0].doc)?.gone;
   // It comes back after having gone, also for the others.
-  const list = all.map((n) => (gone?.[n.id] ? { ...n, edited: Date.now() } : n));
+  const list = all.map((n) => (gone?.[n.id] ? { ...n, edited: after(gone[n.id]), ...(n.open && { shown: after(gone[n.id]) }) } : n));
   if (list.some((n) => gone?.[n.id])) await update(all[0].doc, (d) => ({ gone: Object.fromEntries(Object.entries(d.gone ?? {}).filter(([id]) => !list.some((n) => n.id === id))) }));
   notes.set((s) => ({ list: [...s.list.filter((x) => !list.some((n) => n.id === x.id)), ...list] }));
   await putNotes(list);
@@ -105,8 +108,8 @@ export function readAt(d: DocMeta | null | undefined): 'book' | 'profile' | null
   return s?.kind === 'aedo' && s.use === 'family' && s.me && s.apart && s.show?.books && visible(d) && !bookOf(d) ? 'profile' : null;
 }
 
-/** What is sent of a note. `by`: how far the clock of the server is. */
-export const slip = ({ id, text, at, edited, shown, place, quote }: Note, by = 0) => ({ id, text, at: at + by, edited: edited && edited + by, shown: shown && shown + by, place, quote });
+/** What is sent of a note. */
+export const slip = ({ id, text, at, edited, shown, place, quote }: Note) => ({ id, text, at, edited, shown, place, quote });
 
 /** A book that has just gone up takes with it the notes that were in my profile. */
 export function startNotes() {
@@ -129,7 +132,7 @@ export function syncNotes(id: string, only = false): Promise<void> {
     const mine = notesOf(id).filter((n) => n.open);
     try {
       const all = mine.length || d.told
-        ? await sendNotes(s, bookOf(d)!.id, { name: settings.get().noteName, notes: mine.map((n) => slip(n, Math.round(skew(s.token!)))) })
+        ? await sendNotes(s, bookOf(d)!.id, { name: settings.get().noteName, notes: mine.map(slip) })
         : await getNotes(s, bookOf(d)!.id);
       if (!!d.told !== (mine.length > 0)) await update(id, () => ({ told: mine.length > 0 }));
       if (only) return;

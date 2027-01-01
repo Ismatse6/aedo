@@ -193,6 +193,8 @@ export async function removeDoc(id: string): Promise<() => Promise<void>> {
   if (meta?.saved) (await import('./offline')).forget(id);
   if (meta?.tongue) (await import('./tongue')).abandon(id);
   if (casts.length) (await import('./casting')).abandon(id);
+  // What was done here and could not be told yet still has to be, although the book is no longer here.
+  if (meta) await (await import('./sync')).keepLate(meta, written);
   // First from the list: whatever was being written about it would bring it back.
   library.set((l) => ({ docs: l.docs.filter((d) => d.id !== id) }));
   notes.set((s) => ({ list: s.list.filter((n) => n.doc !== id) }));

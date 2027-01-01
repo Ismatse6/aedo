@@ -341,12 +341,15 @@ test('los demás solo leen las notas que se dejan leer', async ({ page, browser 
   await expect(dad.locator('dialog')).toContainText('Nota de Ana');
   await expect(dad.locator('dialog')).toContainText('Para que la leas');
   await expect(dad.locator('dialog textarea')).toHaveCount(0);
-  await context.close();
 
-  // It can stop being read.
+  // It can stop being read, also by whoever has it open.
   await page.getByRole('button', { name: 'Abrir la nota: Para que la leas' }).click();
   await share.click();
   await page.locator('dialog').getByRole('button', { name: 'Guardar' }).click();
   await expect.poll(kept).not.toContain('Para que la leas');
+  shelf.rev++;
+  await expect(dad.locator('dialog')).toHaveCount(0, { timeout: 10000 });
+  await expect(dad.locator('.pin')).toHaveCount(0);
+  await context.close();
   await expect(page.locator('.sheet .pin')).toHaveCount(2);
 });

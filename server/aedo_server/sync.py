@@ -12,7 +12,9 @@ el que cada dispositivo nuevo lo acepta otro que ya estaba. Cuando se va el últ
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
+import logging
 import os
 import re
 import secrets
@@ -23,12 +25,15 @@ from pathlib import Path
 
 from .shelf import NAME, free, notes_of, number, place_of
 
+log = logging.getLogger("aedo")
+
 ID = re.compile(r"[\w.:-]{1,40}", re.ASCII)
 # De cada libro. Lo que pasa de aquí no se recorta: se dice, y ese libro se queda como estaba.
 MARKS = 5000
 NOTES = 5000
 GONE = 20_000
 TEXT = 100_000  # de cada nota
+SEEN = 50  # versiones de cada nota de las que queda constancia
 SIZE = 200_000_000  # de cada grupo
 BATCH = 200  # libros en cada respuesta
 WEIGHT = 2_000_000
@@ -72,22 +77,52 @@ def marks_of(raw, now: float) -> dict[str, dict]:
 
 
 def mine_of(raw, now: float) -> dict[str, dict]:
-    """Las notas, también las que solo lee uno. `open`, si las deja leer a los demás, y `shown`, desde cuándo es así."""
+    """Las notas, también las que solo lee uno. `open`, si las deja leer a los demás, y `shown`, desde cuándo es así.
+
+    `base` es la versión de la que salió un texto que todavía no se había enviado.
+    """
     out = {}
     for x in raw if isinstance(raw, list) else []:
         for n in notes_of([x], TEXT):
             if ID.fullmatch(n["id"]):
                 n |= {k: moment(n.get(k, n["at"]), now) for k in ("edited", "shown", "at")}
+                if number(x.get("base")):
+                    n["base"] = moment(x["base"], now)
                 out[n["id"]] = {**n, "open": True} if x.get("open") is True else n
     return out
 
 
-def both(a: dict, b: dict) -> dict:
-    """Dos versiones de una nota. El texto y quién la lee van por separado: corregir una palabra no la vuelve a abrir."""
-    text = b if b["edited"] > a["edited"] else a
-    seen = b if b["shown"] > a["shown"] or (b["shown"] == a["shown"] and not b.get("open")) else a
-    out = {k: v for k, v in text.items() if k != "open"} | {"shown": seen["shown"]}
-    return {**out, "open": True} if seen.get("open") else out
+def spare(n: dict) -> dict:
+    """Otro dispositivo escribió encima sin saber de este texto: queda aparte, solo para uno.
+
+    El nombre sale de la versión: la misma no se guarda dos veces, llegue por donde llegue.
+    """
+    name = hashlib.sha256(f"{n['id']}:{n['edited']}".encode()).hexdigest()[:32]
+    keep = {k: n[k] for k in ("text", "at", "edited", "place", "quote") if k in n}
+    return {**keep, "id": name, "shown": n["at"], "who": n["who"], "seen": [n["edited"]]}
+
+
+def meet(a: dict, b: dict) -> tuple[dict, dict | None]:
+    """La nota que había y la que llega. El texto y quién la lee van por separado: corregir una palabra no la vuelve a
+    abrir. También devuelve el texto que se perdería, si quien escribió el otro no lo conocía. Sale lo mismo sea cual sea el
+    orden en que se conecten los dispositivos.
+    """
+    newer = b["edited"] > a["edited"]
+    text, rest = (b, a) if newer else (a, b)
+    unknown = (
+        (a["who"] != b["who"] and b.get("base", 0) < a["edited"]) if newer else ("base" in b and b["edited"] not in a["seen"])
+    )
+    who = b if b["shown"] > a["shown"] or (b["shown"] == a["shown"] and not b.get("open")) else a
+    out = {k: v for k, v in text.items() if k != "open"} | {"shown": who["shown"]}
+    out["seen"] = sorted({*a["seen"], b["edited"]})[-SEEN:]
+    return {**out, "open": True} if who.get("open") else out, spare(rest) if unknown and rest["text"] != text["text"] else None
+
+
+def closed(n: dict, at: int) -> dict:
+    """Lo que se cerró o se borró en ese momento no lo vuelve a enseñar una versión de antes."""
+    if n["shown"] > at:
+        return n
+    return {k: v for k, v in n.items() if k != "open"} | {"shown": at}
 
 
 def gone_of(raw, now: float) -> dict[str, int]:
@@ -97,7 +132,7 @@ def gone_of(raw, now: float) -> dict[str, int]:
 
 def whole(raw: dict) -> bool:
     """Si cabe entero. De lo contrario se perdería una parte sin que nadie lo supiera."""
-    sizes = ((raw.get("marks"), MARKS), (raw.get("notes"), NOTES), (raw.get("gone"), GONE))
+    sizes = ((raw.get("marks"), MARKS), (raw.get("notes"), NOTES), (raw.get("gone"), GONE), (raw.get("shut"), GONE))
     if any(isinstance(x, (list, dict)) and len(x) > most for x, most in sizes):
         return False
     notes = [n for n in raw["notes"] if isinstance(n, dict)] if isinstance(raw.get("notes"), list) else []
@@ -111,23 +146,38 @@ def blend(book: dict, new: dict, now: float, bound: bool = True) -> dict | None:
     for k, at in gone_of(new.get("gone"), now).items():
         gone[k] = max(at, gone.get(k, 0))
     marks = {**marks_of(new.get("marks"), now), **book.get("marks", {})}
-    notes = {**book.get("notes", {})}
-    for k, n in mine_of(new.get("notes"), now).items():
-        notes[k] = both(notes[k], n) if k in notes else n
-    for k, at in gone_of(new.get("shut"), now).items():
-        if k in notes:
-            notes[k] = both(notes[k], {**notes[k], "open": False, "shown": at})
+    notes, came = {**book.get("notes", {})}, mine_of(new.get("notes"), now)
+    # Lo que se ha cerrado alguna vez, aunque después se borre la nota.
+    shut = {**book.get("shut", {})}
+    ends = [*gone_of(new.get("shut"), now).items()]
+    for k, at in [*ends, *((k, n["shown"]) for k, n in came.items() if not n.get("open") and n["shown"] > n["at"])]:
+        shut[k] = max(at, shut.get(k, 0))
+    for k, n in came.items():
+        n |= {"who": new["by"], "seen": [n["edited"]]}
+        notes[k], lost = meet(notes[k], n) if k in notes else (n, None)
+        if lost:
+            notes.setdefault(lost["id"], lost)
     out = {
         "stop": {**stop, "by": new["by"]} if rank(stop) > rank(old) else old,
         "marks": {k: m for k, m in marks.items() if gone.get(k, -1) < m["at"]},
-        "notes": {k: n for k, n in notes.items() if gone.get(k, -1) < n["edited"]},
+        "notes": {k: closed(n, max(shut.get(k, -1), gone.get(k, -1))) for k, n in notes.items() if gone.get(k, -1) < n["edited"]},
         "gone": gone,
+        "shut": shut,
     }
-    for k, most in (("marks", MARKS), ("notes", NOTES), ("gone", GONE)):
+    for k, most in (("marks", MARKS), ("notes", NOTES), ("gone", GONE), ("shut", GONE)):
         # Quitar siempre se puede.
         if bound and len(out[k]) > most and len(out[k]) > len(book.get(k, {})):
             return None
     return {k: v for k, v in out.items() if v}
+
+
+def same(raw: dict, was: dict, new: dict, now: float) -> bool:
+    """Si ha quedado tal como lo ha mandado quien lo trae. De lo contrario tiene que saberlo, aunque nadie más toque nada."""
+    stop, notes = stop_of(raw.get("stop"), now), mine_of(raw.get("notes"), now)
+    marks, all_ = marks_of(raw.get("marks"), now), new.get("notes", {})
+    kept = all(all(all_.get(k, {}).get(x) == n.get(x) for x in ("text", "edited", "shown", "open")) for k, n in notes.items())
+    extra = all_.keys() - was.get("notes", {}).keys() - notes.keys()
+    return kept and not extra and marks.keys() <= new.get("marks", {}).keys() and (not stop or new["stop"]["at"] == stop["at"])
 
 
 def less(book: dict, new: dict) -> dict:
@@ -145,10 +195,8 @@ Shut = dict[str, dict[str, int]]
 
 def shut_of(book: dict) -> Shut:
     """Las notas que ya no puede leer nadie más, y desde cuándo: las que se han cerrado y las que se han borrado."""
-    return {
-        "closed": {k: n["shown"] for k, n in book.get("notes", {}).items() if not n.get("open")},
-        "gone": book.get("gone", {}),
-    }
+    notes = {k: n["shown"] for k, n in book.get("notes", {}).items() if not n.get("open")}
+    return {"closed": {**book.get("shut", {}), **notes}, "gone": book.get("gone", {})}
 
 
 def add(to: Shut, more: Shut) -> Shut:
@@ -157,6 +205,19 @@ def add(to: Shut, more: Shut) -> Shut:
         for i, at in more.get(k, {}).items():
             mine[i] = max(at, mine.get(i, 0))
     return to
+
+
+def bar(new: dict, before: Shut) -> dict:
+    """Lo que trae un dispositivo, sin volver a abrir lo que se cerró donde estuvo antes: sus dispositivos de ahora no lo
+    saben, y lo enseñarían.
+    """
+    notes = new["notes"] if isinstance(new.get("notes"), list) else []
+    ids = {n["id"] for n in notes if isinstance(n, dict) and isinstance(n.get("id"), str)}
+    ends = {
+        k: max(before["closed"].get(k, 0), before["gone"].get(k, 0)) for k in ids if k in before["closed"] or k in before["gone"]
+    }
+    mine = new["shut"] if isinstance(new.get("shut"), dict) else {}
+    return {**new, "shut": {**mine, **{k: max(at, mine[k] if number(mine.get(k)) else 0) for k, at in ends.items()}}}
 
 
 class Sync:
@@ -172,18 +233,30 @@ class Sync:
         # De cada grupo: los dispositivos de alguien, los que esperan a que los acepte y los que se fueron pero siguen
         # enlazados, que pueden haber dejado a la vista notas que aquí se cierran después.
         self.groups: dict[str, dict] = {}
-        with contextlib.suppress(OSError, ValueError):
-            self.groups = json.loads(self.path.read_text("utf-8"))
         # Lo que cerró o borró un grupo que ya no existe. Solo los nombres de las notas, sin nada de lo que decían, y solo
         # para los dispositivos que salieron de él: todavía podrían enseñar una versión de antes.
         self.past: dict[str, Shut] = {}
-        with contextlib.suppress(OSError, ValueError):
-            self.past = json.loads((self.root / "past.json").read_text("utf-8"))
-        for d in self.root.iterdir() if self.root.is_dir() else []:
-            if d.is_dir() and d.name not in self.groups:
-                shutil.rmtree(d, ignore_errors=True)
-        self.books = {g: self._look(g) for g in self.groups}
+        self.books: dict[str, dict[str, dict]] = {}
         self.shut: dict[str, Shut] = {}  # de cada grupo, lo de todos sus libros
+        # No se sabe quién comparte con quién. Hasta que se sepa no se toca nada, que borraría lo de todos.
+        self.broken = True
+        self._open()
+        if self.broken:
+            log.error("No se puede leer %s: la sincronización se queda parada.", self.root)
+
+    def _open(self) -> None:
+        try:
+            self.groups, self.past = (
+                json.loads(p.read_text("utf-8")) if p.exists() else {} for p in (self.path, self.root / "past.json")
+            )
+            for d in self.root.iterdir() if self.root.is_dir() else []:
+                if d.is_dir() and d.name not in self.groups:
+                    shutil.rmtree(d, ignore_errors=True)
+            self.books = {g: self._look(g) for g in self.groups}
+        except (OSError, ValueError):
+            self.groups, self.past = {}, {}
+            return
+        self.broken = False
 
     def _look(self, group: str) -> dict[str, dict]:
         """De cada libro basta con saber cuándo cambió, quién lo trajo, lo que ocupa y qué notas están cerradas."""
@@ -205,6 +278,9 @@ class Sync:
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(text)
+            # Si se va la luz, que no quede a medias.
+            f.flush()
+            os.fsync(f.fileno())
         return tmp
 
     def _save(self) -> None:
@@ -252,13 +328,23 @@ class Sync:
                 add(self.shut[group], b["shut"])
         return self.shut[group]
 
+    def _before(self, device: str) -> Shut:
+        """Lo que se cerró donde estuvo antes este dispositivo, que puede no haberse enterado."""
+        out = add({}, self.past.get(device, {}))
+        for g, x in self.groups.items():
+            if device in x["left"] and device not in x["devices"]:
+                add(out, self._shut(g))
+        return out
+
     def tidy(self, linked: set[str], use: str, who: dict[str, str], sure: set[str]) -> None:
         """Se va el dispositivo que ya no está enlazado o que ahora usa otra persona. `who`: de quién es cada uno.
 
         En una familia solo entra el que es seguro de esa persona (`sure`): los demás esperan, y no cuentan para nada.
         """
         with self.lock:
-            if not self.groups and self.past.keys() <= linked:
+            if self.broken:
+                self._open()
+            if self.broken or (not self.groups and self.past.keys() <= linked):
                 return
             before = json.dumps(self.groups)
             away = self.past.keys() - linked
@@ -376,18 +462,22 @@ class Sync:
             since = since if number(since) else 0
             top = max((b["rev"] for b in all_.values()), default=0)
             news, total = {k for k, b in all_.items() if b["rev"] > since}, sum(b["size"] for b in all_.values())
-            over, full, shut = [], False, {}
+            over, full, shut, told = [], False, {}, set()
+            with self.lock:
+                before = self._before(device)
             for name, raw in books.items() if isinstance(books, dict) else []:
                 if not NAME.fullmatch(name) or not isinstance(raw, dict):
                     continue
                 old = self._read(group, name) if name in all_ else {}
-                was = {k: old[k] for k in ("stop", "marks", "notes", "gone") if k in old}
+                was = {k: old[k] for k in ("stop", "marks", "notes", "gone", "shut") if k in old}
                 size, raw = all_.get(name, {}).get("size", 0), {**raw, "by": device}
-                new = blend(was, raw, now) if whole(raw) else None
+                new = blend(was, bar(raw, before), now) if whole(raw) else None
                 if new is None:
                     over.append(name)
-                elif len(json.dumps(new)) > size and (total > SIZE or not free(self.root.parent)):
+                elif (bulk := len(json.dumps(new))) > size and (total + bulk - size > SIZE or not free(self.root.parent)):
                     full, new = True, None
+                elif not same(raw, was, new, now):
+                    told.add(name)
                 if new is None:
                     new = blend(was, {**less(was, raw), "by": device}, now, bound=False)
                 if new == was:
@@ -406,10 +496,11 @@ class Sync:
                     with contextlib.suppress(OSError):
                         tmp.parent.rmdir()
                     return {}
-                before = {k for k, n in was.get("notes", {}).items() if n.get("open")}
-                if closed := [k for k in before if not new.get("notes", {}).get(k, {}).get("open")]:
-                    shut[name] = closed
+                open_ = {k for k, n in was.get("notes", {}).items() if n.get("open")}
+                if ended := [k for k in open_ if not new.get("notes", {}).get(k, {}).get("open")]:
+                    shut[name] = ended
             asked = {k for k in want if isinstance(k, str) and k in all_} if isinstance(want, list) else set()
+            asked |= told
             out, weight, last = {}, 0, since
             for k in sorted(asked | news, key=lambda k: (k not in asked, all_[k]["rev"])):
                 if out and (len(out) >= BATCH or weight > WEIGHT):
@@ -418,7 +509,9 @@ class Sync:
                 if k not in asked:
                     last = all_[k]["rev"]
                 out[k] = {x: b[x] for x in ("stop", "gone") if x in b} | {
-                    x: list(b[x].values()) for x in ("marks", "notes") if x in b
+                    x: [{k: v for k, v in y.items() if k not in ("who", "seen")} for y in b[x].values()]
+                    for x in ("marks", "notes")
+                    if x in b
                 }
                 weight += all_[k]["size"]
             left = [k for k in asked if k not in out]
@@ -436,18 +529,19 @@ class Sync:
         traiga un dispositivo que no se ha enterado, o aunque algo fallara al retirarla.
         """
         with self.lock:
-            shut: list[Shut] = [self._shut(g) for g, x in self.groups.items() if device in (*x["devices"], *x["left"])]
-            if device in self.past:
-                shut.append(self.past[device])
-        if not any(any(x.values()) for x in shut):
+            if self.broken:
+                return []
+            shut = self._before(device)
+            if mine := self._group(device):
+                add(shut, self._shut(mine))
+        if not any(shut.values()):
             return notes
 
         def old(n) -> bool:
             if not isinstance(n, dict) or not isinstance(n.get("id"), str) or not number(n.get("at")):
                 return False
-            times = (("closed", "shown"), ("gone", "edited"))
-            return any(
-                (n[k] if number(n.get(k)) else n["at"]) <= x.get(what, {}).get(n["id"], -1) for x in shut for what, k in times
-            )
+            shown, edited = (n[k] if number(n.get(k)) else n["at"] for k in ("shown", "edited"))
+            gone = shut["gone"].get(n["id"], -1)
+            return shown <= max(shut["closed"].get(n["id"], -1), gone) or edited <= gone
 
         return [n for n in notes if not old(n)]

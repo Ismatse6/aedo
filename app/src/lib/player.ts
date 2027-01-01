@@ -12,6 +12,7 @@ import { ServerError, type ServerProblem } from './server';
 import { activeServer, settings } from './settings';
 import { PAGE, pageAt, pagesOf } from './pages';
 import { refreshServer, resolveVoice, sameVoice, serverOf, standInVoice, status, voiceOf, wake } from './speech';
+import { moment } from './sign';
 import { Store } from './store';
 import { arrived, closest, contentOf, faceOf, follow, into, isTurned, isWhole, look, seat, shownIn, stamp, translating, turned, turningOf, unfollow } from './tongue';
 import type { Chapter, DocContent, DocMeta, How, Mark, Place, Segment, VoiceRef } from './types';
@@ -241,10 +242,10 @@ async function savePosition(now = false) {
     const { stop } = latest;
     // Opening a book is not reading it: another device may have gone further.
     const still = stop ? stop.chapter === chapter && segmentAt(segments, into(stop, content, doc)) === index : latest.position.chapter === chapter && latest.position.segment === index;
-    const next: DocMeta = { ...latest, ...(place && (!still || (ended && !latest.finishedAt)) && { stop: { ...place, at: Date.now() } }), position: { chapter, segment: index }, within: start ? ('at' in start ? start.at : undefined) : (paused ?? (playing && now ? elapsed() : undefined)), spot: doc.tongue?.on || content.cast ? place : undefined, progress: ended ? 1 : progressAt(doc, content, chapter, segments[index]), openedAt: Date.now(), page: pageAt(latest, content, chapter, segments[index]) };
+    const next: DocMeta = { ...latest, ...(place && (!still || (ended && !latest.finishedAt)) && { stop: { ...place, at: moment() } }), position: { chapter, segment: index }, within: start ? ('at' in start ? start.at : undefined) : (paused ?? (playing && now ? elapsed() : undefined)), spot: doc.tongue?.on || content.cast ? place : undefined, progress: ended ? 1 : progressAt(doc, content, chapter, segments[index]), openedAt: Date.now(), page: pageAt(latest, content, chapter, segments[index]) };
     // PDFs added before their pages were counted.
     if (!next.pages && content.chapters.some((c) => c.blocks.some((b) => b.lines))) next.pages = pagesOf(latest, content);
-    if (ended) next.finishedAt = Date.now();
+    if (ended) next.finishedAt = moment();
     // Where another device finished it, it stays finished until it is read again.
     else if (still && latest.finishedAt) next.progress = latest.progress;
     else if (next.progress < 0.98) delete next.finishedAt;
@@ -318,7 +319,7 @@ export function placed<P extends Place>(p: P): P {
 }
 
 const marksNow = (id: string) => library.get().docs.find((d) => d.id === id)?.marks ?? [];
-export const addMark = (id: string, { chapter, block, from }: Place) => patchDoc(id, { marks: [...marksNow(id), placed({ id: newId(), chapter, block, from, at: Date.now() })] });
+export const addMark = (id: string, { chapter, block, from }: Place) => patchDoc(id, { marks: [...marksNow(id), placed({ id: newId(), chapter, block, from, at: moment() })] });
 export async function dropMark(id: string, mark: string) {
   // All at once: what comes from another device in the meantime must not bring it back.
   await Promise.all([patchDoc(id, { marks: marksNow(id).filter((m) => m.id !== mark) }), gone(id, mark)]);
@@ -360,7 +361,7 @@ export function arrive(id: string, p: Place, by: string) {
   const back = placed({ chapter, block: s.block, from: s.from });
   const gone = far(doc, content, back, p);
   if (playing) {
-    void patchDoc(doc.id, { stop: { ...back, at: Date.now() } });
+    void patchDoc(doc.id, { stop: { ...back, at: moment() } });
     if (gone) toast(t('syncAhead', { d: by }), 'info', { label: t('syncGo'), run: () => void (player.get().doc?.id === id && goPlace(p)) }, 'sync');
     return;
   }
@@ -494,7 +495,7 @@ export async function restart(id: string) {
     pause();
     goTo(0, 0, false);
   }
-  await patchDoc(id, { finishedAt: undefined, progress: 0, position: { chapter: 0, segment: 0 }, within: undefined, spot: undefined, last: undefined, stop: { chapter: 0, block: 0, from: 0, at: Date.now() } });
+  await patchDoc(id, { finishedAt: undefined, progress: 0, position: { chapter: 0, segment: 0 }, within: undefined, spot: undefined, last: undefined, stop: { chapter: 0, block: 0, from: 0, at: moment() } });
 }
 
 type Seat = { chapter: number; index: number };

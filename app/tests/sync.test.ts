@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { blend, factsOf, flat, later, packed, placeIn, printOf } from '../src/lib/sync';
+import { blend, factsOf, flat, later, packed, placeIn, printOf, spare } from '../src/lib/sync';
 import type { DocMeta, Note } from '../src/lib/types';
 
 const note = (o: Partial<Note>): Note => ({ id: 'n', doc: 'a', text: 'x', at: 1, ...o });
@@ -19,17 +19,44 @@ test('gana la última posición, y de las antiguas la que va más adelante', () 
 });
 
 test('las notas se juntan, y lo que alguien ha escrito no se pierde', () => {
-  const mine = [note({ id: 'a', text: 'mía', at: 1, edited: 50 }), note({ id: 'b', at: 1 }), note({ id: 'c', text: 'de antes', at: 1 })];
-  // Both were changed without knowing of each other after 40.
-  const { put, drop } = blend('a', mine, { notes: [note({ id: 'a', text: 'suya', edited: 60 }), note({ id: 'c', text: 'corregida', edited: 60 }), note({ id: 'd', at: 5 }), note({ id: 'e', at: 5 })], gone: { b: 30 } }, { d: 7 }, 40);
+  const mine = [note({ id: 'a', text: 'mía', at: 1, edited: 50, base: 40 }), note({ id: 'b', at: 1 }), note({ id: 'c', text: 'de antes', at: 1 })];
+  // The first one was changed on both without knowing of each other.
+  const r = { notes: [note({ id: 'a', text: 'suya', edited: 60, base: 40 }), note({ id: 'c', text: 'corregida', edited: 60 }), note({ id: 'd', at: 5 }), note({ id: 'e', at: 5 })], gone: { b: 30 } };
+  const { put, drop } = blend('a', mine, r, { d: 7 }, false);
   expect(drop.map((n) => n.id)).toEqual(['b']);
   expect(put.map((n) => n.text)).toEqual(['suya', 'mía', 'corregida', 'x']);
   expect(put.at(-1)!.id).toBe('e');
-  expect(put[1].id).not.toBe('a');
+  expect(put[1]).toEqual(spare(mine[0]));
+  // What the server already had, it sets aside itself.
+  expect(blend('a', mine, r, { d: 7 }, true).put.map((n) => n.text)).toEqual(['suya', 'corregida', 'x']);
+  // And there is nothing to set aside when who wrote it knew mine.
+  expect(blend('a', mine, { notes: [note({ id: 'a', text: 'suya', edited: 60, base: 50 })] }, {}, false).put.map((n) => n.text)).toEqual(['suya']);
+});
+
+test('el texto que se aparta se llama igual que en el servidor', () => {
+  // sha256("n1:1700000000000"), as `sync.py` does it.
+  expect(spare(note({ id: 'n1', at: 5, edited: 1700000000000, open: true, base: 3 }))).toEqual(note({ id: '8c4593685b76855715185148c76c27a1', at: 5, edited: 1700000000000 }));
+});
+
+test('una nota borrada aquí y corregida allí vuelve, pero solo para mí', () => {
+  const r = { notes: [note({ at: 1, shown: 5, edited: 60, open: true })] };
+  expect(blend('a', [], r, { n: 30 }, true).put).toMatchObject([{ open: undefined, shown: 30 }]);
+  expect(blend('a', [], { notes: [{ ...r.notes[0], shown: 31 }] }, { n: 30 }, true).put).toMatchObject([{ open: true, shown: 31 }]);
+});
+
+test('dos copias del mismo texto son un solo libro', () => {
+  const [a, b] = [doc({ parts: [3, 4], marks: [{ id: 'm', chapter: 1, block: 0, from: 0, at: 1 }], gone: { x: 4 } }), doc({ id: 'b', parts: [7], gone: { x: 9 } })];
+  const mine = [note({ place: { chapter: 1, block: 1, from: 0, last: 1, to: 2 } }), note({ id: 'o', doc: 'b', place: { chapter: 0, block: 4, from: 0, last: 4, to: 2 } })];
+  const x = packed([a, b], mine);
+  expect(x.marks![0].block).toBe(3);
+  expect(x.notes!.map((n) => n.place!.block)).toEqual([4, 4]);
+  expect(x.gone).toEqual({ x: 9 });
+  // Each note stays in the copy where it is.
+  expect(blend('a', mine, { notes: [note({ id: 'o', text: 'y', edited: 9 }), note({ id: 'p' })] }, {}, true).put.map((n) => n.doc)).toEqual(['b', 'a']);
 });
 
 test('una nota borrada y recuperada en otro dispositivo se queda', () => {
-  const { put, drop } = blend('a', [note({ at: 1 })], { notes: [note({ text: 'otra vez', edited: 60 })], gone: { n: 30 } }, {}, 40);
+  const { put, drop } = blend('a', [note({ at: 1 })], { notes: [note({ text: 'otra vez', edited: 60 })], gone: { n: 30 } }, {}, true);
   expect(put.map((n) => n.text)).toEqual(['otra vez']);
   expect(drop).toEqual([]);
 });
@@ -37,9 +64,9 @@ test('una nota borrada y recuperada en otro dispositivo se queda', () => {
 test('corregir una nota no la vuelve a abrir a los demás, ni cerrarla deshace la corrección', () => {
   const closed = note({ at: 1, shown: 30 });
   const fixed = note({ at: 1, open: true, shown: 20, text: 'corregida', edited: 40 });
-  expect(blend('a', [closed], { notes: [fixed] }, {}, 50).put).toMatchObject([{ text: 'corregida', open: undefined, shown: 30 }]);
-  expect(blend('a', [fixed], { notes: [closed] }, {}, 50).put).toMatchObject([{ text: 'corregida', edited: 40, open: undefined, shown: 30 }]);
-  expect(blend('a', [closed], { notes: [closed] }, {}, 50).put).toEqual([]);
+  expect(blend('a', [closed], { notes: [fixed] }, {}, true).put).toMatchObject([{ text: 'corregida', open: undefined, shown: 30 }]);
+  expect(blend('a', [fixed], { notes: [closed] }, {}, true).put).toMatchObject([{ text: 'corregida', edited: 40, open: undefined, shown: 30 }]);
+  expect(blend('a', [closed], { notes: [closed] }, {}, true).put).toEqual([]);
 });
 
 test('un sitio del texto es el mismo aunque los capítulos se hayan partido de otra manera', () => {
@@ -55,9 +82,9 @@ test('un sitio del texto es el mismo aunque los capítulos se hayan partido de o
 
 test('solo se manda lo que ha cambiado', () => {
   const d = doc({ stop: { chapter: 0, block: 1, from: 0, at: 5 }, marks: [{ id: 'm', chapter: 0, block: 0, from: 0, at: 1 }] });
-  const has = factsOf(d, []);
-  expect(Object.keys(packed(d, []))).toEqual(['stop', 'marks']);
-  expect(packed(d, [], has)).toEqual({});
-  expect(Object.keys(packed({ ...d, stop: { ...d.stop!, at: 6 } }, [], has))).toEqual(['stop']);
-  expect(packed({ ...d, marks: [], gone: { m: 9 } }, [note({})], has)).toEqual({ notes: [{ id: 'n', text: 'x', at: 1 }], gone: { m: 9 } });
+  const has = factsOf([d], []);
+  expect(Object.keys(packed([d], []))).toEqual(['stop', 'marks']);
+  expect(packed([d], [], has)).toEqual({});
+  expect(Object.keys(packed([{ ...d, stop: { ...d.stop!, at: 6 } }], [], has))).toEqual(['stop']);
+  expect(packed([{ ...d, marks: [], gone: { m: 9 } }], [note({})], has)).toEqual({ notes: [{ id: 'n', text: 'x', at: 1 }], gone: { m: 9 } });
 });

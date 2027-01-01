@@ -140,10 +140,12 @@ export interface Note {
   open?: boolean;
   /** When that was last chosen, one way or the other. */
   shown?: number;
+  /** When the text it was corrected over was from, until the other devices know about it. */
+  base?: number;
 }
 
 /** What someone else has written about a book of the server. */
-export interface TheirNote extends Omit<Note, 'doc' | 'open' | 'shown'> {
+export interface TheirNote extends Omit<Note, 'doc' | 'open' | 'shown' | 'base'> {
   by: string;
   /** The person of the family, when the server is one. */
   who?: string;

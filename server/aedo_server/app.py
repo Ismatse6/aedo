@@ -341,7 +341,11 @@ class Api:
                     else {}
                 ),
                 # Los libros que comparte con todos los enlazados. Entre desconocidos, ninguno.
-                **({"library": self._room(req, cfg), "sync": self._synced(me)} if use != "anonymous" else {}),
+                **(
+                    {"library": self._room(req, cfg), **({} if self.sync.broken else {"sync": self._synced(me)})}
+                    if use != "anonymous"
+                    else {}
+                ),
             }
 
         return Json(await run_in_threadpool(collect))
@@ -807,6 +811,9 @@ class Api:
         """Lo que este dispositivo enseña a la familia, todo de una vez. Vacío, nada."""
         me = self._owner(req)
         b = await self.body(req, MAX_NOTES)
+        if self.sync.broken:
+            # No se sabe cuáles se han cerrado. Darlas por retiradas las perdería.
+            return self._unread()
         if b and not self.family.person(me):
             return fail(409, tr("Primero di quién eres.", "Say who you are first."))
         for x in b["books"] if isinstance(b.get("books"), list) else []:
@@ -887,6 +894,8 @@ class Api:
     async def syncing(self, req: Request) -> Response:
         """Activarlo en este dispositivo, quitarlo, o aceptar a otro."""
         me, use = self._owner(req), self.use()
+        if self.sync.broken:
+            return self._unread()
         who = self.family.person(me) if use == "family" else None
         if req.method == "POST":
             b = await self.body(req)
@@ -910,10 +919,19 @@ class Api:
             }
         )
 
+    @staticmethod
+    def _unread() -> Response:
+        return fail(
+            503,
+            tr("El servidor no puede leer o guardar lo que se sincroniza.", "The server cannot read or save what is synced."),
+        )
+
     async def sync_books(self, req: Request) -> Response:
         me = self._owner(req)
         off = fail(409, tr("La sincronización no está activada.", "Syncing is not on."))
         before = self.sync.peers(me)["group"]
+        if self.sync.broken:
+            return self._unread()
         if not before:
             return off
         b = await self.body(req, MAX_NOTES)
@@ -930,10 +948,7 @@ class Api:
         try:
             out = await run_in_threadpool(self.sync.swap, me, group, b["books"], b.get("want"), since)
         except OSError:
-            return fail(
-                503,
-                tr("El servidor no puede leer o guardar lo que se sincroniza.", "The server cannot read or save what is synced."),
-            )
+            return self._unread()
         if not out:
             return off
         # Lo que ha dejado de enseñar se retira ya, aunque lo hubiera traído otro dispositivo que ahora está apagado.
@@ -1135,6 +1150,8 @@ class Api:
             return fail(400, tr("Las notas no han llegado bien.", "The notes did not arrive properly."))
         linked = {d.id for d in self.store.read().devices}
         family = self.use() == "family"
+        if mine is not None and self.sync.broken:
+            return self._unread()
         if mine is not None:
             mine["notes"] = self.sync.fresh(me, mine["notes"])
 

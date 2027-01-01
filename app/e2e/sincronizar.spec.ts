@@ -79,7 +79,7 @@ async function pair(browser: Browser, info: TestInfo) {
   await turnOn(b.page, 'Aparato 1');
   await a.page.getByRole('dialog').getByRole('button', { name: 'Sí, es mío' }).click();
   await expect(b.page.getByText(/^Al día/)).toBeVisible({ timeout: 10000 });
-  return { sync, a: a.page, b: b.page };
+  return { sync, a: a.page, b: b.page, off: (on: boolean) => void (b.fake.down = on) };
 }
 
 test('dice de dónde viene el punto y deja volver al de aquí', async ({ browser }, info) => {
@@ -124,6 +124,8 @@ test('abrir un libro no cuenta como leerlo, y a quien escucha no se le mueve', a
 });
 
 test('las notas y los marcadores se juntan, y lo borrado no vuelve', async ({ browser }, info) => {
+  // Two devices that wait for each other many times.
+  test.slow();
   const { a, b } = await pair(browser, info);
   const note = async (page: Page, n: number, text: string) => {
     await goTo(page, n);
@@ -155,6 +157,8 @@ test('las notas y los marcadores se juntan, y lo borrado no vuelve', async ({ br
 });
 
 test('una nota abierta aquí no deshace lo que se hace con ella en otro dispositivo', async ({ browser }, info) => {
+  // Two devices that wait for each other many times.
+  test.slow();
   const { a, b } = await pair(browser, info);
   const field = (page: Page) => page.getByPlaceholder('Lo que quieras recordar');
   await open(a);
@@ -238,4 +242,73 @@ test('no sale nada de aquí hasta que se activa, y un servidor anterior no lo of
   await page.goto('./#/settings');
   await expect(page.getByRole('link', { name: /Conexión y dispositivos/ })).toBeVisible();
   await expect(page.getByRole('link', { name: /Sincronización/ })).toHaveCount(0);
+});
+
+const jot = async (page: Page, n: number, text: string) => {
+  await goTo(page, n);
+  await page.getByRole('button', { name: 'Poner una nota en esta frase' }).click();
+  await page.getByPlaceholder('Lo que quieras recordar').fill(text);
+  await page.locator('dialog').getByRole('button', { name: 'Guardar' }).click();
+};
+
+test('lo escrito sin conexión llega aunque después se borre el libro', async ({ browser }, info) => {
+  const { a, b, off } = await pair(browser, info);
+  await open(a);
+  await jot(a, 3, 'La que se borra');
+  await open(b);
+  await expect(b.locator('.pin')).toHaveCount(1, { timeout: 10000 });
+  off(true);
+  await b.locator('.pin').first().click();
+  await b.locator('dialog').getByRole('button', { name: 'Eliminar' }).click();
+  await jot(b, 20, 'La que se queda');
+  await b.goto('./#/');
+  await b.locator('.doc').getByRole('button', { name: 'Más opciones' }).click();
+  await b.getByRole('menuitem', { name: 'Eliminar' }).click();
+  await b.getByRole('dialog', { name: /notas/i }).getByRole('button', { name: 'Eliminar' }).click();
+  await expect(b.getByRole('link', { name: /El camino/ })).toHaveCount(0);
+  off(false);
+  await b.evaluate(() => location.reload());
+  await expect(a.getByRole('button', { name: /La que se queda/ })).toBeVisible({ timeout: 15000 });
+  await expect(a.locator('.pin')).toHaveCount(1);
+  // And if the book comes back, so does its note.
+  await add(b);
+  await expect(b.getByRole('button', { name: /La que se queda/ })).toBeVisible({ timeout: 10000 });
+});
+
+test('el mismo libro dos veces en un dispositivo no pierde las notas de ninguno', async ({ browser }, info) => {
+  const { a, b } = await pair(browser, info);
+  await open(b);
+  await jot(b, 3, 'En el primero');
+  await add(b, 'El camino, otra vez');
+  await jot(b, 20, 'En el segundo');
+  await open(a);
+  await expect(a.locator('.pin')).toHaveCount(2, { timeout: 10000 });
+  // What is corrected there stays in the one that has it.
+  await a.locator('.pin').first().click();
+  await a.getByPlaceholder('Lo que quieras recordar').fill('Corregida');
+  await a.locator('dialog').getByRole('button', { name: 'Guardar' }).click();
+  await b.waitForTimeout(2500);
+  await expect(b.locator('.pin')).toHaveCount(1);
+  await b.goto('./#/');
+  await b.locator('.doc').filter({ hasNotText: 'otra vez' }).getByRole('link').first().click();
+  await expect(b.getByRole('button', { name: /Corregida/ })).toBeVisible({ timeout: 10000 });
+});
+
+test('una nota que se lee desde otro dispositivo se cierra también desde el que no comparte el libro', async ({ browser }, info) => {
+  const { sync, a } = await pair(browser, info);
+  await open(a);
+  await goTo(a, 5);
+  await expect.poll(() => at(sync), { timeout: 10000 }).toBe(5);
+  const [book] = Object.values(sync.books);
+  const then = Date.now() - 60000;
+  Object.assign(book, { rev: ++sync.rev, from: 'otro', notes: { x: { id: 'x', text: 'A la vista', at: then, edited: then, shown: then, open: true, place: { chapter: 0, block: 2, from: 0, last: 2, to: 5 }, quote: 'En el' } } });
+  await a.locator('.pin').first().click({ timeout: 10000 });
+  const share = a.getByRole('switch', { name: 'Que puedan leerla los demás' });
+  await expect(share).toHaveAttribute('aria-checked', 'true');
+  await share.click();
+  await a.locator('dialog').getByRole('button', { name: 'Guardar' }).click();
+  await expect.poll(() => book.notes.x.open, { timeout: 10000 }).toBeFalsy();
+  await a.locator('.pin').first().click();
+  await expect(a.locator('dialog')).toBeVisible();
+  await expect(share).toHaveCount(0);
 });

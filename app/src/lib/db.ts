@@ -1,5 +1,6 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import { Store } from './store';
+import type { Carried } from './server';
 import type { Cast, DocContent, DocMeta, Note } from './types';
 
 export interface AudioClip {
@@ -34,6 +35,9 @@ export interface Synced {
   at: number;
   has: Record<string, [stop: number, marks: string, notes: string, gone: string]>;
 }
+/** What is still to be told of books that are no longer here. It goes with the rest, under a name that no server has. */
+const LATE = 'late';
+export type Late = Record<string, Carried>;
 
 interface Schema extends DBSchema {
   docs: { key: string; value: DocMeta };
@@ -44,7 +48,7 @@ interface Schema extends DBSchema {
   notes: { key: string; value: Note };
   texts: { key: string; value: Translated; indexes: { doc: string } };
   casts: { key: string; value: Cast; indexes: { doc: string } };
-  synced: { key: string; value: Synced };
+  synced: { key: string; value: Synced | { id: string; late: Late } };
 }
 
 let db: Promise<IDBPDatabase<Schema>> | undefined;
@@ -74,7 +78,13 @@ const open = () =>
     },
   }));
 
-export const getSynced = async (server: string) => (await open()).get('synced', server);
+export const getSynced = async (server: string) => (await (await open()).get('synced', server)) as Synced | undefined;
+export const getLate = async () => ((await (await open()).get('synced', LATE)) as { late: Late } | undefined)?.late ?? {};
+export async function changeLate(change: (l: Late) => Late) {
+  const tx = (await open()).transaction('synced', 'readwrite');
+  const old = (await tx.store.get(LATE)) as { late: Late } | undefined;
+  await Promise.all([tx.store.put({ id: LATE, late: change(old?.late ?? {}) }), tx.done]);
+}
 export const putSynced = async (s: Synced) => void (await (await open()).put('synced', s));
 
 export const allNotes = async () => (await open()).getAll('notes');
