@@ -34,6 +34,8 @@ HABITS = {
 
 
 class Translation:
+    kind = "translate"
+
     def __init__(
         self,
         blocks: list[tuple[int, int, str]],
@@ -51,6 +53,11 @@ class Translation:
         self.total = sum(len(t) for *_, t in blocks)
         self.short = self.total <= AHEAD  # un artículo se traduce entero
         self.done = 0
+        self.ample = False  # hay de sobra por delante de la lectura
+
+    def finite(self) -> bool:
+        """Se va a hacer entero, y no solo lo que pida la lectura."""
+        return self.whole or self.short
 
     def over(self) -> bool:
         return len(self.out) >= len(self.blocks)
@@ -86,10 +93,14 @@ class Translation:
         first, far = self._next()
         if first is None:
             return None
-        spec = mind.translator(self.lang)
+        spec = mind.translator(self.lang, mind.how)
         if not spec:
             raise EngineError(tr("No hay ningún modelo para traducir.", "There is no model to translate with."))
-        if not (self.whole or self.short) and (far > AHEAD or not self._ahead(first)):
+        # Con lo justo por delante habría que volver a cargar el modelo a cada párrafo: se hace un buen trozo de una vez, y el
+        # siguiente cuando se ha leído la mitad.
+        enough = far > (AHEAD / 2 if self.ample else AHEAD) or not self._ahead(first)
+        self.ample = enough and not self.finite()
+        if self.ample:
             # Lo de delante ya está. Los demás títulos se ven en el índice, y son cortos.
             left = [i for i in self.titles.values() if i not in self.out]
             return self._make(mind, spec, left[: 12 if spec.extra.get("cast") else 1], 90) if left else None

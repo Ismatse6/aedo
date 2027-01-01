@@ -47,6 +47,8 @@ const P: Record<string, ReactNode> = {
   music: <><circle cx="7.500" cy="17.500" r="2.500" /><circle cx="17" cy="15.500" r="2.500" /><path d="M10 17.500V6l9.500-2v11.500" /></>,
   copy: <><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V5a1 1 0 0 1 1-1h9" /></>,
   scan: <path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M8 12h8" />,
+  /** A graphics card, with its fan. */
+  chip: <><path d="M3 5v15M3 7h17a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H3M7 17v2.500h6V17" /><circle cx="14.500" cy="12" r="2.700" /><path d="M7 10.500v3" /></>,
   server: <><rect x="4" y="4" width="16" height="7" rx="1.500" /><rect x="4" y="13" width="16" height="7" rx="1.500" /><path d="M8 7.500h.01M8 16.500h.01" strokeWidth="2.400" /></>,
   /** Two masks, one in front of the other. */
   cast: <><path d="M3 5.500c3 1.200 6.500 1.200 9.500 0v5.200c0 3.300-2.100 5.600-4.750 6.800C5.100 16.300 3 14 3 10.700Z" /><path d="M6 9.500h.010M9.500 9.500h.010M6 12.800c1.100.9 2.400.9 3.500 0" /><path d="M15.500 8.200c1.900.200 3.700 0 5.500-.700v5.200c0 3.300-2.100 5.600-4.750 6.800-1.500-.700-2.800-1.700-3.700-3" /><path d="M18 11.700h.010M15.300 15.900c.9-.700 2-.800 3-.200" /></>,

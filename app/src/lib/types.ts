@@ -72,6 +72,8 @@ export interface Cast {
   /** All of it has been analysed. If not, the person may have stopped it. */
   done?: boolean;
   paused?: boolean;
+  /** What to do if its model does not fit in the graphics card. */
+  how?: How;
   /** It is being analysed from the beginning, and what is here is from before. */
   renew?: boolean;
 }
@@ -207,7 +209,7 @@ export interface DocMeta {
   /** Where the reading is, when its sentences may change: in a translation, and with the voices of its characters. */
   spot?: Place;
   /** Its translation: into what language, whether it is the one shown, and the voice chosen for it. */
-  tongue?: { to: string; on: boolean; voice?: VoiceRef; /** All of it was asked for, and not only what is read. */ whole?: boolean };
+  tongue?: { to: string; on: boolean; voice?: VoiceRef; /** All of it was asked for, and not only what is read. */ whole?: boolean; /** What to do if its model does not fit in the graphics card. */ how?: How };
   form?: DocForm;
   year?: number;
   publisher?: string;
@@ -383,6 +385,9 @@ export interface ServerConfig {
   addedAt: number;
 }
 
+/** When a language model does not fit next to the voice: to take turns with it, to wait until there is room, or to use the small one. */
+export type How = 'turn' | 'wait' | 'small';
+
 export interface EngineInfo {
   id: string;
   name: string;
@@ -417,6 +422,10 @@ export interface ServerInfo {
   addresses?: string[];
   /** Prepares a whole book on its own and hands it over later. Older servers do not. */
   batch?: boolean;
+  /** Tells how its graphics card is and what each job would take. Older servers do not. */
+  card?: boolean;
+  /** Its administrator has stopped the jobs that are not listening. */
+  paused?: boolean;
   /** Changes with anything the app shows of it. Servers that give it tell at once when it does. */
   changes?: string;
   /** The books it shares, and a number that changes with them. Older servers do not have it. */

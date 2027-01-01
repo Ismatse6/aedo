@@ -24,10 +24,13 @@ PIECE = 400  # resultados que se entregan cada vez
 class Work(Protocol):
     """Lo que hay que hacer, por partes que duran segundos."""
 
+    kind: str
+    title: str
     total: int
     done: int
 
     def over(self) -> bool: ...
+    def finite(self) -> bool: ...
     def urgent(self) -> bool:
         """Hay alguien esperando a leer justo lo siguiente."""
 
@@ -51,7 +54,9 @@ class Chore:
     rev: int = 0  # el último cambio de lectura que ha mandado la app: pueden llegar desordenados
     moves: int = 0
     falls: int = 0  # tropiezos seguidos
-    waits: bool = False  # la voz está usando la tarjeta
+    waits: str = ""  # `voice`: la voz está usando la tarjeta; `room`: espera a que haya sitio en ella
+    how: str | None = None  # qué hacer si no cabe con la voz (`Mind.how`)
+    model: str | None = None  # el que lo está haciendo
     touched: float = field(default_factory=time.monotonic)  # la última vez que alguien lo ha pedido o ha leído en él
 
     @property
@@ -62,15 +67,16 @@ class Chore:
 class Chores:
     def __init__(self, mind: Mind):
         self.mind = mind
+        mind.ready = self._ready
         self.all: dict[tuple[str, str], Chore] = {}
         self.news = threading.Condition()
         self.now: Chore | None = None  # el que se está haciendo
         self.stopped = False
         self.thread: threading.Thread | None = None
 
-    def add(self, owner: str, name: str, tag: str, work: Work, rev: int = 0) -> Chore:
-        self.drop(owner, name)
-        c = Chore(owner, tag, work, rev=rev)
+    def add(self, owner: str, name: str, tag: str, work: Work, rev: int = 0, how: str | None = None) -> Chore:
+        self._close(owner, name)
+        c = Chore(owner, tag, work, rev=rev, how=how)
         with self.news:
             # El más olvidado deja su sitio: quien lo quiera lo volverá a pedir.
             while len(mine := [k for k in self.all if k[0] == owner]) >= PER_DEVICE:
@@ -88,11 +94,12 @@ class Chores:
                 c.seen = time.time()
             return c
 
-    def move(self, c: Chore, at: tuple[int, int], whole: bool, rev: int = 0) -> None:
+    def move(self, c: Chore, at: tuple[int, int], whole: bool, rev: int = 0, how: str | None = None) -> None:
         with self.news:
             if rev < c.rev:
                 return
             c.rev = rev
+            c.how = how or c.how
             c.moves += 1
             c.touched = time.monotonic()
             c.work.move(at, whole)
@@ -100,20 +107,67 @@ class Chores:
             self.news.notify_all()
 
     def drop(self, owner: str, name: str) -> bool:
+        """Ya no lo quiere nadie. Si no queda nada más, el modelo suelta la tarjeta sin acabar la pregunta."""
+        c = self._close(owner, name)
+        with self.news:
+            alone = c is not None and not self._next()
+        if alone:
+            self.mind.cut()
+        return c is not None
+
+    def _close(self, owner: str, name: str) -> Chore | None:
         with self.news:
             c = self.all.pop((owner, name), None)
             if c:
                 c.closed = True
                 self.news.notify_all()
-            return c is not None
+            return c
 
     def state(self, c: Chore) -> str:
-        """Qué pasa con él: se está haciendo, espera a la voz, va detrás de otro o no le hace falta nada más por ahora."""
+        """Qué pasa con él: se está haciendo, espera a la voz o a tener sitio, va detrás de otro, el administrador lo ha parado
+        o no le hace falta nada más por ahora."""
         if c.resting or c.over:
             return "resting"
-        if c.waits:
-            return "voice"
+        if self.paused:
+            return "paused"
+        if c.waits and not (self.now is c and self.mind.working):
+            return c.waits
         return "working" if self.now in (c, None) else "queued"
+
+    @property
+    def paused(self) -> bool:
+        return self.mind.manager.store.read().paused
+
+    def pause(self, on: bool) -> None:
+        """Para o sigue con todos. Al parar, el modelo suelta la tarjeta en el momento."""
+        self.mind.manager.store.update(paused=on)
+        if on:
+            self.mind.cut()
+        with self.news:
+            self.news.notify_all()
+
+    def left(self, c: Chore) -> float | None:
+        """Los segundos que le quedan, contando los que van delante. None si no hay manera de saberlo."""
+        with self.news:
+            if self.paused:
+                return None
+            row = sorted((x for x in self.all.values() if not x.over and not x.resting), key=self._turn, reverse=True)
+            if c not in row or any(x.waits for x in row):
+                return None
+            own = [self._own(x) for x in row[: row.index(c) + 1]]
+            return None if own[-1] is None else sum(x or 0 for x in own)
+
+    def ahead(self) -> float:
+        """Los segundos de trabajo que ya hay encargados."""
+        with self.news:
+            return sum(self._own(x) or 0 for x in self.all.values() if not x.over and not x.resting)
+
+    def _own(self, c: Chore) -> float | None:
+        if not c.work.finite():
+            return None
+        model = c.model or next((s.id for s in self.mind.installed()), "")
+        rate, _ = self.mind.manager.pace.of(f"{model}.{c.work.kind}", self.mind.beside())
+        return (c.work.total - c.work.done) / rate
 
     def mark(self, c: Chore) -> str:
         """Cambia con lo que la app enseña de él, aunque no haya nada nuevo que recoger."""
@@ -147,6 +201,7 @@ class Chores:
                 "next": start + len(items),
                 "over": c.work.over() and len(items) == len(c.made),
                 "state": self.state(c),
+                "left": self.left(c),
                 "mark": self.mark(c),
                 "error": localized(c.error, spanish),
                 "items": items,
@@ -162,10 +217,19 @@ class Chores:
 
     # El trabajo
 
+    def _ready(self) -> None:
+        """El modelo ya tiene la tarjeta: quien esperaba lo ve al momento."""
+        with self.news:
+            self.news.notify_all()
+
     def _next(self) -> Chore | None:
         """Primero quien espera para leer, y después el último que alguien ha pedido o abierto: de uno en uno, sin alternarlos."""
         ready = [c for c in self.all.values() if not c.over and not c.resting]
-        return max(ready, key=lambda c: (c.work.urgent(), c.touched), default=None)
+        return max(ready, key=self._turn, default=None)
+
+    @staticmethod
+    def _turn(c: Chore) -> tuple[bool, float]:
+        return c.work.urgent(), c.touched
 
     def _loop(self) -> None:
         while True:
@@ -174,22 +238,26 @@ class Chores:
                     return
                 for k in [k for k, x in self.all.items() if time.time() - x.seen > KEEP]:
                     self.all.pop(k).closed = True
-                was, c = self.now, self._next()
+                was, c = self.now, None if self.paused else self._next()
                 self.now = c
                 if c is not was:
                     self.news.notify_all()
-                if not c:
+                free = self.mind.spec is None
+                if not c and free:
                     self.news.wait(600)
                     continue
-                moves = c.moves
+                moves = c.moves if c else 0
+            if not c:
+                self.mind.rest()  # sin trabajo no ocupa la tarjeta ni un momento
+                continue
             try:
-                made = c.work.step(self.mind)
-            except Busy:
+                made = self._step(c)
+            except Busy as e:
                 with self.news:
-                    if not c.waits:
-                        c.waits = True
+                    if c.waits != e.why:
+                        c.waits = e.why
                         self.news.notify_all()
-                    if not self.stopped:
+                    if not (self.stopped or self.paused or c.closed):
                         self.news.wait(2)
                 continue
             except Exception as e:  # noqa: BLE001  un libro que falla no deja sin traducir a los demás
@@ -207,8 +275,20 @@ class Chores:
                 continue
             with self.news:
                 c.falls = 0
-                c.waits = False
+                c.waits = ""
                 # Si la lectura se ha movido mientras tanto, hay que volver a mirarlo.
                 c.resting = made is None and c.moves == moves
                 c.made += made or []
                 self.news.notify_all()
+
+    def _step(self, c: Chore) -> list | None:
+        """Una parte, y lo que ha costado: así se sabe lo que falta."""
+        mind, work, voice = self.mind, c.work, self.mind.manager
+        mind.how = c.how
+        done, worked, start = work.done, mind.worked, time.monotonic()
+        made = work.step(mind)
+        if mind.spec:
+            c.model = mind.spec.id
+            shared = voice.speaking or voice.used > start
+            voice.pace.add(f"{c.model}.{work.kind}", work.done - done, mind.worked - worked, shared)
+        return made

@@ -819,3 +819,25 @@ body:has(.wayback, .tovoice) .toasts { translate: 0 -56px; }
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition: none !important; }
 }
 .spin { width: 18px; height: 18px; border-radius: 50%; border: 2.5px solid var(--line); border-top-color: var(--wine); animation: spin 0.8s linear infinite; }
+
+/* The graphics card of the server, and what a job would take of it. */
+.plan { display: grid; gap: 10px; padding: 14px 16px; border-radius: 12px; background: color-mix(in oklab, var(--sunken), transparent 35%); font-size: 15.5px; }
+.plan .choice { background: var(--raised); }
+.vcard .title { font-size: 23px; }
+.slots { display: flex; gap: 2px; height: 18px; border-radius: 6px; background: var(--sunken); overflow: hidden; }
+.slots i { display: block; height: 100%; min-width: 3px; transition: width 0.4s; }
+.slotlist, .jobs { display: grid; }
+.slotlist li { display: flex; align-items: center; gap: 12px; min-height: 50px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.slotlist li:last-child { border-bottom: 0; }
+.slotlist li > i { flex: none; width: 13px; height: 13px; border-radius: 4px; }
+.slotlist li > span { flex: 1; display: grid; min-width: 0; overflow-wrap: anywhere; }
+.slotlist b { font-weight: 560; }
+.slotlist small, .jobs small { color: var(--ink-2); font-size: 13.5px; }
+.slotlist em { font-style: normal; font-variant-numeric: tabular-nums; white-space: nowrap; }
+[data-of='voice'] { background: var(--wine); }
+[data-of='text'] { background: var(--note); }
+[data-of='others'] { background: var(--ink-3); }
+[data-of='free'] { background: var(--sunken); box-shadow: inset 0 0 0 1px var(--line); }
+.jobs { gap: 16px; }
+.jobs li { display: grid; gap: 6px; }
+.jobs b { font-weight: 560; overflow-wrap: anywhere; }

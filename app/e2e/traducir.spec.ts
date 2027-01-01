@@ -146,17 +146,30 @@ test('al volver atrás, lo que falta se traduce primero', async ({ page }) => {
   await expect.poll(() => f.spoken.at(-1)?.text).toContain('EN ');
 });
 
-test('retoma el encargo que dejó a medias, por donde se lee ahora', async ({ page }) => {
+test('al ver el original, el servidor deja de traducir y suelta la tarjeta', async ({ page }) => {
   const f = await start(page, { turnAhead: 1 });
   await translate(page);
   await expect(heading(page)).toHaveText('EN El aedo ciego');
+  expect(Object.keys(f.chores)).toHaveLength(1);
   await page.getByRole('button', { name: 'Ver el original' }).click();
+  await expect.poll(() => Object.keys(f.chores)).toEqual([]);
   await tapLast(page);
   await page.getByRole('button', { name: 'Pausar' }).click();
-  const [job] = Object.values(f.chores);
+  // Back to it, it goes on from where the reading is now.
   await page.getByRole('button', { name: 'Ver la traducción' }).click();
   await expect(page.locator('.sheet .s').last()).toContainText('EN ');
-  expect(Object.values(f.chores)).toEqual([job]);
+});
+
+test('retoma el encargo que dejó a medias al cerrarse la aplicación', async ({ page }) => {
+  const f = await start(page, { turnAhead: 1 });
+  await translate(page);
+  await expect(heading(page)).toHaveText('EN El aedo ciego');
+  const [job] = Object.values(f.chores);
+  await page.reload();
+  await expect(heading(page)).toHaveText('EN El aedo ciego');
+  await tapLast(page);
+  await expect(page.locator('.sheet .s').last()).toContainText('EN ');
+  expect(Object.values(f.chores)[0]).toBe(job);
 });
 
 test('deshacer el borrado devuelve también la traducción', async ({ page }) => {

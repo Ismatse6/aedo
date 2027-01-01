@@ -30,6 +30,7 @@ import numpy as np
 from . import registry
 from .audio import level, trim
 from .awake import Awake
+from .card import Pace
 from .config import Store
 from .hardware import gpu
 from .registry import Spec
@@ -38,6 +39,7 @@ from .text import said, tr
 WORKERS = Path(__file__).parent / "workers"
 WINDOWS = sys.platform == "win32"
 NO_WINDOW = {"creationflags": 0x08000000} if WINDOWS else {}
+SPARE = 30  # la de lo que se prepara por si acaso, al abrir un libro: nadie lo está escuchando todavía
 BEHIND = 60  # la prioridad de las descargas: por detrás de todo lo que alguien esté escuchando
 
 
@@ -198,6 +200,7 @@ class Manager:
         self.speaking = False  # hay una frase a medias
         self.heard = -1e9  # la última frase que alguien pidió para oírla, y no para descargarla
         self.awake = Awake()
+        self.pace = Pace(store.root)
         self.mind = None  # el modelo de lenguaje, que comparte la tarjeta con la voz
         self.order = itertools.count()
         self.recent: collections.OrderedDict[tuple, tuple[np.ndarray, int]] = collections.OrderedDict()
@@ -615,12 +618,17 @@ class Manager:
         finally:
             self.swap.release()
 
+    def listened(self) -> bool:
+        """Alguien está escuchando."""
+        return time.monotonic() - self.heard < 30
+
     def shutdown(self) -> None:
         with self.lock:
             self.stopped = True
             self.wake.notify_all()
         self.thread.join(5)
         self.unload()
+        self.pace.close()
 
     def _spec(self, engine: str) -> Spec:
         spec = registry.BY_ID.get(engine)
@@ -632,7 +640,7 @@ class Manager:
 
     def submit(self, text: str, engine: str, voice: dict, lang: str, priority: int) -> Job:
         key = (engine, voice["id"], lang, text)
-        if priority < BEHIND:
+        if priority < SPARE:
             self.heard = time.monotonic()
         with self.lock:
             if hit := self.recent.get(key):
@@ -691,7 +699,9 @@ class Manager:
                 worker = self._worker_for(job.key[0])
                 if worker is None:
                     return
+                start = time.monotonic()
                 x, sr = worker.speak(job.text, job.voice, job.lang)
+                self.pace.add(job.key[0], x.size / sr, time.monotonic() - start, bool(self.mind and self.mind.working))
                 x = level(trim(x, sr))
                 if x.size < sr * 0.05:
                     raise EngineError(tr("El motor no ha generado sonido.", "The engine produced no sound."))

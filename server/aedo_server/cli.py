@@ -865,6 +865,7 @@ def cmd_uninstall(a: argparse.Namespace, store: Store) -> None:
         "pairing.json",
         "tunnel.json",
         "uploads.json",
+        "ritmo.json",
         "encargos",
         "cache",
         "server.pid",

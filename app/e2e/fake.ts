@@ -68,6 +68,13 @@ export interface Fake {
   cast: { people: { id: number; name: string; others: string[]; gender: 'f' | 'm'; age: number; about: string }[]; narrator?: number | null; doubt?: string } | null;
   /** The analyses it has been asked for. */
   novels: Record<string, { tag: string; at: [number, number]; people?: unknown[]; who?: unknown[]; blocks: [number, number, [number | null, string][]][]; made: unknown[] }>;
+  /** How its graphics card is. Null in an older server, that does not tell. */
+  card: { paused: boolean; parts: object[]; jobs: object[]; listening: number; others: number } | null;
+  /** What would happen with each kind of job. */
+  plans: Record<string, { fits: boolean; why?: 'voice' | 'others'; ways?: object[]; ahead?: number }>;
+  /** What its jobs are doing, and the seconds they have left. */
+  doing: string;
+  left: number | null;
   /** Every header with which it was called. */
   heard: string[];
 }
@@ -113,7 +120,7 @@ export interface Shelf {
 
 /** A voice server that lives inside the test. */
 export async function fakeServer(page: Page, o: Partial<Fake> = {}, base = SERVER): Promise<Fake> {
-  const f: Fake = { spoken: [], seconds: 0.4, fail: 0, mute: '', delay: 0, resting: false, pages: [], reader: null, batch: true, orders: {}, bundle: 5, shelf: null, home: null, open: false, down: false, stranger: false, arrivals: [], update: null, turns: null, cast: null, novels: {}, chores: {}, turned: 3, turnDelay: 0, turnAhead: Infinity, turnError: null, heard: [], addresses: [], devices: [{ id: 'd1', name: 'Este', created: 1766600000, seen: 1766600000, me: true }], ...o };
+  const f: Fake = { spoken: [], seconds: 0.4, fail: 0, mute: '', delay: 0, resting: false, pages: [], reader: null, batch: true, orders: {}, bundle: 5, shelf: null, home: null, open: false, down: false, stranger: false, arrivals: [], update: null, turns: null, cast: null, novels: {}, chores: {}, turned: 3, turnDelay: 0, turnAhead: Infinity, turnError: null, card: null, plans: {}, doing: 'working', left: null, heard: [], addresses: [], devices: [{ id: 'd1', name: 'Este', created: 1766600000, seen: 1766600000, me: true }], ...o };
   const me = randomUUID();
   const person = (d: string) => f.home?.people.find((p) => p.id === f.home!.who[d]);
   const sure = (d: string) => !f.home?.unsure.includes(d);
@@ -161,7 +168,20 @@ export async function fakeServer(page: Page, o: Partial<Fake> = {}, base = SERVE
       for (let i = 0; i < 100 && stamp() === seen && !f.down && !page.isClosed(); i++) await new Promise((x) => setTimeout(x, 100));
       return f.down ? r.abort().catch(() => {}) : json(r, { changes: stamp() }).catch(() => {});
     }
-    if (path === '/api/info') return json(r, { name: 'Torre', version: '0.1.0', device: { name: 'RTX 5080', kind: 'cuda', vram_total_mb: 16384, vram_used_mb: 5200 }, engines: [big, engine], ocr, default_engine: 'kokoro', ...(f.arrivals.length && { arrivals: f.arrivals }), ...(f.update && { update: f.update, owner: true }), ...(f.cast && { cast: true }), ...(f.turns && { translate: f.turns, texts: [{ ...engine, id: 'hermes', name: 'Hermes', state: f.turns.length ? 'installed' : 'available', recommended: true }] }), ...(f.batch && { batch: true }), ...((f.shelf || f.home) && { changes: stamp() }), ...(f.home && { use: f.home.use, chosen: f.home.chosen, owner: f.home.owner, manage: f.home.owner || f.home.use !== 'anonymous', ...(f.home.use === 'family' && { family: { rev: f.home.rev, apart: true, me: person(me) ? { ...person(me), sure: sure(me) } : null } }) }), ...(f.shelf && { library: { ...(!f.open && { private: true, view: f.shelf.view ?? null, upload: upload() }), ...(f.home?.owner && { hidden: { books: Object.values(f.shelf.books).filter((b) => b.private).length, used: Object.values(f.shelf.books).filter((b) => b.private).length * 1e9 } }), books: seen().length, rev: f.shelf.rev, notes: true, used: Object.keys(f.shelf.books).length * 1e9, limit: f.shelf.limit ?? 100e9, free: 800e9 } }), addresses: [SERVER, ...f.addresses] });
+    if (path === '/api/info') return json(r, { name: 'Torre', version: '0.1.0', device: { name: 'RTX 5080', kind: 'cuda', vram_total_mb: 16384, vram_used_mb: 5200 }, engines: [big, engine], ocr, default_engine: 'kokoro', ...(f.arrivals.length && { arrivals: f.arrivals }), ...(f.update && { update: f.update, owner: true }), ...(f.cast && { cast: true }), ...(f.turns && { translate: f.turns, texts: [{ ...engine, id: 'hermes', name: 'Hermes', state: f.turns.length ? 'installed' : 'available', recommended: true }] }), ...(f.batch && { batch: true }), ...(f.card && { card: true, paused: f.card.paused }), ...((f.shelf || f.home) && { changes: stamp() }), ...(f.home && { use: f.home.use, chosen: f.home.chosen, owner: f.home.owner, manage: f.home.owner || f.home.use !== 'anonymous', ...(f.home.use === 'family' && { family: { rev: f.home.rev, apart: true, me: person(me) ? { ...person(me), sure: sure(me) } : null } }) }), ...(f.shelf && { library: { ...(!f.open && { private: true, view: f.shelf.view ?? null, upload: upload() }), ...(f.home?.owner && { hidden: { books: Object.values(f.shelf.books).filter((b) => b.private).length, used: Object.values(f.shelf.books).filter((b) => b.private).length * 1e9 } }), books: seen().length, rev: f.shelf.rev, notes: true, used: Object.keys(f.shelf.books).length * 1e9, limit: f.shelf.limit ?? 100e9, free: 800e9 } }), addresses: [SERVER, ...f.addresses] });
+    if (path === '/api/card' && f.card) {
+      if (q.method() === 'POST' && f.home?.owner === false) return json(r, { detail: 'Solo el administrador.' }, 409);
+      if (q.method() === 'POST') f.card.paused = q.postDataJSON().paused;
+      const { paused, parts, jobs, listening, others } = f.card;
+      // What works with text leaves the card when it stops.
+      const here = parts.filter((p) => !(paused && (p as { kind: string }).kind === 'text') && !(f.resting && (p as { kind: string }).kind === 'voice'));
+      return json(r, { name: 'RTX 5080', kind: 'cuda', total_mb: 16384, used_mb: here.reduce((n, p) => n + (p as { mb: number }).mb, others), others_mb: others, known: true, parts: here, jobs: jobs.map((j) => ({ ...j, ...(paused && { state: 'paused', left: null }) })), listening, paused });
+    }
+    if (path.startsWith('/api/plan/') && f.card) {
+      const kind = path.split('/')[3];
+      const usual = { how: null, name: kind === 'voice' ? 'Kokoro' : 'Hermes', mb: kind === 'voice' ? 0 : 7400, pace: kind === 'cast' ? 0.1 : kind === 'voice' ? 4 : 10, sure: true };
+      return json(r, { loaded: false, why: null, total_mb: 16384, used_mb: 5200, ways: [usual], ahead: 0, paused: f.card.paused, ...(f.plans[kind] ?? { fits: true }) });
+    }
     if (path === '/api/voices')
       return json(r, { voices: [
         { engine: 'kokoro', id: 'ef_dora', name: 'Dora', lang: 'es', native: true },
@@ -222,7 +242,7 @@ export async function fakeServer(page: Page, o: Partial<Fake> = {}, base = SERVE
       }
       const items = f.turnError ? [] : all.slice(Number(from), Number(from) + f.turned);
       const next = Number(from) + items.length;
-      return json(r, { tag: o.tag, total: all.length, done: next, next, over: !f.turnError && next >= all.length, state: 'working', mark: String(next), error: f.turnError, items }).catch(() => {});
+      return json(r, { tag: o.tag, total: all.length, done: next, next, over: !f.turnError && next >= all.length, state: f.card?.paused ? 'paused' : f.doing, left: f.left, mark: String(next), error: f.turnError, items }).catch(() => {});
     }
     if (path.startsWith('/api/text/') && f.turns) {
       const [, , , name, from] = path.split('/');
@@ -237,7 +257,7 @@ export async function fakeServer(page: Page, o: Partial<Fake> = {}, base = SERVE
       if (!f.turnError) o.made.push(...(o.whole || f.turnAhead === Infinity ? [...ahead, ...left.filter((b) => !ahead.includes(b))] : ahead.filter((b) => b[1] < o.at[1] + f.turnAhead)).slice(0, f.turned));
       for (let i = 0; i < 20 && o.made.length <= Number(from) && !f.turnError; i++) await new Promise((x) => setTimeout(x, 50));
       const items = o.made.slice(Number(from)).map(([c, b, text]) => [c, b, text.replace(/(^|[.?!…] )(\p{Lu})/gu, `$1${o.lang.toUpperCase()} $2`)]);
-      return json(r, { tag: o.tag, total: 1, done: 1, next: Number(from) + items.length, over: o.made.length === o.blocks.length, state: 'working', mark: '', error: f.turnError, items }).catch(() => {});
+      return json(r, { tag: o.tag, total: 1, done: 1, next: Number(from) + items.length, over: o.made.length === o.blocks.length, state: f.card?.paused ? 'paused' : f.doing, left: f.left, mark: '', error: f.turnError, items }).catch(() => {});
     }
     if (path === '/api/uploads' && f.shelf && f.home) {
       const now = (f.shelf.rules ??= { who: 'all', day: null, may: f.home.people.map((p) => p.id) });

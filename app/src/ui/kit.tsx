@@ -142,7 +142,7 @@ export function MenuButton({ items, label, className, children, onOpen }: { item
   );
 }
 
-export interface GoingProps { text: string; /** From 0 to 1. Undefined while it is not known. */ share?: number; bad?: boolean }
+export interface GoingProps { text: string; /** From 0 to 1. Undefined while it is not known. */ share?: number; bad?: boolean; /** It waits for the graphics card: something else could be chosen. */ stuck?: boolean }
 
 /** How a long job is going. */
 export function Going({ text, share, bad }: GoingProps) {

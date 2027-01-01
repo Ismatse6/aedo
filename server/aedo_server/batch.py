@@ -27,6 +27,7 @@ KEEP = 3 * 86400  # lo que espera un encargo sin que nadie lo recoja
 ROOM = 1_000_000_000  # siempre queda al menos esto libre en el disco
 AHEAD = 3
 COURTESY = 90
+LETTERS = 15.5  # las que se leen en un segundo
 
 
 @dataclass
@@ -57,6 +58,7 @@ class Batches:
         shutil.rmtree(self.root, ignore_errors=True)
         self.all: dict[tuple[str, str], Batch] = {}
         self.news = threading.Condition()
+        self.now: Batch | None = None  # el que se está haciendo
         self.stopped = False
         self.thread: threading.Thread | None = None
 
@@ -128,10 +130,22 @@ class Batches:
             "ready": ready,
             "next": i,
             "error": localized(b.error, spanish),
+            "paused": self.manager.store.read().paused,
+            "left": self.left(b),
             "items": items,
         }
         text = json.dumps(head).encode()
         return struct.pack(">I", len(text)) + text + data
+
+    def left(self, b: Batch) -> float:
+        """Los segundos que le quedan, por las letras que faltan."""
+        pace, _ = self.manager.pace.of(b.engine, False)
+        return sum(len(text) for _, text, *_ in b.lines[len(b.made) :]) / LETTERS / pace
+
+    def wake(self) -> None:
+        """El administrador ha parado los trabajos, o les ha dejado seguir."""
+        with self.news:
+            self.news.notify_all()
 
     def close(self) -> None:
         with self.news:
@@ -150,6 +164,7 @@ class Batches:
                     return
                 # Primero quien está esperando, y después quien lo dejó encargado y se fue.
                 b = max((x for x in self.all.values() if not x.over), key=lambda x: x.seen, default=None)
+                self.now = b
                 if not b:
                     self.news.wait(600)
                 old = [k for k, x in self.all.items() if time.time() - x.seen > KEEP]
@@ -175,8 +190,7 @@ class Batches:
             while (
                 not self.stopped
                 and not b.closed
-                and m.current() not in (None, b.engine)
-                and time.monotonic() - m.heard < COURTESY
+                and (m.store.read().paused or (m.current() not in (None, b.engine) and time.monotonic() - m.heard < COURTESY))
             ):
                 self.news.wait(5)
 

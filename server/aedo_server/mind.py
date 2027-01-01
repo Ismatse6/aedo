@@ -9,22 +9,26 @@ import socket
 import subprocess
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import httpx
 
 from . import registry
+from .card import Look, look
 from .engines import NO_WINDOW, WINDOWS, EngineError, Manager
-from .hardware import gpu
 from .registry import Spec
 from .text import tr
 
-REST = 300  # segundos sin trabajo antes de soltar la tarjeta
 COURTESY = 90  # lo que se espera, tras la última frase leída, para quitarle el sitio a la voz
 
 
 class Busy(Exception):
-    """La voz necesita la tarjeta: hay que volver a intentarlo más tarde."""
+    """La voz necesita la tarjeta, o no hay sitio en ella (`room`): hay que volver a intentarlo más tarde."""
+
+    def __init__(self, why: str = "voice"):
+        super().__init__(why)
+        self.why = why
 
 
 class Mind:
@@ -38,8 +42,12 @@ class Mind:
         self.log = None
         self.stopped = False  # el servidor se apaga: ya no arranca nada más
         self.moved = False  # se ha cerrado a propósito, para dejar sitio a la voz
-        self.used = 0.0
-        self.timer: threading.Timer | None = None
+        # Qué hacer si no cabe junto a la voz, según quien ha pedido el trabajo: turnarse con ella (`turn`), esperar a que haya
+        # sitio (`wait`) o usar el pequeño (`small`). Sin decirlo, el pequeño si sabe hacerlo, y si no, turnarse.
+        self.how: str | None = None
+        self.worked = 0.0  # segundos contestando preguntas, sin contar lo que se espera
+        self._seen: tuple[float, Look] | None = None
+        self.ready: Callable[[], None] = lambda: None  # se llama al cargarse un modelo
 
     # Qué hay
 
@@ -50,17 +58,74 @@ class Mind:
     def current(self) -> Spec | None:
         return self.spec if self.proc and self.proc.poll() is None else None
 
+    @property
+    def working(self) -> bool:
+        """Está contestando, y no solo esperando a tener la tarjeta."""
+        return self.lock.locked() and self.current() is not None
+
+    def beside(self) -> bool:
+        """Va a la vez que una voz que alguien escucha, y los dos más despacio."""
+        return self.manager.listened() and self.manager.current() is not None
+
     def _voice(self) -> Spec | None:
         """La voz con la que hay que convivir: la que está cargada, o la que se cargará."""
         return registry.BY_ID.get(self.manager.current() or self.manager.store.read().engine or "")
 
-    def apart(self, spec: Spec) -> bool:
-        """No cabe junto a la voz: se turnan."""
-        return not registry.together(self._voice(), spec, gpu())
+    def look(self) -> Look:
+        """Cómo está la tarjeta. Preguntarlo cuesta: una respuesta vale un momento."""
+        if not self._seen or time.monotonic() - self._seen[0] > 1:
+            voice, proc, spec = self.manager.worker, self.proc, self.current()
+            loaded = [(voice.spec, voice.proc.pid)] if voice else []
+            self._seen = time.monotonic(), look([*loaded, (spec, proc.pid)] if spec and proc else loaded)
+        return self._seen[1]
 
-    def translator(self, lang: str) -> Spec | None:
+    def apart(self, spec: Spec) -> bool:
+        """No cabe junto a la voz: se turnan. Una voz que no usa la tarjeta no estorba."""
+        voice = self._voice()
+        if not voice or not voice.vram_mb or (self.current() is spec and self.manager.current()):
+            return False
+        return not self.look().room(voice, spec)
+
+    def fits(self, spec: Spec) -> bool:
+        """Puede empezar ya sin quitarle el sitio a nadie."""
+        now = self.look()
+        return self.current() is spec or now.room(self._voice(), spec) or (not self.manager.current() and now.alone(spec))
+
+    def plan(self, kind: str, lang: str = "") -> dict | None:
+        """Lo que pasaría al encargar algo ahora: qué modelo lo haría, si cabe, y a qué velocidad. Si no cabe, qué se puede hacer."""
+        best = self.reader() if kind == "cast" else self.translator(lang, "turn")
+        if not best:
+            return None
+        now, m = self.look(), self.manager
+        fits = self.current() is best or now.room(self._voice(), best)
+        small = self.translator(lang, "small") if kind == "translate" else None
+
+        def way(how: str | None, spec: Spec, shared: bool) -> dict:
+            pace, sure = m.pace.of(f"{spec.id}.{kind}", shared)
+            if now.gpu.busy > 30 and not m.speaking and not self.working:
+                pace *= max(0.3, 1 - now.gpu.busy / 100)  # otro programa está usando la tarjeta
+            return {"how": how, "name": spec.name, "mb": spec.vram_mb, "pace": pace, "sure": sure}
+
+        ways = [way(None, best, self.beside())]
+        if not fits:
+            ways = [way("turn", best, False), way("wait", best, False)]
+            if small and small is not best:
+                ways.append(way("small", small, self.beside()))
+        return {
+            "fits": fits,
+            "loaded": self.current() is best,
+            # Por qué no cabe: por la voz, o por lo que ocupan otros programas.
+            "why": None if fits else "voice" if now.alone(best) else "others",
+            "total_mb": now.gpu.vram_total_mb,
+            "used_mb": now.used,
+            "ways": ways,
+        }
+
+    def translator(self, lang: str, how: str | None = None) -> Spec | None:
         """De los que saben ese idioma, el mejor de los que caben junto a la voz. Turnarse en cada página dejaría cortes al escuchar."""
         have = [s for s in self.installed() if registry.speaks(s, lang)]
+        if how and have:
+            return have[-1] if how == "small" else have[0]
         return next((s for s in have if not self.apart(s)), have[0] if have else None)
 
     def reader(self) -> Spec | None:
@@ -92,6 +157,7 @@ class Mind:
             }
             if schema:
                 body["response_format"] = {"type": "json_schema", "json_schema": {"name": "r", "schema": schema, "strict": True}}
+            start = time.monotonic()
             try:
                 r = self.http.post("/v1/chat/completions", json=body)
                 r.raise_for_status()
@@ -108,7 +174,7 @@ class Mind:
                     tr("El modelo de lenguaje se ha cerrado de forma inesperada.", "The language model closed unexpectedly.")
                 ) from e
             finally:
-                self.used = time.monotonic()
+                self.worked += time.monotonic() - start
         seen = (choice.get("logprobs") or {}).get("content") or []
         return choice["message"].get("content") or "", [(x["token"], x["logprob"]) for x in seen]
 
@@ -117,6 +183,8 @@ class Mind:
             raise Busy
         if self.current() is spec:
             return
+        if self.how == "wait" and not self.fits(spec):
+            raise Busy("room")
         self._drop()
         home = self.manager.dir(spec)
         name = "llama-server.exe" if WINDOWS else "llama-server"
@@ -141,9 +209,7 @@ class Mind:
         while time.monotonic() < end and self.proc.poll() is None:
             with contextlib.suppress(httpx.HTTPError):
                 if self.http.get("/health", timeout=2).status_code == 200:
-                    if not self.timer:
-                        self._later(REST)
-                    return
+                    return self.ready()
             time.sleep(0.2)
         moved = self.moved
         self._drop()
@@ -162,6 +228,7 @@ class Mind:
 
     def _launch(self, command: list[str], spec: Spec, key: str) -> None:
         self.moved = False
+        self._seen = None
         try:
             self.log = open(self.manager.logs / f"{spec.id}.log", "w", encoding="utf-8", errors="replace")  # noqa: SIM115
             self.proc = subprocess.Popen(
@@ -179,13 +246,29 @@ class Mind:
 
     # Dejar sitio
 
+    def crowded(self, voice: Spec) -> bool:
+        """Cargar esa voz le quitaría la tarjeta al modelo."""
+        now = self.current()
+        return bool(now) and self.manager.current() != voice.id and not self.look().room(voice, now)
+
     def make_room(self, voice: Spec) -> None:
         """Se va a cargar una voz. Quien escucha va delante."""
-        now, proc = self.current(), self.proc
-        if now and proc and not registry.together(voice, now, gpu()):
+        now = self.current()
+        if now and not self.look().room(voice, now):
+            self.cut()
+
+    def cut(self) -> None:
+        """Suelta la tarjeta ya, aunque esté contestando. El trabajo sigue después por donde iba."""
+        if proc := self.proc:
             self.moved = True
             proc.kill()
             proc.wait()
+            self._seen = None
+
+    def rest(self) -> None:
+        """No queda nada que hacer."""
+        with self.lock:
+            self._drop()
 
     def _drop(self) -> None:
         if self.http:
@@ -195,21 +278,7 @@ class Mind:
             self.proc.wait()
         if self.log:
             self.log.close()
-        self.http = self.proc = self.log = self.spec = None
-
-    def _later(self, seconds: float) -> None:
-        self.timer = threading.Timer(seconds, self._rest)
-        self.timer.daemon = True
-        self.timer.start()
-
-    def _rest(self) -> None:
-        with self.lock:
-            self.timer = None
-            left = REST - (time.monotonic() - self.used)
-            if left > 1 and self.proc:
-                self._later(left)
-            else:
-                self._drop()
+        self.http = self.proc = self.log = self.spec = self._seen = None
 
     def close(self, spec: Spec | None = None) -> None:
         """Con `spec`, solo si es ese el que está en marcha."""
@@ -220,7 +289,4 @@ class Mind:
             self.moved = True
             proc.kill()  # la pregunta a medias termina ya
         with self.lock:
-            if self.timer:
-                self.timer.cancel()
-                self.timer = None
             self._drop()
