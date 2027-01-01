@@ -154,10 +154,12 @@ def blend(book: dict, new: dict, now: float, bound: bool = True) -> dict | None:
     notes, came = {**book.get("notes", {})}, mine_of(new.get("notes"), now)
     # De cada nota borrada, las versiones que conocía quien la borró. Un texto que no conocía no se va con ella.
     known, apart = {**book.get("known", {})}, []
-    for k, at in gone_of(new.get("wiped"), now).items():
-        if k in gone:
-            known[k] = sorted({*known.get(k, []), at})[-SEEN:]
-            if k in notes and at < notes[k]["edited"] <= gone[k]:
+    for k, suyas in (new["wiped"] if isinstance(new.get("wiped"), dict) else {}).items():
+        its = [moment(v, now) for v in suyas[-SEEN:] if number(v)] if isinstance(suyas, list) else []
+        if k in gone and its:
+            known[k] = sorted({*known.get(k, []), *its})[-SEEN:]
+            # La primera es la última que le había llegado de los demás: lo de antes también lo conocía.
+            if k in notes and its[0] < notes[k]["edited"] <= gone[k] and notes[k]["edited"] not in its:
                 apart.append(notes[k])
     # Lo que se ha cerrado alguna vez, aunque después se borre la nota.
     shut = {**book.get("shut", {})}

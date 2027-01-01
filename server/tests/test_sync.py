@@ -569,13 +569,13 @@ def test_deleting_a_note_does_not_take_away_what_another_one_was_writing(tmp_pat
     g, t = s.peers("movil")["group"], now() - 9000
     s.swap("movil", g, {A: {"notes": [{**note("n1", "primera", at=t), "open": True}]}}, [], 0)
     fix = {"notes": [{**note("n1", "corregida", at=t, edited=t + 20, base=t), "open": True}]}
-    wipe = {"gone": {"n1": t + 30}, "wiped": {"n1": t}}
+    wipe = {"gone": {"n1": t + 30}, "wiped": {"n1": [t]}}
     for b in (fix, wipe) if first == "corregir" else (wipe, fix):
         s.swap("movil", g, {A: b}, [], 0)
     # Repetirlo, porque la respuesta se perdió, no la trae otra vez.
     (got,) = s.swap("movil", g, {A: fix}, [A], 0)["books"][A]["notes"]
     assert (got["id"], got["text"]) == (sha256(f"n1:{t + 20}".encode()).hexdigest()[:32], "corregida") and "open" not in got
-    s.swap("movil", g, {A: {"gone": {got["id"]: now()}, "wiped": {got["id"]: t + 20}}}, [], 0)
+    s.swap("movil", g, {A: {"gone": {got["id"]: now()}, "wiped": {got["id"]: [t + 20]}}}, [], 0)
     assert "notes" not in s.swap("movil", g, {A: fix}, [A], 0)["books"][A]
 
 
@@ -585,7 +585,7 @@ def test_what_was_known_when_it_was_deleted_does_not_come_back(tmp_path):
     g, t = s.peers("movil")["group"], now() - 9000
     fix = {"notes": [note("n1", "corregida", at=t, edited=t + 20, base=t)]}
     s.swap("movil", g, {A: fix}, [], 0)
-    s.swap("movil", g, {A: {"gone": {"n1": t + 30}, "wiped": {"n1": t + 20}}}, [], 0)
+    s.swap("movil", g, {A: {"gone": {"n1": t + 30}, "wiped": {"n1": [t + 20]}}}, [], 0)
     assert "notes" not in s.swap("movil", g, {A: fix}, [A], 0)["books"][A]
 
 
@@ -610,9 +610,20 @@ def test_without_knowing_who_is_in_the_family_nothing_is_erased(linked):  # noqa
     good = path.read_text()
     path.write_text(good[:20])
     again = TestClient(app_module.create(store, m, web=store.root / "nada"), base_url="http://localhost:7333", headers=c.headers)
-    again.get("/api/info")
+    assert again.get("/api/info").json()["family"]["lost"]
     assert again.get("/api/family").status_code == 503
     assert path.read_text() == good[:20] and list((store.root / "sync").glob("*/*.json"))
     path.write_text(good)
     assert again.get("/api/info").json()["sync"]["state"] == "on"
     assert swap(again)["books"][A]["notes"][0]["id"] == "n1"
+
+
+def test_deleting_my_own_correction_does_not_take_away_that_of_another(tmp_path):
+    s = Sync(tmp_path)
+    s.on("movil", None)
+    g, t = s.peers("movil")["group"], now() - 9000
+    s.swap("movil", g, {A: {"notes": [note("n1", "primera", at=t)]}}, [], 0)
+    s.swap("movil", g, {A: {"notes": [note("n1", "la suya", at=t, edited=t + 20, base=t)]}}, [], 0)
+    # Otro escribió la suya después, sin conexión, y la borró.
+    s.swap("movil", g, {A: {"gone": {"n1": t + 40}, "wiped": {"n1": [t, t + 30]}}}, [], 0)
+    assert [n["text"] for n in s.swap("movil", g, {}, [A], 0)["books"][A]["notes"]] == ["la suya"]

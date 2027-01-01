@@ -36,10 +36,12 @@ export interface Synced {
   has: Record<string, [stop: number, marks: string, notes: string, gone: string]>;
   /** The person of the family who used this device then. */
   who?: { id: string; name: string };
+  /** It has been on some time, although it may not be now. */
+  once?: boolean;
 }
 /** What is still to be told to a server of books that are no longer here. It goes with the rest, under a name that no server has. */
 const late = (server: string) => `late:${server}`;
-export type Late = Record<string, { title: string; what: Carried }>;
+export type Late = Record<string, { title: string; what: Carried; /** Whose it is, in a family. */ of?: string }>;
 
 interface Schema extends DBSchema {
   docs: { key: string; value: DocMeta };

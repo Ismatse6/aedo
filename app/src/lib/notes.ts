@@ -69,14 +69,14 @@ export const newNote = (doc: string, place?: Stretch, quote?: string): Note => (
 export async function dropNote(n: Note) {
   // All at once: what comes from another device in the meantime must not bring it back.
   notes.set((s) => ({ list: s.list.filter((x) => x.id !== n.id) }));
-  await Promise.all([forget(n.doc, n.id, Math.max(n.at, n.edited ?? 0, n.shown ?? 0), n.edited ?? n.at), deleteNotes([n.id])]);
+  await Promise.all([forget(n.doc, n.id, Math.max(n.at, n.edited ?? 0, n.shown ?? 0), [...(n.base === undefined ? [] : [n.base]), ...(n.trail ?? []), n.edited ?? n.at]), deleteNotes([n.id])]);
   if (n.open) void syncNotes(n.doc);
   toast(t('noteDeleted'), 'info', { label: t('undo'), run: () => void restoreNotes([n]) });
 }
 
 /** When what is read here goes to other devices, they also have to know what was taken away. */
-export const forget = (doc: string, id: string, last?: number, text?: number) =>
-  settings.get().servers.some((s) => s.sync) ? update(doc, (d) => ({ gone: { ...d.gone, [id]: after(last) }, ...(text && { wiped: { ...d.wiped, [id]: text } }) })) : Promise.resolve();
+export const forget = (doc: string, id: string, last?: number, texts?: number[]) =>
+  settings.get().servers.some((s) => s.sync) ? update(doc, (d) => ({ gone: { ...d.gone, [id]: after(last) }, ...(texts && { wiped: { ...d.wiped, [id]: texts } }) })) : Promise.resolve();
 
 export async function restoreNotes(all: Note[]) {
   if (!all.length) return;

@@ -233,8 +233,8 @@ export interface DocMeta {
   parts?: number[];
   /** Bookmarks and notes that were taken away, and when, so that another device does not bring them back. */
   gone?: Record<string, number>;
-  /** Of each of those notes, when the text that was deleted was from: another one that was not known here does not go with it. */
-  wiped?: Record<string, number>;
+  /** Of each of those notes, when the texts that were known here were from: another one does not go with them. */
+  wiped?: Record<string, number[]>;
   /** Another device went on reading: which one, and where this one was. It is said when the document is opened. */
   came?: { by: string; back: Place };
   /** Its translation: into what language, whether it is the one shown, and the voice chosen for it. */
@@ -472,7 +472,7 @@ export interface ServerInfo {
   arrivals?: { id: string; name: string; /** Who invited it. Empty, from the computer itself. */ by: string; created: number }[];
   update?: string | null;
   /** With `hands`, this device administers the server until its person is known: then they do. */
-  family?: { rev: number; me: (Person & { sure?: boolean }) | null; hands?: boolean; apart?: boolean };
+  family?: { rev: number; me: (Person & { sure?: boolean }) | null; hands?: boolean; apart?: boolean; /** Right now it does not know who anyone is. */ lost?: boolean };
 }
 
 /** Who may upload books, as its administrator sees it. They are people in a family, and devices otherwise. */

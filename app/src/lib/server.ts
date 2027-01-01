@@ -274,8 +274,8 @@ export interface Carried {
   marks?: Mark[];
   notes?: Omit<Note, 'doc'>[];
   gone?: Record<string, number>;
-  /** What version of each of those notes was known to whoever deleted it. */
-  wiped?: Record<string, number>;
+  /** The versions of each of those notes that were known to whoever deleted it, from the last one that the others also had. */
+  wiped?: Record<string, number[]>;
   /** Notes that were closed, when they do not fit whole. */
   shut?: Record<string, number>;
 }

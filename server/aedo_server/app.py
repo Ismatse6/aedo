@@ -340,6 +340,8 @@ class Api:
                     {
                         "family": {
                             "rev": self.family.rev,
+                            # Ahora mismo no se sabe quién es cada uno, que no es lo mismo que no ser nadie.
+                            **({"lost": True} if self.family.broken else {}),
                             "me": self.family.person(me),
                             "hands": me in (cfg.owners or []),
                             # Guarda las notas de un libro que no está aquí con los que enseña cada uno.

@@ -35,7 +35,8 @@ const blank = (id: string): Synced => ({ id, group: '', since: 0, at: 0, has: {}
 async function forgetAll(id: string) {
   turn++;
   seen = '';
-  await Promise.all([changeSynced(id, (s) => ({ ...blank(id), who: s.who })), changeLate(id, () => ({}))]);
+  // What is still to be told stays: nobody else has it.
+  await changeSynced(id, (s) => ({ ...blank(id), who: s.who, once: s.once }));
 }
 /** Who it was carried for the last time from this device, if it was someone else: what it has is theirs. */
 export async function whose(s: ServerConfig): Promise<string | undefined> {
@@ -47,7 +48,7 @@ export async function whose(s: ServerConfig): Promise<string | undefined> {
  * until it is, nobody reads from here what was open.
  */
 export async function relinked(id: string) {
-  if (!(await getSynced(id))?.group) return;
+  if (!(await getSynced(id))?.once) return;
   const list = notes.get().list.filter((n) => n.open).map((n) => ({ ...n, open: undefined, shown: 0 }));
   if (list.length) {
     notes.set((s) => ({ list: s.list.map((n) => list.find((x) => x.id === n.id) ?? n) }));
@@ -61,7 +62,7 @@ export async function turnOn(s: ServerConfig, join?: string): Promise<SyncInfo> 
   const r = await setSync(s, { on: true, join });
   // Whatever was told the last time it was on, nobody may have it any more.
   await forgetAll(s.id);
-  await putSynced({ ...blank(s.id), ...(s.me && { who: { id: s.me.id, name: s.me.name } }) });
+  await putSynced({ ...blank(s.id), once: true, ...(s.me && { who: { id: s.me.id, name: s.me.name } }) });
   flag(s.id, true);
   await refreshServer();
   return r;
@@ -143,7 +144,7 @@ export function packed(docs: DocMeta[], mine: Note[], has?: Facts): Carried {
     ...(d?.stop && now[0] !== has?.[0] && { stop: { ...flat(d.stop, parts.get(d.id)!), progress: d.progress, page: d.page, done: d.finishedAt } }),
     ...(marks.length && now[1] !== has?.[1] && { marks }),
     ...(mine.length && now[2] !== has?.[2] && { notes: mine.map(({ doc, ...n }) => ({ ...n, ...(n.place && { place: flat(n.place, parts.get(doc) ?? []) }) })) }),
-    ...(Object.keys(gone).length && now[3] !== has?.[3] && { gone, wiped: latest(...docs.map((x) => x.wiped)) }),
+    ...(Object.keys(gone).length && now[3] !== has?.[3] && { gone, wiped: Object.assign({}, ...docs.map((x) => x.wiped)) as Carried['wiped'] }),
   };
 }
 /** Of what does not fit, what takes something away: closing or deleting a note cannot wait until there is room. */
@@ -199,15 +200,16 @@ export async function keepLate(d: DocMeta, content: DocContent) {
   const [print, parts] = [d.print ?? printOf(content), d.parts ?? content.chapters.map((x) => x.blocks.length)];
   const now = { ...(find(d.id) ?? d), print, parts };
   const what = packed([now], notesIn([now]));
-  for (const { id } of to) {
-    if (Object.keys(what).length) await changeLate(id, (l) => ({ ...l, [print]: { title: d.title, what: merged(l[print]?.what, what) } }));
+  for (const { id, me } of to) {
+    const key = me ? `${me.id}:${print}` : print;
+    if (Object.keys(what).length) await changeLate(id, (l) => ({ ...l, [key]: { title: d.title, of: me?.id, what: merged(l[key]?.what, what) } }));
     // If it comes back, everything about it is asked for again.
     await changeSynced(id, (s) => ({ ...s, has: Object.fromEntries(Object.entries(s.has).filter(([k]) => k !== print)) }));
   }
 }
 function merged(a: Carried = {}, b: Carried): Carried {
   const all = <T extends { id: string }>(x: T[] = [], y: T[] = []) => [...new Map([...x, ...y].map((m) => [m.id, m])).values()];
-  return { stop: a.stop && (!b.stop || later(a.stop, b.stop)) ? a.stop : b.stop, marks: all(a.marks, b.marks), notes: all(a.notes, b.notes), gone: latest(a.gone, b.gone), wiped: latest(a.wiped, b.wiped) };
+  return { stop: a.stop && (!b.stop || later(a.stop, b.stop)) ? a.stop : b.stop, marks: all(a.marks, b.marks), notes: all(a.notes, b.notes), gone: latest(a.gone, b.gone), wiped: { ...a.wiped, ...b.wiped } };
 }
 
 /** What was noted down with the clock ahead, before knowing it, would win over whatever came after. */
@@ -275,7 +277,9 @@ async function apply(print: string, came: Carried, has: Facts | undefined, live:
   if (stop && c && (!d.stop || later(stop, { ...d.stop, progress: d.progress }))) {
     const { by = '', progress, page: _, done, ...to } = stop;
     const seat = seatAt(d, c, to);
-    if (seat && open) go = () => arrive(id, to, by);
+    // Unless it was paused, or they went somewhere else, while this was being kept.
+    const same = () => { const p = player.get(); return p.index === now.index && p.chapter === now.chapter && p.jumps === now.jumps; };
+    if (seat && open) go = () => void ((now.playing ? player.get().playing : same()) && arrive(id, to, by));
     // What is being heard here is the last thing read, and it is not taken away from whoever is listening.
     if (seat && !(open && now.playing)) {
       // If it goes on moving before it is opened here, the way back is still to where this one was.
@@ -335,23 +339,30 @@ let failed = 0;
 /** Changes when it is turned on or off: what was on its way no longer counts. */
 let turn = 0;
 
+const noRoom = (e: unknown) => {
+  if (!(e instanceof ServerError) || e.status !== 507) throw e;
+};
 /** What is no longer here, one by one: it may be a lot, and nothing is expected back. Returns what does not fit there, which stays here. */
 async function sendLate(s: ServerConfig, group: string, live: () => boolean): Promise<string[]> {
   const over: string[] = [];
-  for (const [print, x] of Object.entries(await getLate(s.id))) {
+  for (const [key, x] of Object.entries(await getLate(s.id))) {
     if (!live()) break;
+    // That of whoever used this device before waits for them.
+    if (x.of !== s.me?.id) continue;
+    const print = key.split(':').pop()!;
     const send = (o: Carried) => swapBooks(s, { group, since: 1e14, want: [], books: { [print]: o } });
     const fits = await send(x.what).then(
       (r) => !r.over?.includes(print),
       async (e) => {
-        if (!(e instanceof ServerError) || e.status !== 413) throw e;
-        await send(ends(x.what));
+        if (!(e instanceof ServerError) || (e.status !== 413 && e.status !== 507)) throw e;
+        // Without room, the server has already closed and deleted what had to be.
+        if (e.status === 413) await send(ends(x.what)).catch(noRoom);
         return false;
       },
     );
     if (!fits) over.push(x.title);
     // It may have been added and deleted again meanwhile.
-    else await changeLate(s.id, (l) => Object.fromEntries(Object.entries(l).filter(([k, y]) => k !== print || JSON.stringify(y) !== JSON.stringify(x))));
+    else await changeLate(s.id, (l) => Object.fromEntries(Object.entries(l).filter(([k, y]) => k !== key || JSON.stringify(y) !== JSON.stringify(x))));
   }
   return over;
 }
@@ -388,6 +399,7 @@ export async function run(): Promise<void> {
     if (Object.keys(st.has).length < all) await putSynced(st);
     const facts = (docs: DocMeta[]) => factsOf(docs, notesIn(docs));
     let todo = [...here].filter(([print, docs]) => String(facts(docs)) !== String(st.has[print])).map(([print]) => print);
+    let full: ServerError | undefined;
     const tooMuch = (print: string) => void over.add(copies().get(print)?.[0].title ?? '');
     for (let more = rev !== seen; more || todo.length; ) {
       if (!live()) return;
@@ -415,13 +427,19 @@ export async function run(): Promise<void> {
       try {
         r = await swapBooks(s, { group: st.group, since: st.since, want, books });
       } catch (e) {
+        if (e instanceof ServerError && e.status === 507 && sent.size) {
+          // There is no room for these, but the rest may also have something to close or to delete.
+          full = e;
+          todo = todo.slice(used);
+          continue;
+        }
         if (!(e instanceof ServerError) || e.status !== 413 || sent.size !== 1) throw e;
         // This one alone does not fit. The rest goes on.
         const [print] = sent.keys();
         todo = todo.slice(used);
         tooMuch(print);
         const docs = all.get(print)!;
-        await swapBooks(s, { group: st.group, since: st.since, want: [], books: { [print]: ends(packed(docs, notesIn(docs))) } });
+        await swapBooks(s, { group: st.group, since: st.since, want: [], books: { [print]: ends(packed(docs, notesIn(docs))) } }).catch(noRoom);
         continue;
       }
       if (!live()) return;
@@ -442,6 +460,7 @@ export async function run(): Promise<void> {
       todo = [...todo.slice(used), ...[...left].filter((print) => sent.has(print))];
       more = r.more;
     }
+    if (full) throw full;
     seen = rev;
     failed = 0;
     syncing.set({ at: Date.now(), problem: false, over: [...over].filter(Boolean) });
