@@ -347,6 +347,11 @@ Lo normal es escuchar con conexión: el servidor lee según avanzas. Para un avi
 
 Cuando pone **Descargado**, ya no hacen falta ni el servidor ni la conexión. El audio ocupa unos 30 MB por hora. Lo que tarda depende de la tarjeta gráfica y del motor: en un portátil con una RTX 4060, Homero prepara unas dos horas de audio por cada hora. Déjalo hecho la noche antes.
 
+Con el audio de todo el libro descargado puedes llevártelo a otra app. En el menú del libro, elige **Exportar el audio** y el formato:
+
+- **M4B**: un audiolibro con sus capítulos y su portada, para Apple Books y otras apps de audiolibros. Se prepara en tu dispositivo y tarda unos minutos.
+- **MP3**: lo abre cualquier reproductor, y está listo enseguida.
+
 Si Aedo te dice que el servidor es de una versión anterior, [actualízalo](#actualizar-y-desinstalar): los servidores antiguos solo preparan audio mientras la app está abierta.
 
 ## Un ordenador con Linux y Windows

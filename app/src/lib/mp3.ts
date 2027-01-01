@@ -4,6 +4,8 @@ export interface Frames {
   data: Uint8Array;
   seconds: number;
   count: number;
+  /** Samples in a second. */
+  rate: number;
 }
 
 /** Leaves only the sound of a clip, without tags, and says how long it really lasts. */
@@ -14,6 +16,7 @@ export function frames(b: Uint8Array): Frames {
   if (to - from > 128 && b[to - 128] === 0x54 && b[to - 127] === 0x41 && b[to - 126] === 0x47) to -= 128;
   let seconds = 0;
   let count = 0;
+  let rate = 0;
   let first = true;
   for (let i = from; i + 4 <= to; ) {
     if (b[i] !== 0xff || (b[i + 1] & 0xe6) !== 0xe2) break;
@@ -27,11 +30,12 @@ export function frames(b: Uint8Array): Frames {
     else {
       seconds += (v1 ? 1152 : 576) / freq;
       count++;
+      rate = freq;
     }
     first = false;
     i += size;
   }
-  return { data: b.subarray(Math.min(from, to), to), seconds, count };
+  return { data: b.subarray(Math.min(from, to), to), seconds, count, rate };
 }
 
 export interface Mark {

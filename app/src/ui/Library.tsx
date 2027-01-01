@@ -3,7 +3,6 @@ import { active, arrange, NONE, options, setFilter, shelve, view, wishOf, type F
 import { duration, t as tr, useT } from '../lib/i18n';
 import { library, removeDoc, toast } from '../lib/library';
 import { notes, notesOf } from '../lib/notes';
-import { exportMp3 } from '../lib/offline';
 import { CPS, openDoc, patchDoc, play, player, closeDoc, restart } from '../lib/player';
 import { lastPage, paged, pagesOf } from '../lib/pages';
 import { settings, useSettings } from '../lib/settings';
@@ -16,6 +15,7 @@ import { Cover } from './Cover';
 import { Download, downloadLabel, useSaving } from './Download';
 import { Details, toggleFavorite } from './Details';
 import { Chip, FilterSheet, FORM, parts } from './Filters';
+import { takeOut } from './Export';
 import { Icon, Lyre } from './icons';
 import { IconButton, MenuButton, type MenuItem } from './kit';
 import { hideItems } from './Family';
@@ -69,7 +69,7 @@ export function docMenu(d: DocMeta, t: typeof tr, details: () => void, audio: ()
     d.finishedAt || d.progress > 0 || d.within
       ? { label: t('markUnread'), icon: 'restart', run: () => void restart(d.id) }
       : { label: t('markFinished'), icon: 'check', run: () => void patchDoc(d.id, { finishedAt: moment(), progress: 1, stop: { chapter: 0, block: 0, from: 0, at: moment() } }) },
-    ...(hasServer || d.saved ? [{ label: downloadLabel(d, t), icon: 'download', run: audio }, { label: t('exportAudio'), icon: 'music', run: () => void exportMp3(d.id) }] : []),
+    ...(hasServer || d.saved ? [{ label: downloadLabel(d, t), icon: 'download', run: audio }, { label: t('exportAudio'), icon: 'music', run: () => takeOut(d.id) }] : []),
     ...shareItems(d, t),
     ...hideItems(d, t),
     last,

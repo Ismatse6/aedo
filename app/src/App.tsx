@@ -22,6 +22,7 @@ import { Toasts } from './ui/kit';
 import { Library, MiniPlayer } from './ui/Library';
 import { Reader } from './ui/Reader';
 import { back, go, useRoute } from './ui/router';
+import { Export } from './ui/Export';
 import { Notes } from './ui/Notes';
 import { AskUnshare, Shared } from './ui/Shared';
 import { SettingsScreen } from './ui/Settings';
@@ -170,6 +171,7 @@ export function App() {
       {!reading && <Arrivals />}
       {!reading && <SyncAsk />}
       <Notes />
+      <Export />
       <Update />
       <Toasts />
     </div>

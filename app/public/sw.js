@@ -32,7 +32,8 @@ self.addEventListener('fetch', (e) => {
       const hit = await cache.match(e.request.mode === 'navigate' ? './' : e.request, { ignoreSearch: true, ignoreVary: true });
       if (hit) return hit;
       const r = await fetch(e.request);
-      if (r.ok && path.startsWith('pdfjs/')) void cache.put(e.request, r.clone());
+      // What is big and few people need comes the first time that it is used.
+      if (r.ok && /^(?:pdfjs|assets)\//.test(path)) void cache.put(e.request, r.clone());
       return r;
     })(),
   );

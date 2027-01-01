@@ -5,9 +5,7 @@ import { clearAudio, clipKeys, dropClips, getClip, putClip, putClips, type Audio
 import { update } from './enrich';
 import { t } from './i18n';
 import { library, toast } from './library';
-import { frames, index, tag, type Mark } from './mp3';
 import { isNative, native } from './native';
-import { deliver } from './save';
 import { CPS, locate, progressAt } from './player';
 import { rest, segmentBlocks, spoken } from './segment';
 import { collectBatch, dropBatch, orderBatch, ServerError } from './server';
@@ -552,41 +550,19 @@ async function oneByOne(id: string, lang: string, missing: Line[], bad: Set<stri
   await Promise.all([worker(), worker()]);
 }
 
-export async function exportMp3(id: string) {
+/** The sentences of a document that are here, in order, to take them out in a file. It says what is missing if they are not. */
+export async function recorded(id: string): Promise<{ d: DocMeta; clips: { key: string; chapter: number; title: string }[] } | undefined> {
   const own = docOf(id);
   if (!own) return;
   const face = await faceIn(own, own.saved ? own.saved.to : shownIn(own));
   const voice = own.saved?.voice ?? (face && voiceFor(face.d));
   const { d, c: content } = face ?? { d: own, c: undefined };
-  if (!voice || !content) return toast(t('noVoiceYet'), 'error');
+  if (!voice || !content) return void toast(t('noVoiceYet'), 'error');
   const list = lines(d, content, voice);
-  const titles = content.chapters.map((ch) => ch.title);
   let missing = 0;
   for (const l of list)
     if (!(await isSaved(id, l.voice, l.text, l.pause, shownIn(d))) && ++missing > tolerated(list.length)) {
-      return toast(t('exportNeeds'), 'info', { label: t('downloadAudio'), run: () => void downloadAll(id) });
+      return void toast(t('exportNeeds'), 'info', { label: t('downloadAudio'), run: () => void downloadAll(id) });
     }
-  const parts: BlobPart[] = [];
-  const marks: Mark[] = [];
-  let seconds = 0;
-  let last = -1;
-  let count = 0;
-  let size = 0;
-  const points: [number, number][] = [];
-  for (const l of list) {
-    const c = await getClip(l.key);
-    if (!c) continue;
-    if (l.chapter !== last) marks.push({ title: titles[l.chapter] || d.title, start: seconds, end: 0 });
-    last = l.chapter;
-    const f = frames(new Uint8Array(c.data));
-    parts.push(f.data as Uint8Array<ArrayBuffer>);
-    seconds += f.seconds;
-    count += f.count;
-    size += f.data.length;
-    points.push([seconds, size]);
-    marks[marks.length - 1].end = seconds;
-  }
-  if (count) parts.unshift(index(parts[0] as Uint8Array, count, points) as Uint8Array<ArrayBuffer>);
-  parts.unshift(tag({ title: d.title, artist: d.author, note: t('madeByMachine'), seconds, marks }) as Uint8Array<ArrayBuffer>);
-  await deliver(new Blob(parts, { type: 'audio/mpeg' }), d.title, 'mp3', t('exported'));
+  return { d, clips: list.map((l) => ({ key: l.key, chapter: l.chapter, title: content.chapters[l.chapter].title || d.title })) };
 }
