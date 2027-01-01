@@ -29,6 +29,8 @@ interface AedoPlugin {
   discard(o: { path: string }): Promise<void>;
   append(o: { data: string; first: boolean }): Promise<void>;
   save(o: { name: string; mime: string }): Promise<void>;
+  /** What had been written is no longer wanted. */
+  drop(): Promise<void>;
   background(o: { color: string }): Promise<void>;
   leave(): Promise<void>;
   voices(): Promise<{ voices: { id: string; lang: string; quality: number; network: boolean }[] }>;
@@ -69,11 +71,17 @@ export async function takeFile(path: string): Promise<Blob> {
 /** Saves a file to Downloads. It travels in pieces because the bridge only carries text. */
 export async function saveFile(blob: Blob, name: string, done?: (share: number) => void): Promise<void> {
   const step = 3 * 256 * 1024;
-  for (let i = 0; i < blob.size; i += step) {
-    await native.append({ data: await base64(blob.slice(i, i + step)), first: i === 0 });
-    done?.(Math.min(1, (i + step) / blob.size));
+  try {
+    for (let i = 0; i < blob.size; i += step) {
+      await native.append({ data: await base64(blob.slice(i, i + step)), first: i === 0 });
+      done?.(Math.min(1, (i + step) / blob.size));
+    }
+    await native.save({ name, mime: blob.type });
+  } catch (e) {
+    // Stopped halfway, or without room: it may be the whole library.
+    await native.drop().catch(() => {});
+    throw e;
   }
-  await native.save({ name, mime: blob.type });
 }
 
 export interface Arrived {

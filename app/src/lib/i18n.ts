@@ -93,7 +93,7 @@ const es = {
   backupHint: 'Un solo archivo con tus libros, notas, marcadores, traducciones, personajes y ajustes. El audio no va, ni la conexión con tu servidor. Las notas van sin cifrar: guárdalo donde solo tú puedas abrirlo.', backupSave: 'Guardar una copia', backupBring: 'Recuperar una copia',
   backupSaving: 'Preparando la copia: {p} %', backupBringing: 'Recuperando: {p} %', backupSaved: 'Copia guardada en tus descargas', backupAsk: '¿Recuperar esta copia?', backupWhat: 'Es del {d}. Libros: {n}. Notas: {m}.', backupAdds: 'No se borra nada de lo que hay aquí. De los libros que ya tienes solo se añade lo que les falte.',
   backupSettings: 'Traer también los ajustes', backupSettingsHint: 'Cambian los de este dispositivo por los de la copia.', backupGo: 'Recuperar', backupBack: 'Copia recuperada. Libros nuevos: {n}. Notas: {m}.', backupLost: 'Libros de la copia que no se han podido leer: {n}.',
-  backupBad: 'Este archivo no es una copia de Aedo, o está dañado.', backupNew: 'La copia es de una versión más nueva de Aedo. Actualiza la app antes de recuperarla.', backupFull: 'No queda espacio en este dispositivo. Lo que ya se había recuperado se queda.', backupFailed: 'No se ha podido hacer. Inténtalo otra vez.',
+  backupWithout: 'Libros de la copia sin sus páginas originales: {n}. Están solo en el servidor y no ha respondido. El texto sí va.', backupBad: 'Este archivo no es una copia de Aedo, o está dañado.', backupNew: 'La copia es de una versión más nueva de Aedo. Actualiza la app antes de recuperarla.', backupFull: 'No queda espacio en este dispositivo. Lo que ya se había recuperado se queda.', backupFailed: 'No se ha podido hacer. Inténtalo otra vez.',
 };
 
 const en: Record<keyof typeof es, string> = {
@@ -189,7 +189,7 @@ const en: Record<keyof typeof es, string> = {
   backupHint: 'A single file with your books, notes, bookmarks, translations, characters and settings. Audio is left out, and so is the link to your server. Notes are not encrypted in it: keep it where only you can open it.', backupSave: 'Save a copy', backupBring: 'Restore a copy',
   backupSaving: 'Preparing the copy: {p}%', backupBringing: 'Restoring: {p}%', backupSaved: 'Copy saved in your downloads', backupAsk: 'Restore this copy?', backupWhat: 'It is from {d}. Books: {n}. Notes: {m}.', backupAdds: 'Nothing here is deleted. Books you already have only get what they lack.',
   backupSettings: 'Bring the settings too', backupSettingsHint: 'Those of this device are replaced with the ones in the copy.', backupGo: 'Restore', backupBack: 'Copy restored. New books: {n}. Notes: {m}.', backupLost: 'Books in the copy that could not be read: {n}.',
-  backupBad: 'This file is not a copy from Aedo, or it is damaged.', backupNew: 'The copy is from a newer version of Aedo. Update the app before restoring it.', backupFull: 'There is no space left on this device. What had already been restored stays.', backupFailed: 'It could not be done. Try again.',
+  backupWithout: 'Books in the copy without their original pages: {n}. They are only on the server, and it did not answer. Their text is in it.', backupBad: 'This file is not a copy from Aedo, or it is damaged.', backupNew: 'The copy is from a newer version of Aedo. Update the app before restoring it.', backupFull: 'There is no space left on this device. What had already been restored stays.', backupFailed: 'It could not be done. Try again.',
 };
 
 export type Key = keyof typeof es;

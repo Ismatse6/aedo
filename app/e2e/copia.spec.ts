@@ -74,3 +74,34 @@ test('un archivo que no es una copia se dice, y no cambia nada', async ({ page }
   await expect(page.getByText('Este archivo no es una copia de Aedo, o está dañado.')).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);
 });
+
+test('con el libro abierto va al punto de la copia, y deja volver', async ({ page }) => {
+  await start(page);
+  await add(page, 'La Odisea', story('Ulises'));
+  const tap = async (n: number) => {
+    await page.locator('.s').nth(n).click();
+    await page.getByRole('button', { name: 'Pausar' }).click().catch(() => {});
+  };
+  await tap(20);
+  await page.goto('./#/settings/storage');
+  const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Guardar una copia' }).click()]);
+  const copy = { name: 'Aedo.zip', buffer: await readFile(await file.path()) };
+  // As in a device where it was only begun, before that.
+  await page.goto('./#/');
+  await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((ok) => { const r = indexedDB.open('aedo'); r.onsuccess = () => ok(r.result); });
+    const docs = db.transaction('docs', 'readwrite').objectStore('docs');
+    const all = docs.getAll();
+    await new Promise<void>((ok) => { all.onsuccess = () => { for (const d of all.result) docs.put({ ...d, stop: { chapter: 0, block: 1, from: 0, at: 5 }, position: { chapter: 0, segment: 1 }, progress: 0.02 }); ok(); }; });
+    db.close();
+  });
+  await page.reload();
+  await page.getByRole('link', { name: /La Odisea/ }).first().click();
+  await expect(page.locator('.s.on')).toContainText('día 2 ');
+  await bring(page, copy);
+  await page.getByRole('dialog', { name: '¿Recuperar esta copia?' }).getByRole('button', { name: 'Recuperar' }).click();
+  await expect(page.getByText('Copia recuperada. Libros nuevos: 0. Notas: 0.')).toBeVisible();
+  await page.goto('./#/');
+  await page.getByRole('link', { name: /La Odisea/ }).first().click();
+  await expect(page.locator('.s.on')).toContainText('día 21 ');
+});

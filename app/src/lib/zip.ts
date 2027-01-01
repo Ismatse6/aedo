@@ -93,8 +93,10 @@ interface Entry {
   at: number;
 }
 
-/** No single thing of a library is this long. */
-const MOST = 2e9;
+/** No single thing of a library is this long, and there are not this many. A file that says so is only after filling the memory. */
+const MOST = 1e9;
+const MANY = 500_000;
+const DIR = 1e8;
 
 export class ZipReader {
   private constructor(
@@ -118,7 +120,7 @@ export class ZipReader {
       if (z.byteLength < 56 || z.getUint32(0, true) !== 0x06064b50) throw new Error('zip');
       [n, size, at] = [32, 40, 48].map((k) => Number(z.getBigUint64(k, true)));
     }
-    if (at + size > file.size) throw new Error('zip');
+    if (at + size > file.size || size > DIR || n > MANY) throw new Error('zip');
     const d = await view(at, at + size);
     const entries = new Map<string, Entry>();
     for (let p = 0, k = 0; k < n; k++) {
@@ -143,11 +145,11 @@ export class ZipReader {
   names = () => [...this.entries.keys()];
 
   /** What an entry has. Undefined when it is not there; it fails when it has been damaged. */
-  async read(name: string): Promise<Uint8Array<ArrayBuffer> | undefined> {
+  async read(name: string, most = MOST): Promise<Uint8Array<ArrayBuffer> | undefined> {
     const e = this.entries.get(name);
     if (!e) return;
     const h = new DataView(await this.file.slice(e.at, e.at + 30).arrayBuffer());
-    if (h.byteLength < 30 || h.getUint32(0, true) !== 0x04034b50 || e.size > MOST) throw new Error('zip');
+    if (h.byteLength < 30 || h.getUint32(0, true) !== 0x04034b50 || Math.max(e.size, e.packed) > most) throw new Error('zip');
     const from = e.at + 30 + h.getUint16(26, true) + h.getUint16(28, true);
     let b = new Uint8Array(await this.file.slice(from, from + e.packed).arrayBuffer());
     if (e.method === 8) b = await through(b, new DecompressionStream('deflate-raw'), e.size);

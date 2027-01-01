@@ -40,7 +40,7 @@ test('una biblioteca vuelve entera a un dispositivo vacío', async () => {
   await put(meta('b'), content('b', 'Háblame, musa'));
   await jot(note({ id: 'n1', text: 'solo mía' }));
   await putTexts('a', 'en', [[0, 0, 'Sing, goddess']]);
-  const b = await pack(never, nothing);
+  const { file: b } = await pack(never, nothing);
   await empty();
   const o = await open(b);
   expect([o.docs.length, o.notes.length]).toEqual([2, 1]);
@@ -61,7 +61,7 @@ test('una biblioteca vuelve entera a un dispositivo vacío', async () => {
 test('sobre lo que ya hay no borra ni repite nada', async () => {
   await put(meta('a', { progress: 0.5, position: { chapter: 0, segment: 15 }, stop: { chapter: 0, block: 15, from: 0, at: 100 }, marks: [{ id: 'm', chapter: 0, block: 3, from: 0, at: 4 }] }));
   await jot(note({ id: 'n1', text: 'vieja' }), note({ id: 'n2', text: 'borrada después' }));
-  const b = await pack(never, nothing);
+  const { file: b } = await pack(never, nothing);
   // Afterwards it went on here, one note was corrected and another one deleted.
   await update('a', () => ({ stop: { chapter: 0, block: 20, from: 0, at: 200 }, position: { chapter: 0, segment: 20 }, progress: 0.7, gone: { n2: 300 }, marks: [] }));
   await deleteNotes(['n1', 'n2']);
@@ -80,7 +80,7 @@ test('sobre lo que ya hay no borra ni repite nada', async () => {
 test('reconoce el mismo libro añadido en otro dispositivo, y sigue por el punto más reciente', async () => {
   await put(meta('a', { progress: 0.5, position: { chapter: 0, segment: 15 }, stop: { chapter: 0, block: 15, from: 0, at: 100 } }));
   await jot(note({ id: 'n1' }));
-  const b = await pack(never, nothing);
+  const { file: b } = await pack(never, nothing);
   await empty();
   await put(meta('z', { progress: 0.1, position: { chapter: 0, segment: 2 }, stop: { chapter: 0, block: 2, from: 0, at: 50 } }), content('z'));
   expect(await back(b)).toEqual({ added: 0, joined: 1, notes: 1, lost: 0 });
@@ -91,7 +91,7 @@ test('reconoce el mismo libro añadido en otro dispositivo, y sigue por el punto
 
 test('uno que todavía no se había leído recibe su texto', async () => {
   await put(meta('a', { file: 'libro.epub|10', kind: 'epub' }));
-  const b = await pack(never, nothing);
+  const { file: b } = await pack(never, nothing);
   await empty();
   await put(meta('w', { file: 'libro.epub|10', kind: 'epub', waiting: {} }));
   await back(b);
@@ -117,8 +117,85 @@ test('un archivo cualquiera no entra, y de uno manipulado solo lo que se entiend
   expect(await back(b, true)).toMatchObject({ added: 1, lost: 1, notes: 1 });
   const [d] = library.get().docs;
   expect([d.source, d.voice, d.marks]).toEqual([undefined, undefined, []]);
+  // What it says of each paragraph is not believed either, nor places that are not in the text.
+  const block = { type: 'p', text: 'Hola', talk: {}, was: 'x', lines: [null, { page: 1 }] };
+  await back(await made({ app: 'aedo', format: 1, at: 'ayer', docs: [meta('c', { position: { chapter: 9, segment: 0 }, stop: { chapter: 9, block: 0, from: 0, at: 1 }, chapterOffsets: [] })], notes: [note({ id: 'x', doc: 'c', place: { chapter: 0, block: 7, from: 0, last: 7, to: 2 } })] }, { 'books/c.json': JSON.stringify([{ title: '', blocks: [block] }]) }));
+  expect((await getContent('c'))!.chapters).toEqual([{ title: '', blocks: [{ type: 'p', text: 'Hola' }] }]);
+  const c = library.get().docs.find((x) => x.id === 'c')!;
+  expect([c.position.chapter, c.stop, c.chapterOffsets]).toEqual([0, undefined, [0]]);
+  expect(notes.get().list.find((n) => n.id === 'x')!.place).toBeUndefined();
   expect([settings.get().servers, settings.get().fontSize, settings.get().rate]).toEqual([[], DEFAULTS.fontSize, 1.5]);
   expect(known({ onboarded: true, activeServer: 'x' })).toEqual({});
+});
+
+test('lo que solo veía uno en su servidor tampoco se enseña al recuperarlo', async () => {
+  const s = { id: 's', name: 'Torre', kind: 'aedo', url: 'http://torre', token: 'x', addedAt: 1 };
+  await put(meta('a', { shared: { server: 's', id: 'x', private: true } }));
+  await put(meta('b', { shareMine: true, share: 's' }), content('b', 'Otra cosa'));
+  await put(meta('c'), content('c', 'A la vista'));
+  const { file } = await pack(never, nothing);
+  await empty();
+  await back(file);
+  expect(library.get().docs.map((d) => [d.id, !!d.hidden])).toEqual([['a', true], ['b', true], ['c', false]]);
+  // Where that server is, its link already says so.
+  await empty();
+  settings.set({ servers: [s] as never });
+  await back(file);
+  expect(library.get().docs[0]).toMatchObject({ shared: { server: 's', private: true } });
+  expect(library.get().docs[0].hidden).toBeUndefined();
+});
+
+test('avisa de los PDF que no ha podido traer del servidor, y pone los que faltan aquí', async () => {
+  await put(meta('a', { kind: 'pdf', hasOriginal: true, shared: { server: 's', id: 'x' } }));
+  expect((await pack(never, nothing)).without).toEqual(['a']);
+  await empty();
+  await put(meta('a', { kind: 'pdf', hasOriginal: true }), undefined, new Blob(['%PDF'], { type: 'application/pdf' }));
+  const { file, without } = await pack(never, nothing);
+  expect(without).toEqual([]);
+  await empty();
+  // The first time there was no room for it.
+  await put(meta('a', { kind: 'pdf' }));
+  await back(file);
+  expect((await getFile('a'))!.data.byteLength).toBe(4);
+  expect(library.get().docs[0].hasOriginal).toBe(true);
+});
+
+test('uno que esperaba a leerse no pierde lo que se le había puesto', async () => {
+  await put(meta('a', { title: 'De la copia', file: 'libro.epub|10', kind: 'epub', tags: ['uno'] }));
+  const { file } = await pack(never, nothing);
+  await empty();
+  await put(meta('w', { title: 'El mío', own: ['title'], tags: ['dos'], favorite: true, hidden: true, addedAt: 7, file: 'libro.epub|10', kind: 'epub', waiting: {} }));
+  await back(file);
+  expect(library.get().docs).toMatchObject([{ id: 'w', title: 'El mío', own: ['title'], tags: ['dos', 'uno'], favorite: true, hidden: true, addedAt: 7 }]);
+});
+
+test('dos copias del mismo texto en el archivo son un solo libro, con sus dos notas', async () => {
+  await put(meta('a'));
+  await put(meta('b', { title: 'El mismo' }), content('b'));
+  await jot(note({ id: 'n1', place: { chapter: 0, block: 2, from: 0, last: 2, to: 5 } }), note({ id: 'n2', doc: 'b', place: { chapter: 0, block: 4, from: 0, last: 4, to: 5 } }));
+  const { file } = await pack(never, nothing);
+  await empty();
+  expect(await back(file)).toEqual({ added: 1, joined: 1, notes: 2, lost: 0 });
+  expect(library.get().docs[0].parts).toEqual([30]);
+  expect(notes.get().list.map((n) => [n.doc, n.place!.block])).toEqual([['a', 2], ['a', 4]]);
+});
+
+test('una nota abierta que se borró vuelve, pero cerrada', async () => {
+  await put(meta('a'));
+  await jot(note({ open: true }));
+  const { file } = await pack(never, nothing);
+  await deleteNotes(['n']);
+  notes.set({ list: [] });
+  await update('a', () => ({ gone: { n: 90 } }));
+  await back(file);
+  expect(notes.get().list).toMatchObject([{ text: 'algo', open: undefined }]);
+  expect(notes.get().list[0].shown).toBeGreaterThan(90);
+});
+
+test('los ajustes manipulados no rompen la app', () => {
+  const bad = { look: 3, looks: [{ id: 'x', light: {} }, { id: 'y', light: { bg: 'url(x)' } }, null, { id: 'z', name: 'Bueno', light: { bg: '#ffffff', ink: '#111111', accent: '#222222' } }], theme: 'x', onResume: 'nunca', fontSize: 1e9, library: { group: {}, sort: 'title', tips: false }, voices: { es: { id: 3 }, en: null }, autoScroll: false, toString: 'x' };
+  expect(known(bad)).toEqual({ looks: [{ id: 'z', name: 'Bueno', light: { bg: '#ffffff', ink: '#111111', accent: '#222222' } }], fontSize: 34, library: { sort: 'title', tips: false }, voices: {}, autoScroll: false });
+  expect(known(DEFAULTS)).toMatchObject({ uiLang: 'en', look: 'aedo', onResume: 'back', library: DEFAULTS.library });
 });
 
 test('se puede parar', async () => {
