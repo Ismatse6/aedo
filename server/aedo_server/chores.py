@@ -119,10 +119,12 @@ class Chores:
     def drop(self, owner: str, name: str) -> bool:
         """Ya no lo quiere nadie. Si no queda nada más, el modelo suelta la tarjeta sin acabar la pregunta."""
         c = self._close(owner, name)
-        with self.news:
-            alone = c is not None and self.at is not None and self.at.closed and all(x.waits for x in self._pending())
-        if alone:
-            self.mind.cut()
+        with self.news:  # aquí dentro no se puede elegir otro trabajo: solo se corta el que ya no hace falta
+            if c and self.at and self.at.closed:
+                if all(x.waits for x in self._pending()):
+                    self.mind.cut()
+                else:
+                    self.mind.cuts += 1  # detrás va otro: que acabe la frase si está en ella, pero que no empiece nada más
         return c is not None
 
     def _close(self, owner: str, name: str) -> Chore | None:
@@ -151,9 +153,9 @@ class Chores:
     def pause(self, on: bool) -> None:
         """Para o sigue con todos. Al parar, el modelo suelta la tarjeta en el momento."""
         self.mind.manager.store.update(paused=on)
-        if on:
-            self.mind.cut()
         with self.news:
+            if on:
+                self.mind.cut()
             self.news.notify_all()
 
     def left(self, c: Chore) -> float | None:

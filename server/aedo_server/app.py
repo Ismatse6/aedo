@@ -384,9 +384,8 @@ class Api:
         # Quien abre un libro con una voz de otro motor lo necesita ya, pero no lo elige para todos.
         b = await self.body(req) if action == "load" else {}
         more = {"keep": False} if b.get("keep") is False else {}
-        if b.get("spare") is True and await run_in_threadpool(self.mind.crowded, registry.BY_ID[eid]):
-            # Solo es por si acaso: no le quita el sitio a un trabajo. La voz se cargará al empezar a escuchar.
-            return Json((await run_in_threadpool(m.describe, [registry.BY_ID[eid]]))[0])
+        if b.get("spare") is True:
+            more["spare"] = True
         await run_in_threadpool(partial(actions[action], eid, **more))
         return Json((await run_in_threadpool(m.describe, [registry.BY_ID[eid]]))[0])
 
@@ -600,6 +599,7 @@ class Api:
         def collect() -> dict | None:
             if kind in ("cast", "translate"):
                 plan = self.mind.plan(kind, lang)
+                # El último en pedirlo va el primero. Delante solo puede quedar el párrafo que otro espera leer: segundos.
                 return plan and {**plan, "ahead": 0, "paused": self.store.read().paused}
             spec = registry.BY_ID.get(req.query_params.get("engine") or "") or registry.BY_ID.get(self.store.read().engine or "")
             if kind != "voice" or spec not in registry.SPECS:

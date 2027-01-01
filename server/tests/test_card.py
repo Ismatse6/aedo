@@ -4,13 +4,16 @@ import shutil
 import sys
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 from test_server import FakeWorker, linked, server  # noqa: F401
 from test_texts import HERMES, IRIS, LAPTOP, TOWER, book, gather, have
 
-from aedo_server import card, chores, registry, translate
+from aedo_server import card, chores, engines, registry, translate
 from aedo_server.card import Look, Pace, memory_of
+from aedo_server.config import Store
+from aedo_server.engines import EngineError, Manager
 from aedo_server.hardware import Gpu, parse_smi
 from aedo_server.mind import Mind
 
@@ -252,7 +255,10 @@ def test_nobody_wants_it_and_the_card_is_free_at_once(real):
     for name in ("libro", "otro"):
         c.post(f"/api/text/{name}", json={"lang": "en", "blocks": book(30, 6), "whole": True})
     mind = minds[-1]
-    assert until(lambda: mind.working)
+    asked = threading.Event()
+    ready, mind.ready = mind.ready, lambda: ready() or asked.set()
+    assert asked.wait(5)
+    time.sleep(0.1)
     # Mientras espere otro trabajo, sigue cargado.
     first = mind.proc
     c.request("DELETE", "/api/text/libro")
@@ -339,23 +345,111 @@ def test_one_that_waits_does_not_stop_the_others_nor_keeps_the_card(real, monkey
     assert gather(c, "espera")[1]["over"]
 
 
+class SlowWorker(FakeWorker):
+    """Una voz que se carga cuando se le deja."""
+
+    go = threading.Event()
+
+    def __init__(self, spec, *_):
+        super().__init__(spec)
+        self.proc = SimpleNamespace(pid=0, kill=self.go.set)
+
+    def wait_ready(self, _):
+        self.go.wait(5)
+
+
+@pytest.fixture
+def loads(monkeypatch):
+    SlowWorker.go.set()
+    monkeypatch.setattr(engines, "Worker", SlowWorker)
+    monkeypatch.setattr(Manager, "_refresh", lambda *_: None)
+
+
 @unix
-def test_opening_a_book_does_not_take_the_card_from_a_job(real, monkeypatch):
+@pytest.mark.parametrize("how", ["load", "speech"])
+def test_opening_a_book_does_not_take_the_card_from_a_job(real, loads, monkeypatch, how):
     c, store, m, minds = real
     have(m, HOMERO)
     see(monkeypatch, LAPTOP)
     m.worker = None
     store.update(engine=HOMERO.id)
-    loaded = []
-    monkeypatch.setattr(m, "load", lambda e, **_: loaded.append(e))
+
+    def opening():
+        if how == "load":
+            return c.post("/api/engines/qwen/load", json={"spare": True})
+        return c.post("/api/speech", json={"text": "Hola.", "engine": "qwen", "priority": 30})
+
+    # El modelo todavía no ha arrancado, pero ya es suyo el sitio.
+    arrived, release, launch = threading.Event(), threading.Event(), Mind._launch
+    monkeypatch.setattr(Mind, "_launch", lambda *a: arrived.set() or release.wait(5) and launch(*a))
     c.post("/api/text/libro", json={"lang": "en", "blocks": book(50, 5), "whole": True})
-    assert until(lambda: minds[-1].worked)
-    assert c.post("/api/engines/qwen/load", json={"spare": True}).json()["state"] == "installed"
-    assert not loaded and minds[-1].working | (minds[-1].proc is not None)
+    assert arrived.wait(3)
+    t = threading.Thread(target=opening)
+    t.start()
+    time.sleep(0.1)
+    release.set()
+    t.join(5)
+    mind = minds[-1]
+    assert until(lambda: mind.worked) and mind.cuts == 0
+    opening()
+    time.sleep(0.1)
+    assert mind.cuts == 0 and not m.worker
     c.request("DELETE", "/api/text/libro")
-    assert until(lambda: minds[-1].proc is None)
-    c.post("/api/engines/qwen/load", json={"spare": True})
-    assert loaded == ["qwen"] or until(lambda: loaded)
+    assert until(lambda: mind.proc is None)
+    opening()
+    assert until(lambda: m.current() == HOMERO.id)
+
+
+def test_opening_a_book_does_not_cut_who_listens_with_another_voice(linked, loads):  # noqa: F811
+    c, _, m = linked
+    have(m, HOMERO)
+    w = m.worker
+    w.gate.clear()
+    job = m.submit("Hola.", w.spec.id, {"id": "x"}, "es", 0)
+    assert until(lambda: w.calls)
+    c.post("/api/engines/qwen/load", json={"spare": True, "keep": False})
+    time.sleep(0.1)
+    w.gate.set()
+    assert job.done.wait(2) and not job.error and m.worker is w
+    # Entre una frase y la siguiente, tampoco.
+    c.post("/api/engines/qwen/load", json={"spare": True, "keep": False})
+    time.sleep(0.1)
+    assert m.worker is w
+    m.heard = -1e9
+    c.post("/api/engines/qwen/load", json={"spare": True, "keep": False})
+    assert until(lambda: m.current() == HOMERO.id)
+
+
+def test_it_closes_without_waiting_for_a_voice_that_loads(tmp_path, loads):
+    SlowWorker.go.clear()
+    m = Manager(Store(tmp_path))
+    have(m, HOMERO)
+    m.load(HOMERO.id)
+    assert until(lambda: m.starting)
+    start = time.monotonic()
+    m.shutdown()
+    assert time.monotonic() - start < 2 and not m.worker
+    # Y después ya no empieza nada.
+    with pytest.raises(EngineError):
+        m.load(HOMERO.id, background=False)
+    assert not m.worker
+
+
+@unix
+def test_leaving_one_does_not_make_the_next_wait_nor_stops_it(real, monkeypatch):
+    c, _, m, minds = real
+    small(m)
+    slow = m.dir(HERMES) / "bin" / "llama-server"
+    slow.write_text(LLAMA.format(python=sys.executable, slow=30))
+    arrived, release, launch = threading.Event(), threading.Event(), Mind._launch
+    monkeypatch.setattr(Mind, "_launch", lambda *a: arrived.set() or release.wait(5) and launch(*a))
+    c.post("/api/text/libro", json={"lang": "en", "blocks": book(1, 1), "how": "turn"})
+    assert arrived.wait(3)
+    c.post("/api/text/otro", json={"lang": "en", "blocks": book(1, 1), "how": "small"})
+    c.request("DELETE", "/api/text/libro")
+    release.set()
+    start = time.monotonic()
+    assert gather(c, "otro")[1]["over"] and time.monotonic() - start < 4
 
 
 def test_the_voice_is_not_taken_away_in_the_middle_of_a_sentence(linked):  # noqa: F811
@@ -406,5 +500,5 @@ def test_an_engine_counts_as_it_was_installed(linked, monkeypatch):  # noqa: F81
     m.worker = FakeWorker(HOMERO)
     monkeypatch.setattr(registry, "with_torch", lambda _: False)
     see(monkeypatch, Gpu("torre", "cuda", 12288, 3200, vulkan=True), used=3200)
-    assert m.vram(HOMERO) == HOMERO.torch.vram_mb
+    assert m.describe([HOMERO])[0]["vram_mb"] == m.vram(HOMERO) == HOMERO.torch.vram_mb
     assert not c.get("/api/plan/cast").json()["fits"]

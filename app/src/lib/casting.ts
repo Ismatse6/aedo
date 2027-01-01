@@ -62,14 +62,16 @@ export async function analyseIn(id: string, to: string | undefined, again = fals
 /** What to do if its model does not fit in the graphics card. */
 export async function castHow(d: DocMeta, how: How) {
   const key = castKey(d.id, shownIn(d));
-  await change(key, (c) => c && { ...c, how });
   const job = running.get(key);
-  const s = activeServer(settings.get());
-  // What waits for room is still the translation.
+  // What waits for room is still the translation, which has a choice of its own.
   if (job?.turning) {
     turnHow(d.id, job.turning, how);
-    if (d.tongue?.to === job.turning) void patchDoc(d.id, { tongue: { ...d.tongue, how } });
-  } else if (job && s?.kind === 'aedo') await moveText(s, chore(key), { at: job.at, whole: true, rev: ++rev, how }).catch(() => {});
+    if (d.tongue?.to === job.turning) await patchDoc(d.id, { tongue: { ...d.tongue, how } });
+    return;
+  }
+  await change(key, (c) => c && { ...c, how });
+  const s = activeServer(settings.get());
+  if (job && s?.kind === 'aedo') await moveText(s, chore(key), { at: job.at, whole: true, rev: ++rev, how }).catch(() => {});
 }
 
 /** It goes on by itself if it was left halfway. */

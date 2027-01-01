@@ -126,6 +126,7 @@ export function Characters({ d, onClose, speaking }: { d: DocMeta; onClose: () =
   // Before starting, and when it is waiting for the graphics card: what it takes, and what to do if it does not fit.
   const [again, setAgain] = useState(false);
   const [picked, pick] = useState<How>();
+  const [turned, pickTurn] = useState<How>();
   const ask = (!busy && (!people.length || !cast?.done || again)) || !!now?.stuck;
   const plan = useForecast(info?.cast && ask ? 'cast' : null, picked ?? cast?.how);
   const content = useStore(player, (s) => (s.doc?.id === d.id ? s.content : null));
@@ -133,10 +134,10 @@ export function Characters({ d, onClose, speaking }: { d: DocMeta; onClose: () =
   const raw = useMemo(() => (ask && shownIn(d) && content ? content.chapters.reduce((n, x) => n + x.blocks.reduce((m, b) => m + (b.raw ? b.text.length : 0), 0), 0) : 0), [ask, content]);
   // While it waits for the translation, what has to fit is the model that does it.
   const turning = useStore(casting, (x) => !!x[castKey(d.id, shownIn(d))]?.turning);
-  const turn = useForecast(raw ? `translate?lang=${encodeURIComponent(shownIn(d)!)}` : null, (turning ? picked : undefined) ?? d.tongue?.how);
+  const turn = useForecast(raw ? `translate?lang=${encodeURIComponent(shownIn(d)!)}` : null, turned ?? d.tongue?.how);
   const first = turning && turn ? turn : plan;
   const choose = (how: How) => {
-    pick(how);
+    (turning ? pickTurn : pick)(how);
     if (busy) void castHow(d, how);
   };
   const start = (anew?: boolean) => {

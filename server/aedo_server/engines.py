@@ -188,6 +188,7 @@ class Manager:
         self.logs = store.root / "logs"
         self.logs.mkdir(exist_ok=True)
         self.worker: Worker | None = None
+        self.starting: Worker | None = None  # el que se está cargando
         self.lock = threading.RLock()  # protege el estado, nunca se retiene durante un trabajo largo
         self.swap = threading.Lock()  # un solo cambio de motor a la vez
         self.busy: dict[str, dict] = {}  # motor -> {"state", "step", "percent"}
@@ -243,6 +244,8 @@ class Manager:
         out = []
         for s in specs:
             vram, disk = registry.needs(s, g)
+            if self.installed(s):
+                vram, disk = self.vram(s), s.torch.disk_mb if self.uses_torch(s) else s.disk_mb
             with self.lock:
                 busy = self.busy.get(s.id)
                 state = (
@@ -537,8 +540,19 @@ class Manager:
             "warm": warm,
         }
 
-    def load(self, engine: str, *, background: bool = True, quiet: bool = False, keep: bool = True) -> None:
-        """Con `keep`, es desde ahora el motor del servidor. Si no, solo se carga para quien lo ha pedido."""
+    def _taken(self, spec: Spec) -> bool:
+        """Cargar esa voz le quitaría la tarjeta a quien escucha con otra, o a un trabajo."""
+        with self.lock:
+            other = self.current() not in (None, spec.id)
+            if other and (self.speaking or self.queue or self.listened()):
+                return True
+        return bool(self.mind and self.mind.crowded(spec))
+
+    def load(self, engine: str, *, background: bool = True, quiet: bool = False, keep: bool = True, spare: bool = False) -> None:
+        """Con `keep`, es desde ahora el motor del servidor. Si no, solo se carga para quien lo ha pedido.
+
+        Con `spare` es por si acaso: si alguien está usando la tarjeta, no se carga.
+        """
         spec = self._spec(engine)
         if spec not in registry.SPECS:
             return
@@ -557,6 +571,8 @@ class Manager:
             worker = None
             try:
                 with self.swap:
+                    if spare and self._taken(spec):
+                        return
                     with self.lock:
                         old, self.worker = self.worker, None
                     if old:
@@ -564,14 +580,21 @@ class Manager:
                     if self.mind:
                         self.mind.make_room(spec)
                     self._refresh(spec)
-                    worker = Worker(spec, self.python(spec), self.script(spec), self.options(spec), self.logs / f"{spec.id}.log")
+                    options = self.options(spec)
+                    with self.lock:
+                        self._still()
+                        worker = Worker(spec, self.python(spec), self.script(spec), options, self.logs / f"{spec.id}.log")
+                        self.starting = worker
                     worker.wait_ready(420)
                     with self.lock:
+                        self._still()
                         self.worker = worker
                         self.used = time.monotonic()
                         self.recent.clear()
                 if keep:
                     self.store.update(engine=spec.id)
+            except Cancelled:
+                return
             except (EngineError, OSError) as e:
                 if worker:
                     worker.close()
@@ -581,6 +604,7 @@ class Manager:
                     raise EngineError(said(e)) from e
             finally:
                 with self.lock:
+                    self.starting = None
                     self.busy.pop(spec.id, None)
                     self.wake.notify_all()
 
@@ -588,6 +612,10 @@ class Manager:
             threading.Thread(target=work, daemon=True).start()
         else:
             work()
+
+    def _still(self) -> None:
+        if self.stopped:
+            raise EngineError(tr("El servidor se está cerrando.", "The server is closing."))
 
     def free(self, engine: str) -> None:
         """El administrador pide la memoria. A media frase no: se cortaría, y el motor volvería con la siguiente."""
@@ -647,6 +675,9 @@ class Manager:
     def shutdown(self) -> None:
         with self.lock:
             self.stopped = True
+            self.cancel.update(k for k, b in self.busy.items() if b["state"] == "loading")
+            if self.starting:
+                self.starting.proc.kill()  # una voz puede tardar minutos en cargarse
             self.wake.notify_all()
         self.thread.join(5)
         self.unload()
@@ -718,7 +749,7 @@ class Manager:
             spoken = True
             self.awake.refresh(time.monotonic())
             try:
-                worker = self._worker_for(job.key[0])
+                worker = self._worker_for(job)
                 if worker is None:
                     return
                 start = time.monotonic()
@@ -752,9 +783,10 @@ class Manager:
         minutes = self.store.read().idle_minutes
         return minutes > 0 and time.monotonic() - self.used > minutes * 60
 
-    def _worker_for(self, engine: str) -> Worker | None:
+    def _worker_for(self, job: Job) -> Worker | None:
         """El motor pedido, listo para hablar. Lo carga o espera a que termine de cargarse."""
-        for _ in range(2):
+        engine = job.key[0]
+        for _ in range(3):
             with self.lock:
                 while engine in self.busy and not self.stopped:
                     if self.busy[engine]["state"] == "installing":
@@ -764,5 +796,6 @@ class Manager:
                     return None
                 if self.current() == engine:
                     return self.worker
-            self.load(engine, background=False, keep=False)
+            # Mientras tanto alguien ha podido pedir esa misma frase para oírla.
+            self.load(engine, background=False, keep=False, spare=SPARE <= job.priority < BEHIND)
         raise EngineError(self.errors.get(engine) or tr("El motor no está disponible.", "The engine is not available."))

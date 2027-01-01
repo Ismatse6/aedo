@@ -207,6 +207,7 @@ class Mind:
         with self.manager.lend(lambda: self.apart(spec), patience) as free:
             if not free:
                 raise Busy
+            self._check()
             self._drop()
             self._launch(self._command(program, home, spec, port), spec, key)
             try:
@@ -218,7 +219,7 @@ class Mind:
             base_url=f"http://127.0.0.1:{port}", headers={"Authorization": f"Bearer {key}"}, timeout=600, trust_env=False
         )
         end = time.monotonic() + 300
-        while time.monotonic() < end and self.proc.poll() is None:
+        while time.monotonic() < end and self.proc.poll() is None and self.cuts == self.since:
             with contextlib.suppress(httpx.HTTPError):
                 if self.http.get("/health", timeout=2).status_code == 200:
                     return self.ready()
@@ -273,6 +274,7 @@ class Mind:
             proc.kill()
             proc.wait()
             self._seen = None
+            self.cuts += 1  # también para quien haya empezado a usarlo justo mientras se cerraba
 
     def rest(self) -> None:
         """No queda nada que hacer."""
