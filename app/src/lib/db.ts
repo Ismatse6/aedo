@@ -148,6 +148,14 @@ export async function restoreCasts(list: Cast[]) {
 }
 
 export const allDocs = async () => (await open()).getAll('docs');
+/** All that there is of a document, at one and the same moment: it may be changing. */
+export async function whole(id: string) {
+  const tx = (await open()).transaction(['docs', 'content', 'files', 'covers', 'texts', 'casts']);
+  const [meta, content, file, cover, texts, casts] = await Promise.all([
+    tx.objectStore('docs').get(id), tx.objectStore('content').get(id), tx.objectStore('files').get(id), tx.objectStore('covers').get(id), tx.objectStore('texts').index('doc').getAll(id), tx.objectStore('casts').index('doc').getAll(id),
+  ]);
+  return { meta, content, file, cover, texts, casts };
+}
 export const getContent = async (id: string) => (await open()).get('content', id);
 export const getFile = async (id: string) => (await open()).get('files', id);
 export const getCover = async (id: string) => (await open()).get('covers', id);

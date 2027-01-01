@@ -68,8 +68,15 @@ export async function takeFile(path: string): Promise<Blob> {
   return blob;
 }
 
-/** Saves a file to Downloads. It travels in pieces because the bridge only carries text. */
-export async function saveFile(blob: Blob, name: string, done?: (share: number) => void): Promise<void> {
+let saving: Promise<unknown> = Promise.resolve();
+/** Saves a file to Downloads, one at a time: on the other side they are all written in the same place. */
+export function saveFile(blob: Blob, name: string, done?: (share: number) => void): Promise<void> {
+  const job = saving.then(() => write(blob, name, done));
+  saving = job.catch(() => {});
+  return job;
+}
+/** It travels in pieces because the bridge only carries text. */
+async function write(blob: Blob, name: string, done?: (share: number) => void): Promise<void> {
   const step = 3 * 256 * 1024;
   try {
     for (let i = 0; i < blob.size; i += step) {

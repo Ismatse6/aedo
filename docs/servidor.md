@@ -304,7 +304,7 @@ Tus libros, tus notas y por dónde vas están en tu dispositivo. Si lo pierdes o
 
 La copia lleva los libros con su portada y el PDF original, las notas, los marcapáginas, las traducciones, los personajes y los ajustes. No lleva el audio descargado ni la conexión con tu servidor: en un dispositivo nuevo, [enlázalo](#enlaza-el-móvil) otra vez.
 
-Recuperarla no borra nada. De los libros que ya tienes solo se añade lo que les falte, y se sigue por el punto más reciente. Las notas que habías borrado después de hacer la copia vuelven.
+Recuperarla no borra nada. De los libros que ya tienes solo se añade lo que les falte, y se sigue por el punto más reciente. Las notas que habías borrado después de hacer la copia vuelven. Las que los demás podían leer también, pero cerradas: si quieres, ábrelas otra vez.
 
 **El archivo no va cifrado.** Quien lo abra puede leer tus notas y tus libros, también los privados.
 

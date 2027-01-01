@@ -114,6 +114,8 @@ const latest = (...all: (Times | undefined)[]) => {
   return out;
 };
 const goneOf = (docs: DocMeta[]) => latest(...docs.map((d) => d.gone));
+/** What was deleted of a book, also if it was noted down in another copy of it. */
+export const goneHere = (id: string): Times => goneOf([...copies().values()].find((l) => l.some((d) => d.id === id)) ?? [find(id)].filter((d) => !!d));
 /** Where the person is, in any of them. */
 const ahead = (docs: DocMeta[]) => docs.reduce<DocMeta | undefined>((a, d) => (d.stop && (!a || later({ ...d.stop, progress: d.progress }, { ...a.stop!, progress: a.progress })) ? d : a), undefined);
 const notesIn = (docs: DocMeta[], list = notes.get().list) => list.filter((n) => docs.some((d) => d.id === n.doc));

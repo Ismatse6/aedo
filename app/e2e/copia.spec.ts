@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
+import { tap } from './fake';
 
 const errors: string[] = [];
 test.beforeEach(({ page }) => {
@@ -33,7 +34,7 @@ test('la biblioteca se guarda en un archivo y vuelve en otro dispositivo', async
   await page.goto('./#/settings/storage');
   await expect(page.getByRole('button', { name: 'Guardar una copia' })).toBeDisabled();
   await add(page, 'La Odisea', story('Ulises'));
-  await page.locator('.s').nth(11).click();
+  await tap(page, 11);
   await page.getByRole('button', { name: 'Pausar' }).click().catch(() => {});
   await page.getByRole('button', { name: 'Poner una nota en esta frase' }).click();
   await page.getByPlaceholder('Lo que quieras recordar').fill('Para el club');
@@ -45,7 +46,8 @@ test('la biblioteca se guarda en un archivo y vuelve en otro dispositivo', async
   await expect(page.getByText('Copia guardada en tus descargas')).toBeVisible();
   const copy = { name: 'Aedo.zip', buffer: await readFile(await file.path()) };
 
-  const other = await (await browser.newContext(info.project.use as object)).newPage();
+  const context = await browser.newContext(info.project.use as object);
+  const other = await context.newPage();
   other.on('pageerror', (e) => errors.push(String(e)));
   await start(other);
   await bring(other, copy);
@@ -66,6 +68,7 @@ test('la biblioteca se guarda en un archivo y vuelve en otro dispositivo', async
   await expect(other.locator('.s.on')).toContainText('día 12 ');
   await other.locator('.pin').first().click();
   await expect(other.getByPlaceholder('Lo que quieras recordar')).toHaveValue('Para el club');
+  await context.close();
 });
 
 test('un archivo que no es una copia se dice, y no cambia nada', async ({ page }) => {
@@ -78,11 +81,11 @@ test('un archivo que no es una copia se dice, y no cambia nada', async ({ page }
 test('con el libro abierto va al punto de la copia, y deja volver', async ({ page }) => {
   await start(page);
   await add(page, 'La Odisea', story('Ulises'));
-  const tap = async (n: number) => {
-    await page.locator('.s').nth(n).click();
+  const go = async (n: number) => {
+    await tap(page, n);
     await page.getByRole('button', { name: 'Pausar' }).click().catch(() => {});
   };
-  await tap(20);
+  await go(20);
   await page.goto('./#/settings/storage');
   const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Guardar una copia' }).click()]);
   const copy = { name: 'Aedo.zip', buffer: await readFile(await file.path()) };

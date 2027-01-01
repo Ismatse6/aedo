@@ -304,7 +304,7 @@ Your books, your notes and where you are live on your device. If you lose it or 
 
 The copy has the books with their cover and the original PDF, the notes, the bookmarks, the translations, the characters and the settings. It leaves out downloaded audio and the link to your server: on a new device, [link it](#link-your-phone) again.
 
-Restoring it deletes nothing. Books you already have only get what they lack, and you go on from the latest place. Notes that you had deleted after making the copy come back.
+Restoring it deletes nothing. Books you already have only get what they lack, and you go on from the latest place. Notes that you had deleted after making the copy come back. So do the ones others could read, but closed: open them again if you want to.
 
 **The file is not encrypted.** Whoever opens it can read your notes and your books, private ones included.
 

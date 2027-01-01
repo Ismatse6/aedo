@@ -62,6 +62,8 @@ interface CallOptions {
   body?: unknown;
   method?: string;
   signal?: AbortSignal;
+  /** What is asked for is long: the signal also stops it once it has begun to arrive. */
+  long?: boolean;
   timeout?: number;
 }
 
@@ -174,7 +176,7 @@ async function send(s: { url: string; token?: string; kind?: ServerConfig['kind'
     throw new ServerError('unreachable', (e as Error).message);
   } finally {
     clearTimeout(id);
-    o.signal?.removeEventListener('abort', stop);
+    if (!o.long) o.signal?.removeEventListener('abort', stop);
   }
 }
 
@@ -253,7 +255,7 @@ export const putBook = async (s: ServerConfig, o: { card: object; chapters: Chap
   (await (await call(s, '/api/library', { body: o, timeout: LONG })).json()) as { id: string; missing: string[]; left?: number | null };
 export const putBookPart = (s: ServerConfig, id: string, part: string, raw: Blob) => call(s, bookUrl(id, part), { method: 'POST', raw, timeout: LONG });
 export const getBookText = async (s: ServerConfig, id: string) => ((await (await call(s, bookUrl(id, 'text'), { timeout: 60000 })).json()) as { chapters: Chapter[] }).chapters;
-export const getBookPart = async (s: ServerConfig, id: string, part: 'cover' | 'original', signal?: AbortSignal) => (await call(s, bookUrl(id, part), { signal, timeout: 60000 })).blob();
+export const getBookPart = async (s: ServerConfig, id: string, part: 'cover' | 'original', signal?: AbortSignal) => (await call(s, bookUrl(id, part), { signal, long: !!signal, timeout: 60000 })).blob();
 /** For everyone, or only for me. It gets another name. */
 export const turnBook = async (s: ServerConfig, id: string, mine: boolean) => ((await (await call(s, bookUrl(id), { body: { private: mine } })).json()) as { id: string }).id;
 /** To its administrator, those that only their owner sees: not what they are, but what they take. */

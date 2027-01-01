@@ -18,7 +18,11 @@ export function Backup() {
     if (!quota && !(e instanceof BackupError)) console.error(e);
     toast(t(quota ? 'backupFull' : e instanceof BackupError ? (e.problem === 'new' ? 'backupNew' : 'backupBad') : 'backupFailed'), 'error');
   };
-  const keep = () => void copy('save', (signal, step) => save(signal, step, t('backupSaved'))).then((without) => void (without && without.length && toast(t('backupWithout', { n: without.length }), 'error')), oops);
+  const keep = () => void copy('save', (signal, step) => save(signal, step, t('backupSaved'))).then((r) => {
+    if (!r) return;
+    if (r.without.length) toast(t('backupWithout', { n: r.without.length }), 'error');
+    if (r.left.length) toast(t('backupLeft', { n: r.left.length }), 'error');
+  }, oops);
   const bring = (b: Opened, all: boolean) => {
     setFound(null);
     void copy('restore', (signal, step) => restore(b, all, signal, (n, of) => step(of ? n / of : 1))).then((r) => {

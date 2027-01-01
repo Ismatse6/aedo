@@ -1,4 +1,5 @@
-import { addDoc, addWaiting, allCasts, allDocs, allNotes, allTexts, getContent, getCover, getFile, putCover, putFile, putNotes, restoreCasts, restoreTexts, type Translated } from './db';
+import { GENRES } from './books';
+import { addDoc, addWaiting, allCasts, allDocs, allNotes, allTexts, getContent, getCover, getFile, putCover, putFile, putNotes, restoreCasts, restoreTexts, whole, type Translated } from './db';
 import { castKey } from './cast';
 import { enrich, update } from './enrich';
 import { keepSafe, library, newId } from './library';
@@ -11,10 +12,10 @@ import { clean, DEFAULTS, settings, type Settings } from './settings';
 import { borrow, isPrivate } from './shared';
 import { after } from './sign';
 import { Store } from './store';
-import { blend, flat, later, placeIn, prepare, printOf } from './sync';
+import { blend, flat, goneHere, later, placeIn, prepare, printOf } from './sync';
 import { readTheme } from './themes';
 import { contentOf } from './tongue';
-import type { Block, Cast, Chapter, DocMeta, Mark, Note, PdfLine, Place, VoiceRef } from './types';
+import type { Block, Cast, Chapter, DocMeta, Mark, Note, PdfLine, Place, Stretch, VoiceRef } from './types';
 import { ZipReader, ZipWriter } from './zip';
 
 /**
@@ -48,33 +49,47 @@ const stopped = (signal: AbortSignal) => {
   if (signal.aborted) throw new DOMException('aborted', 'AbortError');
 };
 
-/** `without`: the books whose printed pages are only on a server that does not answer. */
-export async function pack(signal: AbortSignal, step: Step): Promise<{ file: Blob; without: string[] }> {
+export interface Packed {
+  file: Blob;
+  /** The books whose printed pages are only on a server that does not answer. */
+  without: string[];
+  /** Those of which there is nothing to keep: as a rule, still to be read, and with their file no longer where it was. */
+  left: string[];
+}
+export async function pack(signal: AbortSignal, step: Step): Promise<Packed> {
+  // Where one is right now is noted down a moment later.
+  flush();
   await prepare(signal);
   stopped(signal);
   const zip = new ZipWriter();
   const docs: Kept[] = [];
-  const without: string[] = [];
-  const all = await allDocs();
-  for (const [i, d] of all.entries()) {
+  const [without, left]: string[][] = [[], []];
+  const all = (await allDocs()).map((d) => d.id);
+  for (const [i, id] of all.entries()) {
     stopped(signal);
     step(i, all.length);
-    const [content, file, cover, texts, casts] = await Promise.all([getContent(d.id), getFile(d.id), getCover(d.id), allTexts(d.id), allCasts(d.id)]);
+    // As it is now: it may have been read, or deleted, since this began.
+    const { meta: d, content, file, cover, texts, casts } = await whole(id);
+    if (!d) continue;
     let original = file && { data: new Uint8Array(file.data), mime: file.mime };
-    if (d.waiting?.path) {
+    if (!content && d.waiting?.path) {
       // It has not been read yet, and it is only in the files of the phone.
-      const b = await fetch(fileUrl(d.waiting.path)).then((r) => (r.ok ? r.blob() : undefined), () => undefined);
+      const b = await fetch(fileUrl(d.waiting.path), { signal }).then((r) => (r.ok ? r.blob() : undefined)).catch(() => undefined);
+      stopped(signal);
       if (b) original = { data: new Uint8Array(await b.arrayBuffer()), mime: d.kind === 'pdf' ? 'application/pdf' : 'application/epub+zip' };
     }
-    if (!content && !(d.waiting && original)) continue;
-    if (!original && d.hasOriginal && !d.waiting) {
+    if (!content && !(d.waiting && original)) {
+      left.push(d.title);
+      continue;
+    }
+    if (!original && d.hasOriginal && content) {
       const b = d.shared && (await borrow(d, signal).catch(() => undefined));
       stopped(signal);
       if (b) original = { data: new Uint8Array(await b.arrayBuffer()), mime: 'application/pdf' };
       else without.push(d.title);
     }
-    const { saved: _, share: _s, shareMine: _m, told: _t, came: _c, ...meta } = d;
-    docs.push({ ...meta, ...(d.waiting && { waiting: {} }), ...(isPrivate(d) && { private: true }) });
+    const { saved: _, share: _s, shareMine: _m, told: _t, came: _c, waiting: _w, ...meta } = d;
+    docs.push({ ...meta, ...(!content && { waiting: {} }), ...(isPrivate(d) && { private: true }) });
     if (content) await zip.add(`books/${d.id}.json`, json(content.chapters), true);
     if (cover) await zip.add(`covers/${d.id}.${/^image\/(\w+)$/.exec(cover.mime)?.[1] ?? 'jpeg'}`, new Uint8Array(cover.data));
     if (original) await zip.add(`originals/${d.id}.${original.mime.includes('pdf') ? 'pdf' : 'epub'}`, original.data);
@@ -87,18 +102,18 @@ export async function pack(signal: AbortSignal, step: Step): Promise<{ file: Blo
   await zip.add('aedo.json', json(index), true);
   stopped(signal);
   step(all.length, all.length);
-  return { file: zip.end(), without };
+  return { file: zip.end(), without, left };
 }
 
 /** The last stretch is saving it, which on a phone also takes a while. */
 export async function save(signal: AbortSignal, step: (share: number) => void, done: string) {
-  const { file, without } = await pack(signal, (n, of) => step(of ? (n / of) * 0.9 : 0.9));
+  const { file, ...missing } = await pack(signal, (n, of) => step(of ? (n / of) * 0.9 : 0.9));
   const day = new Intl.DateTimeFormat('sv-SE').format(new Date());
   await deliver(file, `Aedo ${day}`, 'zip', done, (f) => {
     stopped(signal);
     step(0.9 + f * 0.1);
   });
-  return without;
+  return missing;
 }
 
 // Bringing it back
@@ -119,6 +134,12 @@ export interface Opened {
 
 const text = (v: unknown, most = 2000): v is string => typeof v === 'string' && v.length <= most;
 const count = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+/** What says which one, or how many. */
+const nth = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
+/** How far into a paragraph. */
+const share = (v: unknown): v is number => count(v) && v <= 1;
+/** A moment that a date can be made of. */
+const when = (v: unknown): v is number => count(v) && v <= 8.64e15;
 const KINDS = ['pdf', 'epub', 'docx', 'odt', 'pptx', 'rtf', 'markdown', 'text', 'web', 'html', 'photo'];
 const TYPES = ['h1', 'h2', 'h3', 'p', 'quote', 'li', 'code'];
 type Raw = Record<string, unknown>;
@@ -129,10 +150,10 @@ const pairs = <T>(o: unknown, good: (x: unknown, k: string) => T | undefined): R
   Object.fromEntries(Object.entries(thing(o) ? o : {}).flatMap(([k, v]) => { const x = good(v, k); return x === undefined ? [] : [[k, x] as const]; }));
 
 const place = (p: unknown): Place | undefined =>
-  thing(p) && count(p.chapter) && count(p.block) && count(p.from) ? { chapter: p.chapter, block: p.block, from: p.from, ...(text(p.lang, 20) && count(p.part) && { lang: p.lang, part: p.part }) } : undefined;
+  thing(p) && nth(p.chapter) && nth(p.block) && nth(p.from) ? { chapter: p.chapter, block: p.block, from: p.from, ...(text(p.lang, 20) && share(p.part) && { lang: p.lang, part: p.part }) } : undefined;
 function dated(p: unknown): (Place & { at: number }) | undefined {
   const x = place(p);
-  return x && count((p as Raw).at) ? { ...x, at: (p as Raw).at as number } : undefined;
+  return x && when((p as Raw).at) ? { ...x, at: (p as Raw).at as number } : undefined;
 }
 function mark(m: unknown): Mark | undefined {
   const x = dated(m);
@@ -144,16 +165,20 @@ const voice = (v: unknown): VoiceRef | undefined =>
 /** What else is known of a document, and of what kind it has to be. */
 const MORE = {
   string: ['author', 'print', 'publisher', 'isbn', 'work', 'file'],
-  number: ['openedAt', 'finishedAt', 'year', 'pages', 'looked', 'page', 'within'],
+  number: ['pages', 'page', 'within'],
+  date: ['openedAt', 'finishedAt', 'looked'],
+  year: ['year'],
   boolean: ['hasOriginal', 'named', 'favorite'],
 } as const satisfies Record<string, (keyof DocMeta)[]>;
 
+const IS: Record<keyof typeof MORE, (v: unknown) => boolean> = { string: (v) => text(v), number: count, date: when, year: (v) => Number.isSafeInteger(v) && Math.abs(v as number) < 10000, boolean: (v) => typeof v === 'boolean' };
+
 /** A file may come from anywhere: only what the app knows is taken, and only if it is what it should be. */
 function card(d: Kept): DocMeta | null {
-  if (!d || !text(d.id, 80) || !text(d.title) || !KINDS.includes(d.kind) || !text(d.lang, 20) || !count(d.addedAt) || !count(d.chars) || !count(d.progress)) return null;
-  if (!Array.isArray(d.chapterOffsets) || !d.chapterOffsets.every(count) || !count(d.position?.chapter) || !count(d.position?.segment)) return null;
-  const simple = Object.entries(MORE).flatMap(([type, keys]) => keys.filter((k) => typeof d[k] === type && (type !== 'number' || count(d[k])) && (type !== 'string' || text(d[k]))).map((k) => [k, d[k]] as const));
-  const lists = (['genres', 'tags', 'own'] as const).flatMap((k) => (Array.isArray(d[k]) ? [[k, d[k].filter((x) => text(x, 200))] as const] : []));
+  if (!d || !text(d.id, 80) || !text(d.title) || !KINDS.includes(d.kind) || !text(d.lang, 20) || !when(d.addedAt) || !count(d.chars) || !count(d.progress)) return null;
+  if (!Array.isArray(d.chapterOffsets) || !d.chapterOffsets.every(nth) || !nth(d.position?.chapter) || !nth(d.position?.segment)) return null;
+  const simple = Object.entries(MORE).flatMap(([type, keys]) => keys.filter((k) => IS[type as keyof typeof MORE](d[k])).map((k) => [k, d[k]] as const));
+  const lists = (['genres', 'tags', 'own'] as const).flatMap((k) => (Array.isArray(d[k]) ? [[k, d[k].filter((x) => text(x, 200) && (k !== 'genres' || (GENRES as readonly string[]).includes(x)))] as const] : []));
   const { tongue, shared } = d;
   // Only if this device uses that server too.
   const there = thing(shared) && text(shared.id, 80) && settings.get().servers.some((s) => s.id === shared.server);
@@ -188,7 +213,7 @@ function chaptersOf(c: unknown): Chapter[] | undefined {
 }
 /** Its places, as long as they are in that text. */
 function inside(d: DocMeta, chapters: Chapter[]): DocMeta {
-  const is = (p?: Place) => !!p && p.block < (chapters[p.chapter]?.blocks.length ?? 0);
+  const is = (p?: Place) => !!p && p.block < (chapters[p.chapter]?.blocks.length ?? 0) && (!!p.lang || p.from <= chapters[p.chapter].blocks[p.block].text.length);
   let n = 0;
   const offsets = chapters.map((c) => { const at = n; for (const b of c.blocks) n += b.text.length; return at; });
   return {
@@ -197,16 +222,18 @@ function inside(d: DocMeta, chapters: Chapter[]): DocMeta {
     marks: d.marks?.filter(is), last: is(d.last) ? d.last : undefined, spot: is(d.spot) ? d.spot : undefined, stop: is(d.stop) ? d.stop : undefined,
   };
 }
+/** Whether there is such a stretch in a text with these chapters. */
+const fits = (p: Stretch, parts: number[]) => p.last < (parts[p.chapter] ?? 0);
 function note(n: unknown): Note | undefined {
-  if (!thing(n) || !text(n.id, 80) || !text(n.doc, 80) || !text(n.text, 100000) || !n.text || !count(n.at)) return;
+  if (!thing(n) || !text(n.id, 80) || !text(n.doc, 80) || !text(n.text, 100000) || !n.text || !when(n.at)) return;
   const p = place(n.place);
   const at = n.place as Raw;
-  const stretch = p && count(at.last) && count(at.to) && at.last >= p.block ? { ...p, last: at.last, to: at.to, ...(count(at.partTo) && { partTo: at.partTo }) } : undefined;
+  const stretch = p && nth(at.last) && nth(at.to) && at.last >= p.block ? { ...p, last: at.last, to: at.to, ...(share(at.partTo) && { partTo: at.partTo }) } : undefined;
   // One that was on some words is not about the whole book.
   if (n.place !== undefined && !stretch) return;
   return {
     id: n.id, doc: n.doc, text: n.text, at: n.at, ...(stretch && { place: stretch }), ...(text(n.quote, 100000) && { quote: n.quote }), ...(n.open === true && { open: true }),
-    ...Object.fromEntries((['edited', 'shown'] as const).filter((k) => count(n[k])).map((k) => [k, n[k]])),
+    ...Object.fromEntries((['edited', 'shown'] as const).filter((k) => when(n[k])).map((k) => [k, n[k]])),
   };
 }
 
@@ -255,7 +282,7 @@ export async function open(file: Blob): Promise<Opened> {
   }
   if (!thing(index) || index.app !== APP || !Array.isArray(index.docs)) throw new BackupError('bad');
   if (index.format > FORMAT) throw new BackupError('new');
-  return { at: count(index.at) ? index.at : 0, docs: some(index.docs, (d) => thing(d) && card(d as unknown as Kept)), notes: some(index.notes, note), settings: known(index.settings), zip };
+  return { at: when(index.at) ? index.at : 0, docs: some(index.docs, (d) => thing(d) && card(d as unknown as Kept)), notes: some(index.notes, note), settings: known(index.settings), zip };
 }
 
 export interface Brought {
@@ -284,7 +311,8 @@ export async function restore(b: Opened, withSettings: boolean, signal: AbortSig
       step(i, b.docs.length);
       try {
         const chapters = raw.waiting ? undefined : chaptersOf(parse<unknown>(await part('books', raw.id)));
-        const d = chapters ? inside(raw, chapters) : raw;
+        // Of one that is still to be read, nobody knows yet what there is in it.
+        const d = chapters ? inside(raw, chapters) : { ...raw, position: { chapter: 0, segment: 0 }, progress: 0, marks: undefined, last: undefined, spot: undefined, stop: undefined };
         const original = await part('originals', d.id);
         stopped(signal);
         if (d.waiting ? !original : !chapters) {
@@ -326,7 +354,12 @@ export async function restore(b: Opened, withSettings: boolean, signal: AbortSig
         // What was said of another version of the text has no place in this one.
         if (!old || old.waiting || (same && String(parts) === String(old.parts))) await extras(id, parse<Translated[]>(await part('translations', d.id)), parse<Cast[]>(await part('characters', d.id)));
         const c = old && !same ? await getContent(id) : undefined;
-        const put = (n: Note) => (same ? { ...n, place: n.place && move(n.place) } : c ? settle(n, c) : chapters && n.place && !(n.place.last < (parts[n.place.chapter] ?? 0)) ? { ...n, place: undefined } : n);
+        const put = (x: Note) => {
+          const n = x.place && !fits(x.place, parts) ? { ...x, place: undefined } : x;
+          if (same) return { ...n, place: n.place && move(n.place) };
+          const there = c ? settle(n, c) : n;
+          return c && there.place && !fits(there.place, c.chapters.map((y) => y.blocks.length)) ? { ...there, place: undefined } : there;
+        };
         out.notes += await jot(id, b.notes.filter((n) => n.doc === d.id).map(put));
       } catch (e) {
         if (['QuotaExceededError', 'AbortError'].includes((e as Error).name)) throw e;
@@ -346,12 +379,15 @@ export async function restore(b: Opened, withSettings: boolean, signal: AbortSig
   return out;
 }
 
+/** Nobody else had to know that the person has it. */
+const secret = (d: DocMeta) => !!d.hidden || !!d.shared?.private;
+
 /** A book that was still to be read here takes its text from the copy, and not what the person had already said of it. */
 function mine(old: DocMeta, d: DocMeta): Partial<DocMeta> {
   const own = [...new Set([...(d.own ?? []), ...(old.own ?? [])])];
   return {
-    ...Object.fromEntries((old.own ?? []).filter((k) => ['title', 'author', 'year', 'publisher', 'genres'].includes(k)).map((k) => [k, old[k as 'title']])),
-    ...(own.length && { own }), ...(old.tags && { tags: [...new Set([...old.tags, ...(d.tags ?? [])])] }), addedAt: old.addedAt, favorite: old.favorite || d.favorite, hidden: old.hidden || d.hidden,
+    ...Object.fromEntries((old.own ?? []).filter((k) => ['title', 'author', 'year', 'publisher', 'genres', 'form'].includes(k)).map((k) => [k, old[k as 'title']])),
+    ...(own.length && { own }), ...(old.tags && { tags: [...new Set([...old.tags, ...(d.tags ?? [])])] }), addedAt: old.addedAt, favorite: old.favorite || d.favorite, hidden: old.hidden || (old.shared ? secret(d) : d.hidden) || undefined,
     share: old.share, shareMine: old.shareMine, shared: old.shared ?? d.shared,
   };
 }
@@ -365,10 +401,11 @@ async function join(id: string, d: DocMeta, move?: <P extends Place>(p: P) => P 
   const key = (m: Mark) => `${m.chapter}:${m.block}:${m.from}:${m.lang ?? ''}`;
   if (player.get().doc?.id === id) flush();
   let go: (() => void) | undefined;
+  const gone = goneHere(id);
   await update(id, (x) => {
     const has = new Set(x.marks?.map(key));
     const ids = new Set(x.marks?.map((m) => m.id));
-    const more = move ? (d.marks ?? []).flatMap((m) => move(m) ?? []).filter((m) => !has.has(key(m))).map((m) => (x.gone?.[m.id] || ids.has(m.id) ? { ...m, id: newId() } : m)) : [];
+    const more = move ? (d.marks ?? []).flatMap((m) => move(m) ?? []).filter((m) => !has.has(key(m))).map((m) => (gone[m.id] || ids.has(m.id) ? { ...m, id: newId() } : m)) : [];
     const now = player.get();
     const open = now.doc?.id === id;
     const c = (open ? now.content : null) ?? read;
@@ -380,6 +417,8 @@ async function join(id: string, d: DocMeta, move?: <P extends Place>(p: P) => P 
       ...(more.length && { marks: [...(x.marks ?? []), ...more] }),
       ...(d.tags?.length && { tags: [...new Set([...(x.tags ?? []), ...d.tags])] }),
       ...(d.favorite && { favorite: true }),
+      // What is private in one of the two places is private.
+      ...(secret(d) && !x.shared?.private && { hidden: true }),
       ...(seat && !(open && now.playing) && { ...seat, stop, within: undefined, last: d.last && move?.(d.last), progress: d.progress, finishedAt: d.finishedAt, openedAt: Math.max(x.openedAt ?? 0, d.openedAt ?? 0) || undefined }),
     };
   });
@@ -389,7 +428,7 @@ async function join(id: string, d: DocMeta, move?: <P extends Place>(p: P) => P 
 async function extras(id: string, texts: Translated[] | undefined, casts: Cast[] | undefined) {
   if (Array.isArray(texts)) {
     const here = new Map((await allTexts(id)).map((x) => [`${x.to}:${x.chapter}`, x]));
-    const good = texts.filter((x) => text(x?.to, 20) && thing(x) && count(x.chapter) && x.blocks && typeof x.blocks === 'object' && Object.values(x.blocks).every((v) => typeof v === 'string'));
+    const good = texts.filter((x) => text(x?.to, 20) && thing(x) && nth(x.chapter) && x.blocks && typeof x.blocks === 'object' && Object.values(x.blocks).every((v) => typeof v === 'string'));
     await restoreTexts(good.map((x) => ({ key: `${id}:${x.to}:${x.chapter}`, doc: id, to: x.to, chapter: x.chapter, blocks: { ...x.blocks, ...here.get(`${x.to}:${x.chapter}`)?.blocks } })));
   }
   if (Array.isArray(casts)) {
@@ -400,11 +439,11 @@ async function extras(id: string, texts: Translated[] | undefined, casts: Cast[]
 }
 
 function castOf(c: unknown, doc: string): Cast | undefined {
-  if (!thing(c) || !text(c.key, 200) || !text(c.doc, 80) || !c.key.startsWith(c.doc) || !count(c.at)) return;
-  const people = some(c.people, (p) => thing(p) && count(p.id) && text(p.name, 200) && { id: p.id, name: p.name, others: some(p.others, (o) => text(o, 200) && o), gender: p.gender === 'f' ? ('f' as const) : ('m' as const), age: count(p.age) ? Math.min(3, Math.floor(p.age)) : 2, about: text(p.about) ? p.about : '' });
+  if (!thing(c) || !text(c.key, 200) || !text(c.doc, 80) || !c.key.startsWith(c.doc) || !when(c.at)) return;
+  const people = some(c.people, (p) => thing(p) && nth(p.id) && text(p.name, 200) && { id: p.id, name: p.name, others: some(p.others, (o) => text(o, 200) && o), gender: p.gender === 'f' ? ('f' as const) : ('m' as const), age: count(p.age) ? Math.min(3, Math.floor(p.age)) : 2, about: text(p.about) ? p.about : '' });
   const speech = (x: unknown): x is [number, number] => Array.isArray(x) && x.length === 2 && x.every((n) => typeof n === 'number' && Number.isFinite(n));
   return {
-    key: castKey(doc, c.key.slice(c.doc.length + 1)), doc, at: c.at, people, narrator: count(c.narrator) ? c.narrator : null,
+    key: castKey(doc, c.key.slice(c.doc.length + 1)), doc, at: c.at, people, narrator: nth(c.narrator) ? c.narrator : null,
     who: pairs(c.who, (b) => pairs(b, (l) => some(l, (x) => speech(x) && x))), fixed: pairs(c.fixed, (n) => (typeof n === 'number' && Number.isFinite(n) ? n : undefined)),
     voices: pairs(c.voices, (e) => pairs(e, (v) => (thing(v) && text(v.id, 300) ? { id: v.id, ...(v.own === true && { own: true }) } : undefined))),
     on: c.on === true, ...Object.fromEntries((['later', 'done', 'paused', 'renew'] as const).filter((k) => c[k] === true).map((k) => [k, true])), ...(text(c.how, 20) && { how: c.how as Cast['how'] }),
@@ -413,18 +452,23 @@ function castOf(c: unknown, doc: string): Cast | undefined {
 
 /** The notes that are not here, or are here as they were before. */
 async function jot(id: string, list: Note[]): Promise<number> {
-  const all = await allNotes();
-  const gone = library.get().docs.find((d) => d.id === id)?.gone;
-  const elsewhere = new Set(all.filter((n) => n.doc !== id).map((n) => n.id));
-  // Deleted here after the copy was made: whoever brings it back wants it, also on their other devices.
-  // Not the others, if it was open: that is chosen again.
-  const back = list.filter((n) => !elsewhere.has(n.id)).map((n) => (gone?.[n.id] ? { ...n, edited: after(gone[n.id]), open: undefined, shown: after(gone[n.id]) } : n));
-  const { put } = blend(id, all.filter((n) => n.doc === id), { notes: back }, {}, false);
+  if (!list.length) return 0;
+  const gone = goneHere(id);
+  const asked = new Set(list.map((n) => n.id));
+  const here = new Map(notes.get().list.filter((n) => asked.has(n.id)).map((n) => [n.id, n]));
+  const back = list.filter((n) => (here.get(n.id)?.doc ?? id) === id).map((n) => {
+    const old = here.get(n.id);
+    // A copy never lets the others read anything: whoever wants them to, chooses it again.
+    if (old) return n.open && !old.open ? { ...n, open: undefined, shown: old.shown } : n;
+    // Deleted here after the copy was made: whoever brings it back wants it, also on their other devices.
+    return gone[n.id] ? { ...n, edited: after(gone[n.id]), open: undefined, shown: after(gone[n.id]) } : n.open ? { ...n, open: undefined, shown: 0 } : n;
+  });
+  const { put } = blend(id, [...here.values()].filter((n) => n.doc === id), { notes: back }, {}, false);
   if (!put.length) return 0;
   await putNotes(put);
   const ids = new Set(put.map((n) => n.id));
   notes.set((s) => ({ list: [...s.list.filter((n) => !ids.has(n.id)), ...put] }));
-  if (gone && put.some((n) => gone[n.id])) await update(id, (d) => ({ gone: Object.fromEntries(Object.entries(d.gone ?? {}).filter(([k]) => !ids.has(k))) }));
+  if (put.some((n) => gone[n.id])) await update(id, (d) => ({ gone: Object.fromEntries(Object.entries(d.gone ?? {}).filter(([k]) => !ids.has(k))) }));
   return put.length;
 }
 

@@ -1,6 +1,8 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, expect, test, vi } from 'vitest';
+import { genreName } from '../src/lib/i18n';
 import { known, open, pack, restore } from '../src/lib/backup';
+import { openDB } from 'idb';
 import { addDoc, allDocs, allNotes, allTexts, deleteDoc, deleteNotes, getContent, getCover, getFile, putNotes, putTexts } from '../src/lib/db';
 import { update } from '../src/lib/enrich';
 import { library } from '../src/lib/library';
@@ -23,7 +25,15 @@ const jot = async (...list: Note[]) => {
   await putNotes(list);
   notes.set((s) => ({ list: [...s.list, ...list] }));
 };
+/** As one that is still to be read. */
+async function deleteContent(id: string) {
+  const d = await openDB('aedo');
+  await d.delete('content', id);
+  d.close();
+}
 async function empty() {
+  // What the test before this one left going on.
+  await new Promise((r) => setTimeout(r, 30));
   for (const d of await allDocs()) await deleteDoc(d.id);
   await deleteNotes((await allNotes()).map((n) => n.id));
   library.set({ docs: [], loaded: true });
@@ -147,7 +157,7 @@ test('lo que solo veía uno en su servidor tampoco se enseña al recuperarlo', a
 
 test('avisa de los PDF que no ha podido traer del servidor, y pone los que faltan aquí', async () => {
   await put(meta('a', { kind: 'pdf', hasOriginal: true, shared: { server: 's', id: 'x' } }));
-  expect((await pack(never, nothing)).without).toEqual(['a']);
+  expect(await pack(never, nothing)).toMatchObject({ without: ['a'], left: [] });
   await empty();
   await put(meta('a', { kind: 'pdf', hasOriginal: true }), undefined, new Blob(['%PDF'], { type: 'application/pdf' }));
   const { file, without } = await pack(never, nothing);
@@ -203,4 +213,115 @@ test('se puede parar', async () => {
   const c = new AbortController();
   c.abort();
   await expect(pack(c.signal, nothing)).rejects.toMatchObject({ name: 'AbortError' });
+});
+
+test('lo privado en uno de los dos sitios sigue siendo privado', async () => {
+  const s = { id: 's', name: 'Torre', kind: 'aedo', url: 'http://torre', token: 'x', addedAt: 1 };
+  settings.set({ servers: [s] as never });
+  await put(meta('a', { hidden: true }));
+  await put(meta('b', { shared: { server: 's', id: 'x', private: true } }), content('b', 'Otra cosa'));
+  await put(meta('c'), content('c', 'A la vista'));
+  const { file } = await pack(never, nothing);
+  await empty();
+  settings.set({ servers: [s] as never });
+  await put(meta('p'));
+  await put(meta('q'), content('q', 'Otra cosa'));
+  await put(meta('r', { hidden: true }), content('r', 'A la vista'));
+  await back(file);
+  expect(library.get().docs.map((d) => [d.id, !!d.hidden])).toEqual([['p', true], ['q', true], ['r', true]]);
+});
+
+test('recuperar una copia no abre ninguna nota a los demás', async () => {
+  await put(meta('a'));
+  await jot(note({ id: 'n1', open: true, shown: 900 }), note({ id: 'n2', open: true, shown: 20 }), note({ id: 'n3', open: true, shown: 20 }));
+  const { file } = await pack(never, nothing);
+  await deleteNotes(['n1', 'n2', 'n3']);
+  notes.set({ list: [] });
+  // One was closed here, another one is still open and the third one is not here.
+  await jot(note({ id: 'n1', text: 'mía', edited: 50 }), note({ id: 'n2', open: true, shown: 20 }));
+  await back(file);
+  expect(notes.get().list.map((n) => [n.id, n.text, !!n.open]).sort()).toEqual([['n1', 'mía', false], ['n2', 'algo', true], ['n3', 'algo', false]]);
+  // On another device of theirs that syncs, it may be open: what is said there is what counts.
+  expect(notes.get().list.find((n) => n.id === 'n3')!.shown).toBe(0);
+});
+
+test('lo que se está añadiendo va como está en ese momento, y se dice lo que falta', async () => {
+  await put(meta('a', { file: 'a.epub|1' }));
+  await put(meta('b', { title: 'Sin archivo', waiting: { path: '/no/está.epub' } }), content('b'));
+  await deleteContent('b');
+  // The list still says that it has to be read, and it has already been.
+  library.set((l) => ({ docs: l.docs.map((d) => (d.id === 'a' ? { ...d, waiting: {} } : d)) }));
+  const { file, left } = await pack(never, nothing);
+  expect(left).toEqual(['Sin archivo']);
+  expect((await open(file)).docs.map((d) => [d.id, d.waiting])).toEqual([['a', undefined]]);
+});
+
+test('lo que no es un número de verdad, una fecha o un género no entra', async () => {
+  const z = new ZipWriter();
+  const d = meta('a', { genres: ['__proto__', 'novel'], openedAt: 1e300, year: 1e9, stop: { chapter: 0, block: 1.5, from: 0, at: 5 }, last: { chapter: 0, block: 1, from: 9999, at: 5 }, marks: [{ id: 'm', chapter: 0, block: 1, from: 2, at: 1e300 }, { id: 'k', chapter: 0, block: 1, from: 2, at: 3 }] });
+  await z.add('aedo.json', new TextEncoder().encode(JSON.stringify({ app: 'aedo', format: 1, at: 1e300, docs: [d, meta('b', { position: { chapter: 0, segment: 0.5 } }), meta('c', { addedAt: 1e300 })], notes: [note({ at: 1e300 })], settings: {} })));
+  await z.add('books/a.json', new TextEncoder().encode(JSON.stringify(content('a').chapters)));
+  const o = await open(z.end());
+  expect([o.at, o.docs.length, o.notes.length]).toEqual([0, 1, 0]);
+  await restore(o, false, never, nothing);
+  const [x] = library.get().docs;
+  expect([x.genres, x.openedAt, x.year, x.stop, x.last, x.marks!.map((m) => m.id)]).toEqual([['novel'], undefined, undefined, undefined, undefined, ['k']]);
+  expect(genreName('__proto__')).toBe('__proto__');
+});
+
+test('se puede parar también mientras llega un PDF del servidor', async () => {
+  settings.set({ servers: [{ id: 's', name: 'Torre', kind: 'aedo', url: 'http://torre', addedAt: 1 }] as never });
+  await put(meta('a', { kind: 'pdf', hasOriginal: true, shared: { server: 's', id: 'x' } }));
+  const c = new AbortController();
+  vi.stubGlobal('fetch', async (_: string, o: RequestInit) => new Response(new ReadableStream({
+    start(s) {
+      o.signal!.addEventListener('abort', () => s.error(new DOMException('aborted', 'AbortError')));
+      setTimeout(() => c.abort(), 20);
+    },
+  })));
+  await expect(pack(c.signal, nothing)).rejects.toMatchObject({ name: 'AbortError' });
+  vi.unstubAllGlobals();
+  vi.stubGlobal('__APP_VERSION__', '0.0.0');
+});
+
+test('un texto que era solo para uno no se enseña por caer en una nota abierta', async () => {
+  await put(meta('a'));
+  await jot(note({ text: 'lo escrito en privado', edited: 50 }));
+  const { file } = await pack(never, nothing);
+  await deleteNotes(['n']);
+  notes.set({ list: [] });
+  await jot(note({ open: true, shown: 900 }));
+  await back(file);
+  expect(notes.get().list).toMatchObject([{ text: 'lo escrito en privado', open: undefined }]);
+  expect(notes.get().list[0].shown).toBe(900);
+});
+
+test('los sitios de una traducción vuelven, y los que no existen no', async () => {
+  const at = { chapter: 0, block: 3, from: 9999, lang: 'en', part: 0.6 };
+  const far = Number.MAX_SAFE_INTEGER;
+  await put(meta('a', { marks: [{ ...at, id: 'm', at: 4 }] }));
+  await jot(note({ id: 'n1', place: { ...at, last: 3, to: 10000, partTo: 0.7 } }), note({ id: 'n2', place: { chapter: 0, block: far, from: 0, last: far, to: 1 } }));
+  const { file } = await pack(never, nothing);
+  await empty();
+  await back(file);
+  expect(library.get().docs[0].marks).toMatchObject([at]);
+  expect(notes.get().list.find((n) => n.id === 'n1')!.place).toMatchObject({ ...at, partTo: 0.7 });
+  expect(notes.get().list.find((n) => n.id === 'n2')!.place).toBeUndefined();
+  // The same book with another text, where they could not be looked for either.
+  await empty();
+  await put(meta('a'), content('a', 'Otra versión'));
+  await back(file);
+  expect(notes.get().list.find((n) => n.id === 'n2')!.place).toBeUndefined();
+});
+
+test('lo que se borró en otra copia del mismo libro también vuelve con otra fecha', async () => {
+  await put(meta('a', { marks: [{ id: 'm', chapter: 0, block: 3, from: 0, at: 4 }] }));
+  await jot(note({}));
+  const { file } = await pack(never, nothing);
+  await empty();
+  await put(meta('a'));
+  await put(meta('b', { openedAt: 9, gone: { n: 90, m: 90 } }), content('b'));
+  await back(file);
+  expect(notes.get().list[0].edited).toBeGreaterThan(90);
+  expect(library.get().docs.flatMap((d) => d.marks ?? []).map((m) => [m.id === 'm', m.block])).toEqual([[false, 3]]);
 });
