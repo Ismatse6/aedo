@@ -22,7 +22,7 @@ def newest(timeout: float = 15) -> str | None:
     if BETA:
         return None
     try:
-        v = httpx.get(f"{SITE}/dl/app.json", timeout=timeout, headers={"User-Agent": "Aedo"}).json()["version"]
+        v = httpx.get(f"{SITE}/dl/app.json", timeout=timeout, headers={"User-Agent": "Aedo-Server"}).json()["version"]
     except (httpx.HTTPError, ValueError, KeyError, TypeError):
         return None
     good = isinstance(v, str) and re.fullmatch(r"\d{1,4}\.\d{1,4}\.\d{1,4}", v)

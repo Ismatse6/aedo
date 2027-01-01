@@ -427,7 +427,7 @@ It also works the other way round: if you already have an OpenAI-compatible serv
 
 ## Privacy
 
-- There are no accounts, no ads and no usage tracking.
+- There are no accounts and no ads, and Aedo does not record what you read or what you do. We only count how many downloads and how many version checks arrive each day, without keeping whose they are.
 - Documents and saved audio stay on your phone. The books you upload to your server can be seen by anyone linked to it, except those you upload only for yourself.
 - Your notes stay on your device too. Only those you let others read go to the server. You can have new ones start open to your family, and change it on each one.
 - On a family server, what you read and the list of your books only reach the server if you turn it on yourself, on your device. When you turn it off, they are deleted.

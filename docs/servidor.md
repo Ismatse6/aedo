@@ -427,7 +427,7 @@ Y al revés: si ya tienes un servidor compatible con OpenAI, como Kokoro-FastAPI
 
 ## Privacidad
 
-- No hay cuentas, ni publicidad, ni medidas de uso.
+- No hay cuentas ni publicidad, y Aedo no registra qué lees ni qué haces. Solo contamos cuántas descargas y cuántas consultas de versión llegan cada día, sin guardar de quién son.
 - Los documentos y el audio guardado se quedan en tu móvil. Los libros que subas a tu servidor los ve cualquiera que esté enlazado a él, menos los que subas solo para ti.
 - Tus notas también se quedan en tu dispositivo. Al servidor solo van las que dejes leer a los demás. Puedes hacer que las nuevas nazcan abiertas a tu familia, y cambiarlo en cada una.
 - En un servidor familiar, lo que lees y la lista de tus libros solo llegan al servidor si lo enciendes tú, en tu dispositivo. Al apagarlo, se borran.

@@ -1815,11 +1815,17 @@ def test_the_walls_do_not_open_the_home(tmp_path, monkeypatch):
 
 
 def test_news_only_of_later_versions(monkeypatch):
+    sent = []
+
     def say(v):
-        monkeypatch.setattr(news.httpx, "get", lambda *a, **k: SimpleNamespace(json=lambda: {"version": v}))
+        monkeypatch.setattr(
+            news.httpx, "get", lambda *a, **k: sent.append(k["headers"]) or SimpleNamespace(json=lambda: {"version": v})
+        )
         return news.newest()
 
     assert say("99.0.0") == "99.0.0"
+    # La app de Android pregunta como «Aedo»: así se cuentan aparte.
+    assert sent == [{"User-Agent": "Aedo-Server"}]
     assert [say(v) for v in ("0.0.1", "99.0.0; rm -rf ~", None, 3)] == [None] * 4
 
 
