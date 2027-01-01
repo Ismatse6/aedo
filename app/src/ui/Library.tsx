@@ -8,6 +8,7 @@ import { CPS, openDoc, patchDoc, play, player, closeDoc, restart } from '../lib/
 import { lastPage, paged, pagesOf } from '../lib/pages';
 import { settings, useSettings } from '../lib/settings';
 import { shelf, shelfServer } from '../lib/shared';
+import { moment } from '../lib/sign';
 import { useStore } from '../lib/store';
 import { reading } from '../lib/waiting';
 import type { DocMeta } from '../lib/types';
@@ -45,7 +46,11 @@ export async function deleteWithUndo(d: DocMeta) {
 
 async function remove(d: DocMeta) {
   if (player.get().doc?.id === d.id) closeDoc();
-  const undo = await removeDoc(d.id);
+  const undo = await removeDoc(d.id).catch((e) => {
+    console.error(e);
+    toast(tr('delFailed', { t: d.title }), 'error');
+  });
+  if (!undo) return;
   toast(tr('deleted', { t: d.title }), 'info', { label: tr('undo'), run: () => void undo() });
 }
 
@@ -63,7 +68,7 @@ export function docMenu(d: DocMeta, t: typeof tr, details: () => void, audio: ()
     { label: t(d.favorite ? 'unfavorite' : 'favorite'), icon: d.favorite ? 'starOn' : 'star', run: () => void toggleFavorite(d) },
     d.finishedAt || d.progress > 0 || d.within
       ? { label: t('markUnread'), icon: 'restart', run: () => void restart(d.id) }
-      : { label: t('markFinished'), icon: 'check', run: () => void patchDoc(d.id, { finishedAt: Date.now(), progress: 1 }) },
+      : { label: t('markFinished'), icon: 'check', run: () => void patchDoc(d.id, { finishedAt: moment(), progress: 1, stop: { chapter: 0, block: 0, from: 0, at: moment() } }) },
     ...(hasServer || d.saved ? [{ label: downloadLabel(d, t), icon: 'download', run: audio }, { label: t('exportAudio'), icon: 'music', run: () => void exportMp3(d.id) }] : []),
     ...shareItems(d, t),
     ...hideItems(d, t),

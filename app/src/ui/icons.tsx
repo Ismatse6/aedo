@@ -57,6 +57,7 @@ const P: Record<string, ReactNode> = {
   lock: <><rect x="5.500" y="10.500" width="13" height="9.500" rx="1.500" /><path d="M8.500 10.500V8a3.500 3.500 0 0 1 7 0v2.500" /></>,
   phone: <><rect x="7" y="3" width="10" height="18" rx="2" /><path d="M11 18h2" /></>,
   globe: <><circle cx="12" cy="12" r="8.500" /><path d="M3.500 12h17M12 3.500c5 5 5 12 0 17-5-5-5-12 0-17" /></>,
+  sync: <path d="M19 9A7.500 7.500 0 0 0 5.600 8M5 4v4h4M5 15a7.500 7.500 0 0 0 13.400 1M19 20v-4h-4" />,
   restart: <path d="M5 12a7 7 0 1 0 2.200-5.100L5 9M5 4.500V9h4.500" />,
 };
 

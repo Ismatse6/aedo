@@ -44,6 +44,8 @@ export interface Fake {
   /** The books it keeps for everyone. Null in an older server. The same object may serve several devices. */
   shelf: Shelf | null;
   home: Home | null;
+  /** What each person carries between their devices. Null in an older server. */
+  sync: Carry | null;
   /** Older: whatever is uploaded is for everyone. */
   open: boolean;
   /** Nobody answers. */
@@ -108,6 +110,17 @@ export interface Home {
 }
 export const homeOf = (o: Partial<Home> = {}): Home => ({ use: 'family', chosen: true, owner: true, rev: 1, people: [], who: {}, shown: {}, unsure: [], admins: [], ...o });
 
+/** One group of devices is enough here: the real rules are tested in the server. */
+export interface Carry {
+  rev: number;
+  /** How long it takes to answer whoever turns it on or off, once it is done. */
+  slow?: number;
+  on: { id: string; name: string }[];
+  asks: { id: string; name: string }[];
+  books: Record<string, { rev: number; from: string; stop?: { at: number; by: string }; marks: Record<string, { id: string; at: number }>; notes: Record<string, { id: string; at: number; edited: number; shown: number; open?: boolean }>; gone: Record<string, number> }>;
+}
+export const carry = (): Carry => ({ rev: 0, on: [], asks: [], books: {} });
+
 export interface Shelf {
   rev: number;
   /** In bytes. Each book takes 1 GB. */
@@ -122,14 +135,20 @@ export interface Shelf {
 
 /** A voice server that lives inside the test. */
 export async function fakeServer(page: Page, o: Partial<Fake> = {}, base = SERVER): Promise<Fake> {
-  const f: Fake = { spoken: [], seconds: 0.4, fail: 0, mute: '', delay: 0, resting: false, pages: [], reader: null, batch: true, orders: {}, bundle: 5, shelf: null, home: null, open: false, down: false, stranger: false, arrivals: [], update: null, turns: null, cast: null, novels: {}, chores: {}, turned: 3, turnDelay: 0, turnAhead: Infinity, turnError: null, card: null, plans: {}, doing: 'working', left: null, heard: [], addresses: [], devices: [{ id: 'd1', name: 'Este', created: 1766600000, seen: 1766600000, me: true }], ...o };
+  const f: Fake = { spoken: [], seconds: 0.4, fail: 0, mute: '', delay: 0, resting: false, pages: [], reader: null, batch: true, orders: {}, bundle: 5, shelf: null, home: null, sync: null, open: false, down: false, stranger: false, arrivals: [], update: null, turns: null, cast: null, novels: {}, chores: {}, turned: 3, turnDelay: 0, turnAhead: Infinity, turnError: null, card: null, plans: {}, doing: 'working', left: null, heard: [], addresses: [], devices: [{ id: 'd1', name: 'Este', created: 1766600000, seen: 1766600000, me: true }], ...o };
   const me = randomUUID();
+  const mySync = () => {
+    const s = f.sync!;
+    const state = s.on.some((d) => d.id === me) ? 'on' : s.asks.some((d) => d.id === me) ? 'waiting' : 'off';
+    const rev = Math.max(0, ...Object.values(s.books).map((b) => (b.from === me ? 0 : b.rev)));
+    return { state, ...(state === 'on' && { rev, asks: s.asks.map((d) => ({ device: d.id, name: d.name })) }) };
+  };
   const person = (d: string) => f.home?.people.find((p) => p.id === f.home!.who[d]);
   const sure = (d: string) => !f.home?.unsure.includes(d);
   const yours = (from?: string) => from === me || (!!from && !!person(me) && person(from) === person(me) && sure(me));
   const seen = () => Object.entries(f.shelf?.books ?? {}).filter(([, b]) => !b.private || yours(b.from));
   const open = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, content-type', 'Access-Control-Allow-Methods': '*', 'Access-Control-Expose-Headers': 'X-Aedo-Proof' };
-  const stamp = () => JSON.stringify([f.home?.use, f.home?.chosen, f.home?.owner, f.home?.rev, f.shelf?.rev, f.shelf?.limit, f.shelf?.view, f.shelf?.rules, f.shelf?.today, f.arrivals]);
+  const stamp = () => JSON.stringify([f.home?.use, f.home?.chosen, f.home?.owner, f.home?.rev, f.shelf?.rev, f.shelf?.limit, f.shelf?.view, f.shelf?.rules, f.shelf?.today, f.arrivals, f.sync && mySync()]);
   const count = () => f.shelf?.today?.[person(me)?.id ?? ''] ?? 0;
   const upload = () => {
     const r = f.shelf?.rules ?? { who: 'all', day: null, may: [] };
@@ -170,7 +189,7 @@ export async function fakeServer(page: Page, o: Partial<Fake> = {}, base = SERVE
       for (let i = 0; i < 100 && stamp() === seen && !f.down && !page.isClosed(); i++) await new Promise((x) => setTimeout(x, 100));
       return f.down ? r.abort().catch(() => {}) : json(r, { changes: stamp() }).catch(() => {});
     }
-    if (path === '/api/info') return json(r, { name: 'Torre', version: '0.1.0', device: f.cpu ? { name: 'Procesador', kind: 'cpu', vram_total_mb: 0, vram_used_mb: 0 } : { name: 'RTX 5080', kind: 'cuda', vram_total_mb: 16384, vram_used_mb: 5200 }, engines: [big, engine], ocr, default_engine: 'kokoro', ...(f.arrivals.length && { arrivals: f.arrivals }), ...(f.update && { update: f.update, owner: true }), ...(f.cast && { cast: true }), ...(f.turns && { translate: f.turns, texts: [{ ...engine, id: 'hermes', name: 'Hermes', state: f.turns.length ? 'installed' : 'available', recommended: true }] }), ...(f.batch && { batch: true }), ...(f.card && { card: true, paused: f.card.paused }), ...((f.shelf || f.home) && { changes: stamp() }), ...(f.home && { use: f.home.use, chosen: f.home.chosen, owner: f.home.owner, manage: f.home.owner || f.home.use !== 'anonymous', ...(f.home.use === 'family' && { family: { rev: f.home.rev, apart: true, me: person(me) ? { ...person(me), sure: sure(me) } : null } }) }), ...(f.shelf && { library: { ...(!f.open && { private: true, view: f.shelf.view ?? null, upload: upload() }), ...(f.home?.owner && { hidden: { books: Object.values(f.shelf.books).filter((b) => b.private).length, used: Object.values(f.shelf.books).filter((b) => b.private).length * 1e9 } }), books: seen().length, rev: f.shelf.rev, notes: true, used: Object.keys(f.shelf.books).length * 1e9, limit: f.shelf.limit ?? 100e9, free: 800e9 } }), addresses: [SERVER, ...f.addresses] });
+    if (path === '/api/info') return json(r, { name: 'Torre', version: '0.1.0', device: f.cpu ? { name: 'Procesador', kind: 'cpu', vram_total_mb: 0, vram_used_mb: 0 } : { name: 'RTX 5080', kind: 'cuda', vram_total_mb: 16384, vram_used_mb: 5200 }, engines: [big, engine], ocr, default_engine: 'kokoro', ...(f.arrivals.length && { arrivals: f.arrivals }), ...(f.update && { update: f.update, owner: true }), ...(f.cast && { cast: true }), ...(f.turns && { translate: f.turns, texts: [{ ...engine, id: 'hermes', name: 'Hermes', state: f.turns.length ? 'installed' : 'available', recommended: true }] }), ...(f.batch && { batch: true }), ...(f.card && { card: true, paused: f.card.paused }), ...((f.shelf || f.home || f.sync) && { changes: stamp() }), ...(f.sync && { sync: mySync() }), ...(f.home && { use: f.home.use, chosen: f.home.chosen, owner: f.home.owner, manage: f.home.owner || f.home.use !== 'anonymous', ...(f.home.use === 'family' && { family: { rev: f.home.rev, apart: true, me: person(me) ? { ...person(me), sure: sure(me) } : null } }) }), ...(f.shelf && { library: { ...(!f.open && { private: true, view: f.shelf.view ?? null, upload: upload() }), ...(f.home?.owner && { hidden: { books: Object.values(f.shelf.books).filter((b) => b.private).length, used: Object.values(f.shelf.books).filter((b) => b.private).length * 1e9 } }), books: seen().length, rev: f.shelf.rev, notes: true, used: Object.keys(f.shelf.books).length * 1e9, limit: f.shelf.limit ?? 100e9, free: 800e9 } }), addresses: [SERVER, ...f.addresses] });
     if (path === '/api/card' && f.card) {
       if (q.method() === 'POST' && f.home?.owner === false) return json(r, { detail: 'Solo el administrador.' }, 409);
       if (q.method() === 'POST') f.card.paused = q.postDataJSON().paused;
@@ -269,6 +288,50 @@ export async function fakeServer(page: Page, o: Partial<Fake> = {}, base = SERVE
       }
       const { who, day, may } = f.shelf.rules!;
       return json(r, { who, day, people: f.home.people.map((p) => ({ ...p, admin: f.home!.admins.includes(p.id), may: who === 'all' || may.includes(p.id), today: f.shelf!.today?.[p.id] ?? 0 })) });
+    }
+    if (path === '/api/sync' && f.sync) {
+      const c = f.sync;
+      if (q.method() === 'POST') {
+        const b = q.postDataJSON() as { on?: boolean; join?: string; device?: string; yes?: boolean };
+        const mine = { id: me, name: `Aparato ${c.on.length + 1}` };
+        if (b.on) (b.join ? c.asks : c.on).push(mine);
+        else if (b.on === false) c.on = c.on.filter((d) => d.id !== me);
+        else {
+          const d = c.asks.find((x) => x.id === b.device)!;
+          c.asks = c.asks.filter((x) => x !== d);
+          if (b.yes) c.on.push(d);
+        }
+      }
+      if (c.slow && q.method() === 'POST') await new Promise((res) => setTimeout(res, c.slow));
+      const inside = mySync().state === 'on';
+      const list = c.on.map((d) => ({ device: d.id, name: d.name, me: d.id === me }));
+      return json(r, { ...mySync(), devices: inside ? list : [], groups: !inside && list.length ? [{ id: 'g1', devices: list }] : [] });
+    }
+    if (path === '/api/sync/books' && f.sync) {
+      const c = f.sync;
+      if (mySync().state !== 'on') return json(r, { detail: 'No está activada.' }, 409);
+      const b = q.postDataJSON() as { since: number; want: string[]; books: Record<string, { stop?: { at: number }; marks?: { id: string; at: number }[]; notes?: { id: string; at: number; edited: number; shown: number; open?: boolean }[]; gone?: Record<string, number> }> };
+      const news = Object.keys(c.books).filter((k) => c.books[k].rev > b.since);
+      for (const [k, x] of Object.entries(b.books)) {
+        const old = (c.books[k] ??= { rev: 0, from: me, marks: {}, notes: {}, gone: {} });
+        const was = JSON.stringify(old);
+        if (x.stop && x.stop.at > (old.stop?.at ?? -1)) old.stop = { ...x.stop, by: c.on.find((d) => d.id === me)!.name };
+        Object.assign(old.gone, x.gone);
+        for (const m of x.marks ?? []) old.marks[m.id] ??= m;
+        for (const n of x.notes ?? []) {
+          const o = old.notes[n.id];
+          const who = o && o.shown > n.shown ? o : n;
+          const text = o && o.edited >= n.edited ? o : n;
+          old.notes[n.id] = { ...text, shown: who.shown, open: who.open && (text === who || text.open || o?.edited === n.edited) };
+        }
+        for (const [id, at] of Object.entries(old.gone)) {
+          if (old.marks[id]?.at <= at) delete old.marks[id];
+          if (old.notes[id]?.edited <= at) delete old.notes[id];
+        }
+        if (JSON.stringify(old) !== was) Object.assign(old, { rev: ++c.rev, from: me });
+      }
+      const out = new Set([...b.want.filter((k) => c.books[k]), ...news]);
+      return json(r, { group: 'g1', rev: c.rev, more: false, books: Object.fromEntries([...out].map((k) => [k, { ...c.books[k], marks: Object.values(c.books[k].marks), notes: Object.values(c.books[k].notes) }])) });
     }
     if (path === '/api/limit' && f.shelf) {
       f.shelf.limit = q.postDataJSON().gb * 1e9;
@@ -384,6 +447,22 @@ export async function fakeServer(page: Page, o: Partial<Fake> = {}, base = SERVE
 }
 
 /** Leaves the app linked to the fake server before it starts. */
+/** Until the page comes to rest. */
+const still = (page: Page) => page.evaluate(async () => {
+  let last = performance.now();
+  const moved = () => (last = performance.now());
+  addEventListener('scroll', moved, true);
+  while (performance.now() - last < 250) await new Promise((r) => setTimeout(r, 50));
+  removeEventListener('scroll', moved, true);
+});
+/** Taps a sentence. The page may still be gliding, and Safari takes a moment to know where each thing is after that. */
+export async function tap(page: Page, n: number) {
+  const one = page.locator('.s').nth(n);
+  await still(page);
+  await one.evaluate((e) => e.scrollIntoView({ block: 'center' }));
+  await still(page);
+  await one.click();
+}
 export async function linked(page: Page) {
   await page.addInitScript((url) => {
     const s = JSON.parse(localStorage.getItem('aedo.settings') ?? '{}');

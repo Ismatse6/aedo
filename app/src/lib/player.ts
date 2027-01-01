@@ -7,10 +7,12 @@ import { baseLang } from './lang';
 import { library, newId, toast } from './library';
 import { base64, isNative, native } from './native';
 import { rest, segmentAt, segmentBlocks, spoken, wordTimeline } from './segment';
+import { forget as gone } from './notes';
 import { ServerError, type ServerProblem } from './server';
 import { activeServer, settings } from './settings';
 import { PAGE, pageAt, pagesOf } from './pages';
 import { refreshServer, resolveVoice, sameVoice, serverOf, standInVoice, status, voiceOf, wake } from './speech';
+import { moment } from './sign';
 import { Store } from './store';
 import { arrived, closest, contentOf, faceOf, follow, into, isTurned, isWhole, look, seat, shownIn, stamp, translating, turned, turningOf, unfollow } from './tongue';
 import type { Chapter, DocContent, DocMeta, How, Mark, Place, Segment, VoiceRef } from './types';
@@ -182,8 +184,10 @@ function fail(problem: PlayerState['problem']) {
 export async function openDoc(id: string): Promise<boolean> {
   const cur = player.get();
   if (cur.doc?.id === id && cur.content) return true;
+  const kept = library.get().docs.find((d) => d.id === id);
+  const content = kept && (await contentOf(kept));
+  // Another device may have moved it in the meantime.
   const own = library.get().docs.find((d) => d.id === id);
-  const content = own && (await contentOf(own));
   if (!own || !content) return false;
   const doc = faceOf(own, content);
   if (player.get().doc?.id !== id) {
@@ -200,6 +204,10 @@ export async function openDoc(id: string): Promise<boolean> {
   });
   if (doc.progress > 0.003) moveLast();
   void savePosition(true);
+  if (own.came) {
+    said(id, own.came.by, own.came.back);
+    void patchDoc(id, { came: undefined });
+  }
   session();
   void wake(() => player.get().voice).then(() => prepare(0));
   bring();
@@ -223,16 +231,23 @@ let saveTimer: ReturnType<typeof setTimeout> | undefined;
 async function savePosition(now = false) {
   clearTimeout(saveTimer);
   const write = () => {
+    saveTimer = undefined;
     const { doc, content, chapter, index, segments, ended, playing } = player.get();
     if (!doc || !content) return;
     const latest = library.get().docs.find((d) => d.id === doc.id);
     if (!latest) return;
     const here = segments[index];
     if (doc.tongue?.on) look(doc.id, doc.tongue.to, [chapter, here?.block ?? 0], isRaw(content, chapter, here));
-    const next: DocMeta = { ...latest, position: { chapter, segment: index }, within: start ? ('at' in start ? start.at : undefined) : (paused ?? (playing && now ? elapsed() : undefined)), spot: (doc.tongue?.on || content.cast) && here ? stamp({ chapter, block: here.block, from: here.from }, content, doc) : undefined, progress: ended ? 1 : progressAt(doc, content, chapter, segments[index]), openedAt: Date.now(), page: pageAt(latest, content, chapter, segments[index]) };
+    const place = here && stamp({ chapter, block: here.block, from: here.from }, content, doc);
+    const { stop } = latest;
+    // Opening a book is not reading it: another device may have gone further.
+    const still = stop ? stop.chapter === chapter && segmentAt(segments, into(stop, content, doc)) === index : latest.position.chapter === chapter && latest.position.segment === index;
+    const next: DocMeta = { ...latest, ...(place && (!still || (ended && !latest.finishedAt)) && { stop: { ...place, at: moment() } }), position: { chapter, segment: index }, within: start ? ('at' in start ? start.at : undefined) : (paused ?? (playing && now ? elapsed() : undefined)), spot: doc.tongue?.on || content.cast ? place : undefined, progress: ended ? 1 : progressAt(doc, content, chapter, segments[index]), openedAt: Date.now(), page: pageAt(latest, content, chapter, segments[index]) };
     // PDFs added before their pages were counted.
     if (!next.pages && content.chapters.some((c) => c.blocks.some((b) => b.lines))) next.pages = pagesOf(latest, content);
-    if (ended) next.finishedAt = Date.now();
+    if (ended) next.finishedAt = moment();
+    // Where another device finished it, it stays finished until it is read again.
+    else if (still && latest.finishedAt) next.progress = latest.progress;
     else if (next.progress < 0.98) delete next.finishedAt;
     library.set((l) => ({ docs: l.docs.map((d) => (d.id === next.id ? next : d)) }));
     void putDoc(next).catch(() => {});
@@ -240,6 +255,9 @@ async function savePosition(now = false) {
   if (now) write();
   else saveTimer = setTimeout(write, 600);
 }
+
+/** What is about to be noted down, now. */
+export const flush = () => void (saveTimer !== undefined && savePosition(true));
 
 /** Seconds of the current sentence that have been heard, at normal speed. */
 function elapsed(): number | undefined {
@@ -301,9 +319,57 @@ export function placed<P extends Place>(p: P): P {
 }
 
 const marksNow = (id: string) => library.get().docs.find((d) => d.id === id)?.marks ?? [];
-export const addMark = (id: string, { chapter, block, from }: Place) => patchDoc(id, { marks: [...marksNow(id), placed({ id: newId(), chapter, block, from, at: Date.now() })] });
-export const dropMark = (id: string, mark: string) => patchDoc(id, { marks: marksNow(id).filter((m) => m.id !== mark) });
-export const restoreMark = (id: string, m: Mark) => patchDoc(id, { marks: [...marksNow(id).filter((x) => x.id !== m.id), m] });
+export const addMark = (id: string, { chapter, block, from }: Place) => patchDoc(id, { marks: [...marksNow(id), placed({ id: newId(), chapter, block, from, at: moment() })] });
+export async function dropMark(id: string, mark: string) {
+  // All at once: what comes from another device in the meantime must not bring it back.
+  await Promise.all([patchDoc(id, { marks: marksNow(id).filter((m) => m.id !== mark) }), gone(id, mark)]);
+}
+/** With another name: for the other devices, the one that was taken away is gone. */
+export const restoreMark = (id: string, m: Mark) => patchDoc(id, { marks: [...marksNow(id).filter((x) => x.id !== m.id), { ...m, id: newId() }] });
+
+// From another device
+
+/** Where the reading of a document is, by its place in the text. */
+export function stopOf(d: DocMeta, c: DocContent): Place | undefined {
+  const face = faceOf(d, c);
+  const { chapter, segment } = seat(d, c);
+  const s = segmentsOf(face, c, chapter)[segment];
+  return s && stamp({ chapter, block: s.block, from: s.from }, c, face);
+}
+/** What its card says when the reading is there. Undefined when the text does not have that place. */
+export function seatAt(d: DocMeta, c: DocContent, p: Place): Pick<DocMeta, 'position' | 'spot' | 'page' | 'progress'> | undefined {
+  const face = faceOf(d, c);
+  const segs = segmentsOf(face, c, p.chapter);
+  if (!segs.length) return;
+  const segment = segmentAt(segs, into(p, c, face));
+  const s = segs[segment];
+  const spot = d.tongue?.on || c.cast ? stamp({ chapter: p.chapter, block: s.block, from: s.from }, c, face) : undefined;
+  return { position: { chapter: p.chapter, segment }, spot, page: pageAt(d, c, p.chapter, s), progress: progressAt(face, c, p.chapter, s) };
+}
+/** So far apart that whoever reads would notice. */
+export function far(d: DocMeta, c: DocContent, a: Place, b: Place): boolean {
+  const face = faceOf(d, c);
+  const [x, y] = [a, b].map((p) => offset(face, c, p.chapter, into(p, c, face)));
+  return Math.abs(x - y) > PAGE;
+}
+
+/** Another device went on with this document. If it is the open one it goes there, unless someone is listening to it here. */
+export function arrive(id: string, p: Place, by: string) {
+  const { playing, chapter, segments, index, doc, content } = player.get();
+  const s = segments[index];
+  if (doc?.id !== id || !content || !s) return;
+  const back = placed({ chapter, block: s.block, from: s.from });
+  const gone = far(doc, content, back, p);
+  if (playing) {
+    void patchDoc(doc.id, { stop: { ...back, at: moment() } });
+    if (gone) toast(t('syncAhead', { d: by }), 'info', { label: t('syncGo'), run: () => void (player.get().doc?.id === id && goPlace(p)) }, 'sync');
+    return;
+  }
+  listened = SETTLED;
+  goPlace(p, false);
+  if (gone) said(id, by, back);
+}
+const said = (id: string, by: string, back: Place) => toast(t('syncCame', { d: by }), 'info', { label: t('syncBack'), run: () => void (player.get().doc?.id === id && goPlace(back)) }, 'sync');
 
 /** Goes to a place that was kept: a bookmark, a note or where one was. */
 export function goPlace(p: Place, autoplay?: boolean) {
@@ -429,7 +495,7 @@ export async function restart(id: string) {
     pause();
     goTo(0, 0, false);
   }
-  await patchDoc(id, { finishedAt: undefined, progress: 0, position: { chapter: 0, segment: 0 }, within: undefined, spot: undefined, last: undefined });
+  await patchDoc(id, { finishedAt: undefined, progress: 0, position: { chapter: 0, segment: 0 }, within: undefined, spot: undefined, last: undefined, stop: { chapter: 0, block: 0, from: 0, at: moment() } });
 }
 
 type Seat = { chapter: number; index: number };

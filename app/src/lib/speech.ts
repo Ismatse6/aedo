@@ -109,6 +109,8 @@ export async function wake(voice: () => VoiceRef | null) {
 
 /** Keeps the addresses the server gives today, so that tomorrow it is found from anywhere. */
 function remember(s: ServerConfig, info: ServerInfo) {
+  // The server does not know right now who anyone is: nobody has become someone else.
+  if (info.family?.lost) return;
   const others = [...new Set([liveUrl(s), ...(info.addresses ?? [])])].filter((u) => u !== s.url).slice(0, 6);
   const library = !!info.library;
   const notes = !!info.library?.notes;

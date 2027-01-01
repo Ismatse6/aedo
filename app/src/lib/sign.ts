@@ -17,9 +17,43 @@ const digestOf = (token: string) => {
   return d;
 };
 
+/**
+ * What is noted down to know what came first goes by the clock of the server, which is the same one for every device. The
+ * difference is kept, so that correcting the clock of this one does not change what was written before.
+ */
+const CLOCK = 'aedo.clock';
+let ahead = (() => {
+  try {
+    return Number(localStorage.getItem(CLOCK)) || 0;
+  } catch {
+    return 0;
+  }
+})();
+export const moment = () => Date.now() + ahead;
+/** Now, and in any case after something else: what is closed was open before, whatever the clocks say. */
+export const after = (before = 0) => Math.max(moment(), before + 1);
+function follow(ms: number) {
+  ahead = Math.round(ms);
+  try {
+    localStorage.setItem(CLOCK, String(ahead));
+  } catch {
+    // It is asked again the next time.
+  }
+}
+
 /** How far the clock of each server is from this one, in seconds. */
 const clocks = new Map<string, number>();
-export const setClock = (token: string, theirs: number) => void clocks.set(token, theirs - Date.now() / 1000);
+export function setClock(token: string, theirs: number) {
+  const off = theirs - Date.now() / 1000;
+  clocks.set(token, off);
+  if (Math.abs(off * 1000 - ahead) > 1500) follow(off * 1000);
+}
+/** It says its time with what it answers, between `from` and `to`. What the way takes is not a difference between clocks. */
+export function tune(token: string, theirs: number, from: number, to: number) {
+  const off = theirs - (from + to) / 2000;
+  if (Math.abs(off - (clocks.get(token) ?? 0)) > Math.max(1.5, (to - from) / 2000)) clocks.set(token, off);
+  if (Math.abs(off * 1000 - ahead) > (to - from) / 2 + 20) follow(off * 1000);
+}
 
 export interface Signed {
   header: string;

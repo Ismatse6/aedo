@@ -16,7 +16,7 @@ import threading
 import time
 from pathlib import Path
 
-from .shelf import NAME, notes_of, number, plain
+from .shelf import NAME, notes_of, number, once, plain
 
 USES = ("personal", "family", "anonymous")
 COLORS = 8
@@ -57,14 +57,22 @@ class Family:
         self.path = root / "family.json"
         self.lock = threading.RLock()
         self.rev = secrets.randbelow(10**9)
+        self.people: dict[str, dict] = {}
+        self.who: dict[str, str] = {}  # dispositivo: persona
+        self.shown: dict[str, dict] = {}  # dispositivo: lo que enseña
+        self.sure: set[str] = set()  # dispositivos que son de quien dicen
+        # Está, pero no se puede leer. Darla por vacía borraría lo que cada uno tiene en otros sitios.
+        self.broken = False
+        self.open()
+
+    def open(self) -> None:
         try:
-            raw = json.loads(self.path.read_text("utf-8"))
+            raw = json.loads(self.path.read_text("utf-8")) if self.path.exists() else {}
         except (OSError, ValueError):
-            raw = {}
-        self.people: dict[str, dict] = raw.get("people", {})
-        self.who: dict[str, str] = raw.get("who", {})  # dispositivo: persona
-        self.shown: dict[str, dict] = raw.get("shown", {})  # dispositivo: lo que enseña
-        self.sure: set[str] = set(raw.get("sure", []))  # dispositivos que son de quien dicen
+            self.broken = True
+            return
+        self.people, self.who, self.shown = (raw.get(k, {}) for k in ("people", "who", "shown"))
+        self.sure, self.broken = set(raw.get("sure", [])), False
 
     def _save(self) -> None:
         tmp = self.path.with_suffix(".tmp")
@@ -201,6 +209,16 @@ class Family:
                 self.shown[device] = new
             self._save()
 
+    def hush(self, devices: set[str], ids: list[str]) -> None:
+        """Retira notas de lo que enseñan los dispositivos de alguien."""
+        with self.lock:
+            for d in devices:
+                books = self.shown.get(d, {}).get("books", [])
+                if any(n["id"] in ids for b in books for n in b.get("notes", [])):
+                    for b in books:
+                        b["notes"] = [n for n in b.get("notes", []) if n["id"] not in ids]
+                    self._save()
+
     def forget(self) -> None:
         """Al dejar de ser una familia, nada de lo enseñado se guarda."""
         with self.lock:
@@ -208,12 +226,13 @@ class Family:
                 self.shown = {}
                 self._save()
 
-    def profile(self, p: str) -> dict | None:
-        """Lo que los demás ven de alguien, juntando todos sus dispositivos."""
+    def profile(self, p: str, fresh=lambda _, notes: notes) -> dict | None:
+        """Lo que los demás ven de alguien, juntando todos sus dispositivos. `fresh` quita las notas que ya ha cerrado."""
         with self.lock:
             if p not in self.people:
                 return None
-            mine = [self.shown[d] for d, x in self.who.items() if x == p and d in self.shown]
+            theirs = [d for d, x in self.who.items() if x == p and d in self.shown]
+            mine = [self.shown[d] for d in theirs]
             out = self._public(p)
             for k in out["shows"]:
                 seen: dict[tuple, dict] = {}
@@ -222,9 +241,11 @@ class Family:
                     seen[key] = {**seen.get(key, {}), **b}
                 out[k] = sorted(seen.values(), key=lambda b: -b.get("at", 0)) if k == "reading" else list(seen.values())
             apart: dict[str, list[dict]] = {}
-            for b in (b for s in mine for b in s.get("books", []) if b.get("notes")):
-                apart.setdefault(b["title"], []).extend(b["notes"])
-            out["notes"] = [{"title": t, "notes": sorted(n, key=lambda n: n["at"])} for t, n in apart.items()]
+            for device in theirs:
+                for b in self.shown[device].get("books", []):
+                    if notes := fresh(device, b.get("notes", [])):
+                        apart.setdefault(b["title"], []).extend(notes)
+            out["notes"] = [{"title": t, "notes": sorted(once(n), key=lambda n: n["at"])} for t, n in apart.items()]
             for b in out.get("books", []):
                 b.pop("notes", None)
             return out

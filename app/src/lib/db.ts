@@ -1,5 +1,6 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import { Store } from './store';
+import type { Carried } from './server';
 import type { Cast, DocContent, DocMeta, Note } from './types';
 
 export interface AudioClip {
@@ -26,6 +27,22 @@ export interface Translated {
   blocks: Record<number, string>;
 }
 
+/** What a server and this device have told each other: up to when, and how each document was then. */
+export interface Synced {
+  id: string;
+  group: string;
+  since: number;
+  at: number;
+  has: Record<string, [stop: number, marks: string, notes: string, gone: string]>;
+  /** The person of the family who used this device then. */
+  who?: { id: string; name: string };
+  /** It has been on some time, although it may not be now. */
+  once?: boolean;
+}
+/** What is still to be told to a server of books that are no longer here. It goes with the rest, under a name that no server has. */
+const late = (server: string) => `late:${server}`;
+export type Late = Record<string, { title: string; what: Carried; /** Whose it is, in a family. */ of?: string }>;
+
 interface Schema extends DBSchema {
   docs: { key: string; value: DocMeta };
   content: { key: string; value: DocContent };
@@ -35,11 +52,12 @@ interface Schema extends DBSchema {
   notes: { key: string; value: Note };
   texts: { key: string; value: Translated; indexes: { doc: string } };
   casts: { key: string; value: Cast; indexes: { doc: string } };
+  synced: { key: string; value: Synced | { id: string; late: Late } };
 }
 
 let db: Promise<IDBPDatabase<Schema>> | undefined;
 const open = () =>
-  (db ??= openDB<Schema>('aedo', 5, {
+  (db ??= openDB<Schema>('aedo', 6, {
     upgrade(d, from, _to, tx) {
       if (from < 1) {
         d.createObjectStore('docs', { keyPath: 'id' });
@@ -55,6 +73,7 @@ const open = () =>
       if (from < 3) d.createObjectStore('notes', { keyPath: 'id' });
       if (from < 4) d.createObjectStore('texts', { keyPath: 'key' }).createIndex('doc', 'doc');
       if (from < 5) d.createObjectStore('casts', { keyPath: 'key' }).createIndex('doc', 'doc');
+      if (from < 6) d.createObjectStore('synced', { keyPath: 'id' });
     },
     // A newer version in another tab needs this one to let go.
     blocking() {
@@ -63,10 +82,29 @@ const open = () =>
     },
   }));
 
+export const getSynced = async (server: string) => (await (await open()).get('synced', server)) as Synced | undefined;
+export async function changeSynced(server: string, change: (s: Synced) => Synced) {
+  const tx = (await open()).transaction('synced', 'readwrite');
+  const old = (await tx.store.get(server)) as Synced | undefined;
+  await Promise.all([old && tx.store.put(change(old)), tx.done]);
+}
+export const getLate = async (server: string) => ((await (await open()).get('synced', late(server))) as { late: Late } | undefined)?.late ?? {};
+export async function changeLate(server: string, change: (l: Late) => Late) {
+  const tx = (await open()).transaction('synced', 'readwrite');
+  const old = (await tx.store.get(late(server))) as { late: Late } | undefined;
+  await Promise.all([tx.store.put({ id: late(server), late: change(old?.late ?? {}) }), tx.done]);
+}
+export const putSynced = async (s: Synced) => void (await (await open()).put('synced', s));
+
 export const allNotes = async () => (await open()).getAll('notes');
 export async function putNotes(list: Note[]) {
   const tx = (await open()).transaction('notes', 'readwrite');
   await Promise.all([...list.map((n) => tx.store.put(n)), tx.done]);
+}
+/** Some go in and others out, or nothing changes. */
+export async function changeNotes(put: Note[], drop: string[]) {
+  const tx = (await open()).transaction('notes', 'readwrite');
+  await Promise.all([...drop.map((id) => tx.store.delete(id)), ...put.map((n) => tx.store.put(n)), tx.done]);
 }
 export async function deleteNotes(ids: string[]) {
   const tx = (await open()).transaction('notes', 'readwrite');

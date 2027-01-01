@@ -40,6 +40,7 @@ from .service import sealed
 from .share import Tunnel, addresses
 from .shelf import LIMITS, NAME, PICTURES, VIEWS, BadBook, Full, Shelf, free, number
 from .speech import ask, finish
+from .sync import Sync
 from .text import SPANISH, clean, is_spanish, localized, said, tr
 from .translate import LANGS, Translation
 
@@ -109,6 +110,7 @@ class Api:
         self.chores = Chores(self.mind)
         self.shelf = Shelf(store.root, lambda: store.read().books_gb * 1e9)
         self.family = Family(store.root)
+        self.sync = Sync(store.root)
         self.admins: list[str] = []
         self.news: News | None = None
         # Un solo dispositivo no puede ocupar todos los hilos del servidor.
@@ -133,11 +135,18 @@ class Api:
     def use(self) -> str:
         """Quién usa este servidor. También se cambia desde la línea de comandos, así que se mira cada vez."""
         cfg = self.store.read()
+        if self.family.broken:
+            self.family.open()
+        if self.family.broken:
+            # Sin saber quién es quién no se retira nada de nadie.
+            return cfg.use if cfg.use in USES else "personal"
         if cfg.use != "family":
             self.family.forget()
         self.family.tidy({d.id for d in cfg.devices})
         self._settle()
-        return cfg.use if cfg.use in USES else "personal"
+        use = cfg.use if cfg.use in USES else "personal"
+        self.sync.tidy({d.id for d in cfg.devices}, use, dict(self.family.who), set(self.family.sure))
+        return use
 
     def _settle(self) -> None:
         """En una familia administra una persona, con todos sus dispositivos; fuera de ella no hay personas.
@@ -196,6 +205,10 @@ class Api:
         async def inner(req: Request) -> Response:
             if self.use() != "family":
                 return fail(409, tr("Este servidor no es de una familia.", "This server is not for a family."))
+            if self.family.broken:
+                return fail(
+                    503, tr("El servidor no puede leer quién es de la familia.", "The server cannot read who is in the family.")
+                )
             return await handler(req)
 
         return self.guard(inner)
@@ -264,14 +277,18 @@ class Api:
 
     # Enlazados
 
-    def stamp(self) -> str:
-        """Cambia cuando cambia algo que las apps enseñan: los libros, sus notas, la familia o quién usa el servidor."""
+    def stamp(self, me: str) -> str:
+        """Cambia cuando cambia algo que las apps enseñan: los libros, sus notas, la familia o quién usa el servidor.
+
+        También con lo que traen los demás dispositivos de uno, y eso solo para él.
+        """
         use, cfg = self.use(), self.store.read()
         ours = (cfg.use, cfg.name, cfg.owners, cfg.admins, cfg.engine, cfg.books_gb, cfg.view, cfg.paused)
         # Con un límite diario, al cambiar el día cambia lo que se puede subir.
         send = (cfg.uploads, cfg.uploaders, cfg.uploads_day, cfg.uploads_day and time.strftime("%j"))
         links = [(d.id, d.fresh) for d in cfg.devices]
         now = (use, *ours, send, links, self.news and self.news.version, self.family.rev, self.shelf.rev, self.shelf.said)
+        now = (*now, self._synced(me) if use != "anonymous" else None)
         return sha256(repr(now).encode()).hexdigest()[:16]
 
     async def changes(self, req: Request) -> Response:
@@ -281,14 +298,14 @@ class Api:
         sello en vez de esperar un aviso porque `aedo-server` también cambia los ajustes, desde otro proceso.
         """
         seen, until = req.query_params.get("seen"), time.monotonic() + QUIET
-        while (now := self.stamp()) == seen and time.monotonic() < until and not await req.is_disconnected():
+        while (now := self.stamp(self._owner(req))) == seen and time.monotonic() < until and not await req.is_disconnected():
             await asyncio.sleep(0.5)
         return Json({"changes": now})
 
     async def info(self, req: Request) -> Response:
         # Antes que lo demás: lo que cambie mientras tanto se avisará después.
-        changes = self.stamp()
         use, me = self.use(), self._owner(req)
+        changes = self.stamp(me)
 
         def collect() -> dict:
             g = gpu()
@@ -310,6 +327,8 @@ class Api:
                 "paused": cfg.paused,
                 # Lo que hay que enseñar a `/api/changes` para esperar al siguiente cambio.
                 "changes": changes,
+                # La hora de aquí, que es la que vale para saber qué fue antes.
+                "now": time.time(),
                 # Con `hands`, quien diga ser el dueño de este dispositivo pasa a administrar el servidor.
                 # Quién lo usa, si este dispositivo es del administrador y si puede tocar lo que es de todos.
                 "use": use,
@@ -321,6 +340,8 @@ class Api:
                     {
                         "family": {
                             "rev": self.family.rev,
+                            # Ahora mismo no se sabe quién es cada uno, que no es lo mismo que no ser nadie.
+                            **({"lost": True} if self.family.broken else {}),
                             "me": self.family.person(me),
                             "hands": me in (cfg.owners or []),
                             # Guarda las notas de un libro que no está aquí con los que enseña cada uno.
@@ -331,7 +352,11 @@ class Api:
                     else {}
                 ),
                 # Los libros que comparte con todos los enlazados. Entre desconocidos, ninguno.
-                **({"library": self._room(req, cfg)} if use != "anonymous" else {}),
+                **(
+                    {"library": self._room(req, cfg), **({} if self.sync.broken else {"sync": self._synced(me)})}
+                    if use != "anonymous"
+                    else {}
+                ),
             }
 
         return Json(await run_in_threadpool(collect))
@@ -797,8 +822,14 @@ class Api:
         """Lo que este dispositivo enseña a la familia, todo de una vez. Vacío, nada."""
         me = self._owner(req)
         b = await self.body(req, MAX_NOTES)
+        if self.sync.broken:
+            # No se sabe cuáles se han cerrado. Darlas por retiradas las perdería.
+            return self._unread()
         if b and not self.family.person(me):
             return fail(409, tr("Primero di quién eres.", "Say who you are first."))
+        for x in b["books"] if isinstance(b.get("books"), list) else []:
+            if isinstance(x, dict) and isinstance(x.get("notes"), list):
+                x["notes"] = self.sync.fresh(me, x["notes"])
         await run_in_threadpool(self.family.show, me, b)
         return Json({"ok": True})
 
@@ -838,10 +869,10 @@ class Api:
             return Json(done) if done else gone
         if not mine:
             return fail(409, tr("Primero di quién eres.", "Say who you are first."))
-        out = await run_in_threadpool(self.family.profile, p)
+        out = await run_in_threadpool(self.family.profile, p, self.sync.fresh)
         if not out:
             return gone
-        notes = await run_in_threadpool(self.shelf.notes_from, self.family.devices(p))
+        notes = await run_in_threadpool(self.shelf.notes_from, self.family.devices(p), self.sync.fresh)
         notes = sorted([*notes, *out["notes"]], key=lambda x: -x["notes"][-1]["at"])
         return Json({**out, "admin": admin, "notes": notes})
 
@@ -857,6 +888,92 @@ class Api:
         self.store.set_admin(person, on)
         self.use()
         return Json({"ok": True})
+
+    # Entre los dispositivos de uno
+
+    def _named(self, devices: list[str]) -> list[dict]:
+        names = {d.id: d.name for d in self.store.read().devices}
+        return [{"device": d, "name": names[d]} for d in devices if d in names]
+
+    def _synced(self, me: str) -> dict:
+        """Si este dispositivo comparte con otros lo que lee, y quién espera a que lo acepte."""
+        state = self.sync.state(me)
+        if state != "on":
+            return {"state": state}
+        return {"state": state, "rev": self.sync.rev(me), "asks": self._named(self.sync.peers(me)["asks"])}
+
+    async def syncing(self, req: Request) -> Response:
+        """Activarlo en este dispositivo, quitarlo, o aceptar a otro."""
+        me, use = self._owner(req), self.use()
+        if self.sync.broken:
+            return self._unread()
+        who = self.family.person(me) if use == "family" else None
+        if req.method == "POST":
+            b = await self.body(req)
+            if b.get("on") is True:
+                if use == "family" and not who:
+                    return fail(409, tr("Primero di quién eres.", "Say who you are first."))
+                join = b.get("join") if isinstance(b.get("join"), str) else None
+                if not self.sync.on(me, who and who["id"], join, bool(who and who["sure"])):
+                    return fail(404, tr("No existe.", "Not found."))
+            elif b.get("on") is False:
+                self.sync.off(me)
+            elif not isinstance(b.get("yes"), bool) or not self.sync.confirm(me, str(b.get("device")), b["yes"]):
+                return fail(404, tr("No existe.", "Not found."))
+        found = self.sync.peers(me)
+        return Json(
+            {
+                **self._synced(me),
+                "devices": [{**d, "me": d["device"] == me} for d in self._named(found["devices"])],
+                # A cuáles puede pedir unirse. En una familia no hace falta elegir: son los de uno.
+                "groups": [] if use == "family" else [{"id": g, "devices": self._named(d)} for g, d in found["others"].items()],
+            }
+        )
+
+    @staticmethod
+    def _unread() -> Response:
+        return fail(
+            503,
+            tr("El servidor no puede leer o guardar lo que se sincroniza.", "The server cannot read or save what is synced."),
+        )
+
+    async def sync_books(self, req: Request) -> Response:
+        me = self._owner(req)
+        off = fail(409, tr("La sincronización no está activada.", "Syncing is not on."))
+        before = self.sync.peers(me)["group"]
+        if self.sync.broken:
+            return self._unread()
+        if not before:
+            return off
+        b = await self.body(req, MAX_NOTES)
+        if not isinstance(b.get("books"), dict):
+            # Lo que no cabe llega vacío: no se puede dar por guardado.
+            return fail(413, tr("Es demasiado para una sola vez.", "That is too much at once."))
+        # Mientras llegaba, este dispositivo puede haber pasado a otra persona.
+        self.use()
+        group = self.sync.peers(me)["group"]
+        # Lo que se escribió para un grupo no entra en otro. La app empieza de cero, sin decir ninguno.
+        if group != before or b.get("group") not in (None, "", group):
+            return off
+        since = b.get("since") if b.get("group") else 0
+        try:
+            out = await run_in_threadpool(self.sync.swap, me, group, b["books"], b.get("want"), since)
+        except OSError:
+            return self._unread()
+        if not out:
+            return off
+        # Lo que ha dejado de enseñar se retira ya, aunque lo hubiera traído otro dispositivo que ahora está apagado.
+        reach = self.sync.reach(group)
+        for name, ids in out.pop("shut").items():
+            await run_in_threadpool(self.shelf.hush, name, reach, ids)
+            await run_in_threadpool(self.family.hush, reach, ids)
+        if out.pop("full"):
+            return fail(507, tr("No queda sitio en el servidor.", "There is no room left on the server."))
+        names = {d.id: d.name for d in self.store.read().devices}
+        for x in out["books"].values():
+            if "stop" in x:
+                x["stop"] = {**x["stop"], "by": names.get(x["stop"]["by"], "")}
+        return Json({**out, "group": group})
 
     # La biblioteca compartida
 
@@ -1044,6 +1161,10 @@ class Api:
             return fail(400, tr("Las notas no han llegado bien.", "The notes did not arrive properly."))
         linked = {d.id for d in self.store.read().devices}
         family = self.use() == "family"
+        if mine is not None and self.sync.broken:
+            return self._unread()
+        if mine is not None:
+            mine["notes"] = self.sync.fresh(me, mine["notes"])
 
         def sign(device: str) -> dict:
             p = self.family.person(device)
@@ -1051,7 +1172,8 @@ class Api:
 
         if not self._seen(req, req.path_params["book"]):
             return fail(404, tr("Este libro ya no está en el servidor.", "This book is no longer on the server."))
-        found = await run_in_threadpool(self.shelf.notes, req.path_params["book"], me, linked, mine, sign if family else None)
+        book, signs = req.path_params["book"], sign if family else None
+        found = await run_in_threadpool(self.shelf.notes, book, me, linked, mine, signs, self.sync.kin, self.sync.fresh)
         if found is None:
             return fail(404, tr("Este libro ya no está en el servidor.", "This book is no longer on the server."))
         if family and not self.family.person(me):
@@ -1250,6 +1372,8 @@ def create(store: Store, manager: Manager, *, web: Path = WEB, tunnel: bool = Fa
         Route("/api/text/{name}", g(api.text_job), methods=["DELETE"]),
         Route("/api/text/{name}/at", g(api.text_job), methods=["POST"]),
         Route("/api/text/{name}/{start:int}", g(api.text_collect)),
+        Route("/api/sync", shared(api.syncing), methods=["GET", "POST"]),
+        Route("/api/sync/books", shared(api.sync_books), methods=["POST"]),
         Route("/api/library", shared(api.books), methods=["GET", "POST"]),
         Route("/api/library/{book}", shared(api.book), methods=["POST", "DELETE"]),
         Route("/api/library/{book}/notes", shared(api.book_notes), methods=["GET", "POST"]),

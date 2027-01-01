@@ -22,6 +22,7 @@ import { Command, IconButton, Segmented, Slider, Switch } from './kit';
 import { installPrompt } from './pwa';
 import { go } from './router';
 import { ShelfRoom } from './Shared';
+import { Syncing } from './Sync';
 import { UploadRules } from './Uploads';
 
 /** On a phone nobody has these keys at hand. */
@@ -31,8 +32,8 @@ const keyboard = !isNative && matchMedia('(any-hover: hover) and (any-pointer: f
 const roomy = matchMedia('(min-width: 960px)');
 const useRoomy = () => useSyncExternalStore((f) => (roomy.addEventListener('change', f), () => roomy.removeEventListener('change', f)), () => roomy.matches);
 
-type Part = 'look' | 'reading' | 'storage' | 'server' | 'use' | 'engines' | 'card' | 'room' | 'keys' | 'about' | 'licenses';
-const TITLES: Record<Part, Key> = { look: 'st_look', reading: 'st_reading', storage: 'st_storage', server: 'st_server', use: 'st_use', engines: 'st_engines', card: 'st_card', room: 'st_room', keys: 'shortcuts', about: 'st_about', licenses: 'licenses' };
+type Part = 'look' | 'reading' | 'storage' | 'server' | 'sync' | 'use' | 'engines' | 'card' | 'room' | 'keys' | 'about' | 'licenses';
+const TITLES: Record<Part, Key> = { look: 'st_look', reading: 'st_reading', storage: 'st_storage', server: 'st_server', sync: 'st_sync', use: 'st_use', engines: 'st_engines', card: 'st_card', room: 'st_room', keys: 'shortcuts', about: 'st_about', licenses: 'licenses' };
 interface Row { id: Part; icon: string; says?: string; news?: boolean }
 
 /** The server in use, once it has answered. */
@@ -65,6 +66,7 @@ export function SettingsScreen({ part }: { part?: string }) {
       tag: !!info?.owner,
       rows: [
         { id: 'server', icon: 'phone', says: info?.update ? t('updateTo', { v: info.update }) : s ? t(st === 'online' ? 'online' : st === 'offline' ? 'offline' : 'checking') : t('noServer'), news: !!info?.update },
+        ...(info?.sync ? [{ id: 'sync' as const, icon: 'sync', says: t(!s?.sync || info.sync.state === 'off' ? 'syncOff' : info.sync.state === 'on' ? 'syncOn' : 'syncWaiting') }] : []),
         ...(info?.use ? [{ id: 'use' as const, icon: info.use === 'anonymous' ? 'globe' : 'family', says: t(`u_${info.use}`) }] : []),
         ...(info && runs(info) ? [{ id: 'engines' as const, icon: 'voice', says: mainEngine(info)?.name ?? t('noEngine') }] : []),
         ...(info && hasCard(info) ? [{ id: 'card' as const, icon: 'chip', says: info.paused ? t('jobPaused') : info.device.vram_used_mb > 0 ? t('cardUsed', { v: memory(info.device.vram_used_mb), t: memory(info.device.vram_total_mb) }) : info.device.name }] : []),
@@ -138,6 +140,7 @@ function Body({ part }: { part: Part }) {
     case 'reading': return <Reading />;
     case 'storage': return <Storage />;
     case 'server': return <Servers />;
+    case 'sync': return <OfServer>{(x) => (x.info.sync ? <Syncing key={x.s.id} {...x} /> : null)}</OfServer>;
     case 'use': return <OfServer>{() => <UsePicker />}</OfServer>;
     case 'engines': return <OfServer>{(x) => <TheEngines {...x} />}</OfServer>;
     case 'card': return <OfServer>{(x) => <Card key={x.s.id} {...x} />}</OfServer>;
