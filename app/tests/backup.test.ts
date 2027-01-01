@@ -1,0 +1,129 @@
+import 'fake-indexeddb/auto';
+import { beforeEach, expect, test, vi } from 'vitest';
+import { known, open, pack, restore } from '../src/lib/backup';
+import { addDoc, allDocs, allNotes, allTexts, deleteDoc, deleteNotes, getContent, getCover, getFile, putNotes, putTexts } from '../src/lib/db';
+import { update } from '../src/lib/enrich';
+import { library } from '../src/lib/library';
+import { notes } from '../src/lib/notes';
+import { DEFAULTS, settings } from '../src/lib/settings';
+import type { DocContent, DocMeta, Note } from '../src/lib/types';
+import { ZipWriter } from '../src/lib/zip';
+
+const content = (id: string, words = 'Canta, oh diosa'): DocContent => ({ id, chapters: [{ title: 'Uno', blocks: Array.from({ length: 30 }, (_, i) => ({ type: 'p' as const, text: `${words}, la cólera número ${i}.` })) }] });
+const meta = (id: string, o: Partial<DocMeta> = {}): DocMeta => ({ id, title: id, kind: 'text', lang: 'es', addedAt: 1, chars: 900, chapterOffsets: [0], position: { chapter: 0, segment: 0 }, progress: 0, hasOriginal: false, ...o });
+const note = (o: Partial<Note>): Note => ({ id: 'n', doc: 'a', text: 'algo', at: 5, ...o });
+const never = new AbortController().signal;
+const nothing = () => {};
+
+async function put(d: DocMeta, c = content(d.id), file?: Blob, cover?: Blob) {
+  await addDoc(d, c, file, cover);
+  library.set((l) => ({ docs: [...l.docs, d] }));
+}
+const jot = async (...list: Note[]) => {
+  await putNotes(list);
+  notes.set((s) => ({ list: [...s.list, ...list] }));
+};
+async function empty() {
+  for (const d of await allDocs()) await deleteDoc(d.id);
+  await deleteNotes((await allNotes()).map((n) => n.id));
+  library.set({ docs: [], loaded: true });
+  notes.set({ list: [] });
+  settings.set(DEFAULTS);
+}
+vi.stubGlobal('__APP_VERSION__', '0.0.0');
+beforeEach(empty);
+const back = async (b: Blob, all = false) => restore(await open(b), all, never, nothing);
+
+test('una biblioteca vuelve entera a un dispositivo vacío', async () => {
+  settings.set({ fontSize: 27, servers: [{ id: 's', name: 'Torre', kind: 'aedo', url: 'http://torre', token: 'SECRETO', addedAt: 1 }] as never });
+  await put(meta('a', { title: 'La Ilíada', kind: 'pdf', hasOriginal: true, progress: 0.4, position: { chapter: 0, segment: 12 }, stop: { chapter: 0, block: 12, from: 0, at: 9 }, marks: [{ id: 'm', chapter: 0, block: 3, from: 0, at: 4 }], tags: ['clásicos'], shared: { server: 's', id: 'x' }, share: 's' }), undefined, new Blob(['%PDF'], { type: 'application/pdf' }), new Blob(['foto'], { type: 'image/png' }));
+  await put(meta('b'), content('b', 'Háblame, musa'));
+  await jot(note({ id: 'n1', text: 'solo mía' }));
+  await putTexts('a', 'en', [[0, 0, 'Sing, goddess']]);
+  const b = await pack(never, nothing);
+  await empty();
+  const o = await open(b);
+  expect([o.docs.length, o.notes.length]).toEqual([2, 1]);
+  for (const n of o.zip.names()) expect(new TextDecoder().decode(await o.zip.read(n))).not.toContain('SECRETO');
+  expect(await restore(o, true, never, nothing)).toEqual({ added: 2, joined: 0, notes: 1, lost: 0 });
+  const d = library.get().docs.find((x) => x.id === 'a')!;
+  expect(d).toMatchObject({ title: 'La Ilíada', progress: 0.4, position: { segment: 12 }, tags: ['clásicos'], hasOriginal: true });
+  // The server it was on is not linked here.
+  expect(d.shared).toBeUndefined();
+  expect(d.share).toBeUndefined();
+  expect((await getContent('a'))!.chapters).toEqual(content('a').chapters);
+  expect([(await getCover('a'))!.mime, (await getFile('a'))!.data.byteLength]).toEqual(['image/png', 4]);
+  expect((await allTexts('a'))[0].blocks).toEqual({ 0: 'Sing, goddess' });
+  expect((await allNotes()).map((n) => n.text)).toEqual(['solo mía']);
+  expect([settings.get().fontSize, settings.get().servers]).toEqual([27, []]);
+});
+
+test('sobre lo que ya hay no borra ni repite nada', async () => {
+  await put(meta('a', { progress: 0.5, position: { chapter: 0, segment: 15 }, stop: { chapter: 0, block: 15, from: 0, at: 100 }, marks: [{ id: 'm', chapter: 0, block: 3, from: 0, at: 4 }] }));
+  await jot(note({ id: 'n1', text: 'vieja' }), note({ id: 'n2', text: 'borrada después' }));
+  const b = await pack(never, nothing);
+  // Afterwards it went on here, one note was corrected and another one deleted.
+  await update('a', () => ({ stop: { chapter: 0, block: 20, from: 0, at: 200 }, position: { chapter: 0, segment: 20 }, progress: 0.7, gone: { n2: 300 }, marks: [] }));
+  await deleteNotes(['n1', 'n2']);
+  notes.set({ list: [] });
+  await jot(note({ id: 'n1', text: 'corregida', edited: 50 }));
+  await put(meta('c'), content('c', 'De antes'));
+  for (let i = 0; i < 2; i++) expect(await back(b)).toMatchObject({ added: 0, joined: 1, lost: 0 });
+  const d = library.get().docs.find((x) => x.id === 'a')!;
+  expect(library.get().docs.map((x) => x.id)).toEqual(['a', 'c']);
+  expect([d.position.segment, d.progress, d.marks!.length]).toEqual([20, 0.7, 1]);
+  expect(notes.get().list.map((n) => n.text).sort()).toEqual(['borrada después', 'corregida']);
+  expect(d.gone).toEqual({});
+  expect(notes.get().list.find((n) => n.id === 'n2')!.edited).toBeGreaterThan(300);
+});
+
+test('reconoce el mismo libro añadido en otro dispositivo, y sigue por el punto más reciente', async () => {
+  await put(meta('a', { progress: 0.5, position: { chapter: 0, segment: 15 }, stop: { chapter: 0, block: 15, from: 0, at: 100 } }));
+  await jot(note({ id: 'n1' }));
+  const b = await pack(never, nothing);
+  await empty();
+  await put(meta('z', { progress: 0.1, position: { chapter: 0, segment: 2 }, stop: { chapter: 0, block: 2, from: 0, at: 50 } }), content('z'));
+  expect(await back(b)).toEqual({ added: 0, joined: 1, notes: 1, lost: 0 });
+  const [d] = library.get().docs;
+  expect([d.id, d.position.segment, d.progress]).toEqual(['z', 15, 0.5]);
+  expect(notes.get().list[0].doc).toBe('z');
+});
+
+test('uno que todavía no se había leído recibe su texto', async () => {
+  await put(meta('a', { file: 'libro.epub|10', kind: 'epub' }));
+  const b = await pack(never, nothing);
+  await empty();
+  await put(meta('w', { file: 'libro.epub|10', kind: 'epub', waiting: {} }));
+  await back(b);
+  expect(library.get().docs).toHaveLength(1);
+  expect(library.get().docs[0].waiting).toBeUndefined();
+  expect((await getContent('w'))!.chapters).toHaveLength(1);
+});
+
+test('un archivo cualquiera no entra, y de uno manipulado solo lo que se entiende', async () => {
+  await expect(open(new Blob(['hola']))).rejects.toMatchObject({ problem: 'bad' });
+  const made = async (index: object, files: Record<string, string> = {}) => {
+    const z = new ZipWriter();
+    await z.add('aedo.json', new TextEncoder().encode(JSON.stringify(index)));
+    for (const [k, v] of Object.entries(files)) await z.add(k, new TextEncoder().encode(v));
+    return z.end();
+  };
+  await expect(made({ app: 'otra', docs: [] }).then(open)).rejects.toMatchObject({ problem: 'bad' });
+  await expect(made({ app: 'aedo', format: 99, docs: [] }).then(open)).rejects.toMatchObject({ problem: 'new' });
+  const b = await made(
+    { app: 'aedo', format: 1, at: 1, docs: [null, { id: 1 }, meta('a', { source: 'javascript:alert(1)', voice: { id: 3 } as never, marks: [{ id: 'm' } as never] }), meta('b')], notes: [null, { id: 'n' }, note({})], settings: { servers: [{ id: 'x' }], fontSize: 'enorme', rate: 1.5 } },
+    { 'books/a.json': JSON.stringify(content('a').chapters), 'books/b.json': '[{"title":1}]' },
+  );
+  expect(await back(b, true)).toMatchObject({ added: 1, lost: 1, notes: 1 });
+  const [d] = library.get().docs;
+  expect([d.source, d.voice, d.marks]).toEqual([undefined, undefined, []]);
+  expect([settings.get().servers, settings.get().fontSize, settings.get().rate]).toEqual([[], DEFAULTS.fontSize, 1.5]);
+  expect(known({ onboarded: true, activeServer: 'x' })).toEqual({});
+});
+
+test('se puede parar', async () => {
+  await put(meta('a'));
+  const c = new AbortController();
+  c.abort();
+  await expect(pack(c.signal, nothing)).rejects.toMatchObject({ name: 'AbortError' });
+});

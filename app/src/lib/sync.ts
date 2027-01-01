@@ -249,7 +249,7 @@ async function notAhead() {
 }
 
 /** Documents from before this was noted down learn what text they are and when they were last read. */
-async function prepare() {
+export async function prepare() {
   for (const { id } of library.get().docs.filter((d) => !d.waiting && (!d.print || !d.parts || (!d.stop && d.progress > 0.003)))) {
     const d = library.get().docs.find((x) => x.id === id);
     const [own, c] = d ? [await getContent(id), await contentOf(d)] : [];

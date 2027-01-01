@@ -1,0 +1,76 @@
+import { readFile } from 'node:fs/promises';
+import { expect, test, type Page } from '@playwright/test';
+
+const errors: string[] = [];
+test.beforeEach(({ page }) => {
+  errors.length = 0;
+  page.on('pageerror', (e) => errors.push(String(e)));
+});
+test.afterEach(() => expect(errors).toEqual([]));
+
+const start = async (page: Page) => {
+  await page.addInitScript(() => localStorage.getItem('aedo.settings') ?? localStorage.setItem('aedo.settings', JSON.stringify({ uiLang: 'es', onboarded: true, catalog: false })));
+  await page.goto('./#/');
+};
+const add = async (page: Page, title: string, text: string) => {
+  await page.goto('./#/');
+  await page.getByRole('button', { name: 'Añadir', exact: true }).first().click();
+  await page.getByRole('button', { name: 'Pegar texto' }).click();
+  await page.getByPlaceholder('Título (opcional)').fill(title);
+  await page.getByRole('textbox', { name: 'Pegar texto' }).fill(text);
+  await page.locator('dialog').getByRole('button', { name: 'Añadir', exact: true }).click();
+  await expect(page.locator('.sheet')).toBeVisible();
+};
+const story = (who: string) => Array.from({ length: 40 }, (_, i) => `${who} salió al camino el día ${i + 1} y no volvió hasta la noche.`).join('\n\n');
+const bring = async (page: Page, file: { name: string; buffer: Buffer }) => {
+  await page.goto('./#/settings/storage');
+  const [fc] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Recuperar una copia' }).click()]);
+  await fc.setFiles({ ...file, mimeType: 'application/zip' });
+};
+
+test('la biblioteca se guarda en un archivo y vuelve en otro dispositivo', async ({ page, browser }, info) => {
+  await start(page);
+  await page.goto('./#/settings/storage');
+  await expect(page.getByRole('button', { name: 'Guardar una copia' })).toBeDisabled();
+  await add(page, 'La Odisea', story('Ulises'));
+  await page.locator('.s').nth(11).click();
+  await page.getByRole('button', { name: 'Pausar' }).click().catch(() => {});
+  await page.getByRole('button', { name: 'Poner una nota en esta frase' }).click();
+  await page.getByPlaceholder('Lo que quieras recordar').fill('Para el club');
+  await page.locator('dialog').getByRole('button', { name: 'Guardar' }).click();
+  await add(page, 'La Ilíada', story('Aquiles'));
+  await page.goto('./#/settings/storage');
+  const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Guardar una copia' }).click()]);
+  expect(file.suggestedFilename()).toMatch(/^Aedo \d{4}-\d\d-\d\d\.zip$/);
+  await expect(page.getByText('Copia guardada en tus descargas')).toBeVisible();
+  const copy = { name: 'Aedo.zip', buffer: await readFile(await file.path()) };
+
+  const other = await (await browser.newContext(info.project.use as object)).newPage();
+  other.on('pageerror', (e) => errors.push(String(e)));
+  await start(other);
+  await bring(other, copy);
+  const ask = other.getByRole('dialog', { name: '¿Recuperar esta copia?' });
+  await expect(ask).toContainText('Libros: 2. Notas: 1.');
+  await expect(ask.getByRole('switch', { name: /ajustes/ })).toHaveAttribute('aria-checked', 'true');
+  await ask.getByRole('button', { name: 'Recuperar' }).click();
+  await expect(other.getByText('Copia recuperada. Libros nuevos: 2. Notas: 1.')).toBeVisible();
+  // Again: nothing is repeated, and now its own settings are left alone.
+  await bring(other, copy);
+  await expect(ask.getByRole('switch', { name: /ajustes/ })).toHaveAttribute('aria-checked', 'false');
+  await ask.getByRole('button', { name: 'Recuperar' }).click();
+  await expect(other.getByText('Copia recuperada. Libros nuevos: 0. Notas: 0.')).toBeVisible();
+  await other.goto('./#/');
+  await other.reload();
+  await expect(other.getByRole('link', { name: /La Ilíada/ }).first()).toBeVisible();
+  await other.getByRole('link', { name: /La Odisea/ }).first().click();
+  await expect(other.locator('.s.on')).toContainText('día 12 ');
+  await other.locator('.pin').first().click();
+  await expect(other.getByPlaceholder('Lo que quieras recordar')).toHaveValue('Para el club');
+});
+
+test('un archivo que no es una copia se dice, y no cambia nada', async ({ page }) => {
+  await start(page);
+  await bring(page, { name: 'otro.zip', buffer: Buffer.from('no soy una copia') });
+  await expect(page.getByText('Este archivo no es una copia de Aedo, o está dañado.')).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+});

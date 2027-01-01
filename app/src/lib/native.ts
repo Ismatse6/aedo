@@ -67,9 +67,12 @@ export async function takeFile(path: string): Promise<Blob> {
 }
 
 /** Saves a file to Downloads. It travels in pieces because the bridge only carries text. */
-export async function saveFile(blob: Blob, name: string): Promise<void> {
+export async function saveFile(blob: Blob, name: string, done?: (share: number) => void): Promise<void> {
   const step = 3 * 256 * 1024;
-  for (let i = 0; i < blob.size; i += step) await native.append({ data: await base64(blob.slice(i, i + step)), first: i === 0 });
+  for (let i = 0; i < blob.size; i += step) {
+    await native.append({ data: await base64(blob.slice(i, i + step)), first: i === 0 });
+    done?.(Math.min(1, (i + step) / blob.size));
+  }
   await native.save({ name, mime: blob.type });
 }
 
