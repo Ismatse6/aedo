@@ -287,7 +287,7 @@ Está desactivado hasta que lo enciendes, en cada dispositivo:
 3. Acepta el segundo desde el primero. En un servidor familiar se sincronizan los dispositivos que ya están [confirmados](#la-familia) como tuyos.
 
 - Si has leído el mismo libro en dos sitios, vale lo último. Aedo te avisa de que sigues por donde ibas en el otro, y puedes volver a donde estabas.
-- Las notas y los marcapáginas de todos se juntan. Lo que borras en uno se borra en los demás.
+- Las notas y los marcapáginas de todos se juntan. Lo que borras en uno se borra en los demás. Lo que borres en un dispositivo mientras tiene la sincronización desactivada volverá al activarla de nuevo.
 - Si estás sin conexión, se pone al día cuando vuelve el servidor.
 
 **Para esto, las notas que solo lees tú también se guardan en el servidor, sin cifrar.** En Aedo nadie más las ve, pero quien pueda abrir los archivos de ese ordenador podría leerlas. Cuando el último dispositivo deja de sincronizarse o se desenlaza, se borran.

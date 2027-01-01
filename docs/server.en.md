@@ -287,7 +287,7 @@ It is off until you turn it on, on each device:
 3. Accept the second one from the first. On a family server, the devices already [confirmed](#the-family) as yours are synced.
 
 - If you have read the same book in two places, the latest counts. Aedo tells you that you are going on from where you were on the other one, and you can go back to where you were.
-- The notes and bookmarks of all of them are put together. What you delete on one is deleted on the others.
+- The notes and bookmarks of all of them are put together. What you delete on one is deleted on the others. What you delete on a device while syncing is off there comes back when you turn it on again.
 - If you are offline, it catches up when the server is back.
 
 **For this, the notes that only you read are also kept on the server, unencrypted.** Nobody else sees them in Aedo, but whoever can open the files of that computer could read them. When the last device stops syncing or is unlinked, they are deleted.

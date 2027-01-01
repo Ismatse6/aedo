@@ -349,6 +349,63 @@ test('una nota que se lee desde otro dispositivo se cierra también desde el que
   await expect(share).toHaveCount(0);
 });
 
+test('lo que se escribe en privado no lo abre lo que se hace con la nota en otro dispositivo', async ({ browser }, info) => {
+  const { sync, a } = await pair(browser, info);
+  await open(a);
+  await jot(a, 3, 'Primera');
+  await expect.poll(() => Object.values(Object.values(sync.books)[0]?.notes ?? {}).length, { timeout: 10000 }).toBe(1);
+  const [book] = Object.values(sync.books);
+  const [id] = Object.keys(book.notes);
+  const there = (change: object) => {
+    const now = Date.now();
+    Object.assign(book, { rev: ++sync.rev, from: 'otro', notes: { [id]: { ...book.notes[id], shown: now, ...change } } });
+  };
+  // The screen goes off: what was being written is saved without anyone pressing anything.
+  const away = async () => {
+    await a.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+      document.dispatchEvent(new Event('visibilitychange'));
+      Reflect.deleteProperty(document, 'visibilityState');
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+  };
+  const field = a.getByPlaceholder('Lo que quieras recordar');
+  const share = a.getByRole('switch', { name: 'Que puedan leerla los demás' });
+  // It is opened there while something else is being written here.
+  await a.locator('.pin').first().click();
+  await field.fill('Solo para mí');
+  there({ open: true });
+  await expect(share).toHaveAttribute('aria-checked', 'false', { timeout: 10000 });
+  await away();
+  await expect.poll(() => book.notes[id], { timeout: 10000 }).toMatchObject({ text: 'Solo para mí' });
+  expect(book.notes[id].open).toBeFalsy();
+  // It is opened here, without saving, and there it gets another text that is private.
+  there({ open: true });
+  await expect(share).toHaveAttribute('aria-checked', 'true', { timeout: 10000 });
+  await share.click();
+  await share.click();
+  there({ open: false, text: 'Otra cosa', edited: Date.now() });
+  await expect(field).toHaveValue('Otra cosa', { timeout: 10000 });
+  await away();
+  await a.locator('dialog').getByRole('button', { name: 'Guardar' }).click();
+  await a.waitForTimeout(2500);
+  expect(book.notes[id]).toMatchObject({ text: 'Otra cosa' });
+  expect(book.notes[id].open).toBeFalsy();
+  // Closed there while it was being corrected here, and opened once more: that is not said of what was written in between.
+  there({ open: true });
+  await a.waitForTimeout(2500);
+  await a.locator('.pin').first().click();
+  await expect(share).toHaveAttribute('aria-checked', 'true');
+  await field.fill('Lo de en medio');
+  there({ open: false });
+  await expect(share).toHaveCount(0, { timeout: 10000 });
+  there({ open: true });
+  await expect(share).toHaveAttribute('aria-checked', 'false', { timeout: 10000 });
+  await away();
+  await expect.poll(() => book.notes[id], { timeout: 10000 }).toMatchObject({ text: 'Lo de en medio' });
+  expect(book.notes[id].open).toBeFalsy();
+});
+
 test('un libro añadido, anotado y borrado sin conexión no se pierde', async ({ browser }, info) => {
   const { sync, b, off } = await pair(browser, info);
   off(true);

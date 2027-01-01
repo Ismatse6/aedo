@@ -84,32 +84,33 @@ function Editor({ note }: { note: Note }) {
   // From here the others cannot get to it, but perhaps from another device of mine. It can be closed from any of them.
   const elsewhere = !!base.open && synced && !server && !where;
   // Only what the person does here. The rest is what the note says now.
-  const [draft, setDraft] = useState<string>();
-  const [pick, show] = useState<boolean>();
-  const began = useRef('');
-  const text = draft ?? base.text;
-  const shown = pick ?? !!base.open;
+  const [draft, setDraft] = useState<{ text: string; /** What the note said, whether it was open, and since when, as it was begun. */ from: string; open: boolean; since: number }>();
+  const [chosen, choose] = useState<{ open: boolean; on: string; since: number }>();
+  const text = draft?.text ?? base.text;
+  // Who can read it is said of the words in front. What another device opens, or writes, in the meantime is something else.
+  const on = draft ? draft.from : base.text;
+  const since = base.shown ?? base.at;
+  const pick = chosen && (!chosen.open || (chosen.on === on && (base.open || chosen.since === since))) ? chosen.open : undefined;
+  const show = (open: boolean) => choose({ open, on, since });
+  const shown = pick ?? (!!base.open && (!draft || (draft.open && draft.since === since)));
   const [name, setName] = useState(settings.get().noteName);
   // However it is closed, what is written stays written.
   const keep = () => {
     if (shown && !family && name.trim() !== settings.get().noteName) settings.set({ noteName: name.trim() });
     // Without a change, a note that was closed or deleted on another device stays that way.
-    if (draft === undefined && (pick === undefined || !now)) return;
+    if (!draft && (pick === undefined || !now)) return;
     // Deleted on another device while it was being written here: what is written stays, as a note of its own that only I read.
     if (!now && was.current) {
-      if (draft !== undefined) void saveNote({ ...newNote(note.doc, note.place, note.quote), text });
+      if (draft) void saveNote({ ...newNote(note.doc, note.place, note.quote), text });
       return setDraft(undefined);
     }
     // Both wrote at the same time: nothing that someone has written is lost.
-    if (draft !== undefined && now && now.text !== began.current && now.text !== text.trim()) void saveNote({ ...now, id: newId(), open: undefined, shown: undefined });
+    if (draft && now && now.text !== draft.from && now.text !== text.trim()) void saveNote({ ...now, id: newId(), open: undefined, shown: undefined });
     void saveNote({ ...base, text, open: shown || undefined });
     setDraft(undefined);
-    show(undefined);
+    choose(undefined);
   };
-  const write = (v: string) => {
-    if (draft === undefined) began.current = base.text;
-    setDraft(v);
-  };
+  const write = (v: string) => setDraft({ from: base.text, open: !!base.open, since, ...draft, text: v });
   const close = () => {
     open.set({ note: null });
     keep();
