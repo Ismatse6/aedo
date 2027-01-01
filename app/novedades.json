@@ -1,15 +1,17 @@
 {
-  "version": "1.0.0",
+  "version": "1.1.0",
   "es": [
-    "Es la primera versión estable de Aedo.",
-    "Aedo es ahora software libre. En Acerca de Aedo tienes el código, las licencias y la privacidad.",
-    "La web se muda a aedo.fyi. Tus libros y tus ajustes siguen en este dispositivo.",
-    "Cuando puedas, actualiza también el servidor de casa. Mientras tanto, seguirá funcionando."
+    "Traduce un libro mientras lo lees, y escúchalo en otro idioma. El original sigue a un toque.",
+    "En las novelas en español, cada personaje puede hablar con su propia voz. Lo tienes en las máscaras, junto al botón de la voz.",
+    "Cuatro narradoras nuevas de España, con nombres griegos: Safo, Ánite, Erina y Corina. Clío se retira, y otros narradores cambian de nombre, pero no de voz.",
+    "En Ajustes, Tarjeta gráfica, ves qué ocupa la memoria y los trabajos en marcha. Antes de empezar uno, sabes si cabe y cuánto tardará.",
+    "Para todo esto, actualiza el servidor de casa con la orden aedo-server update. Después, quien lo administra instala Hermes o Iris en Ajustes, Motores de voz."
   ],
   "en": [
-    "This is the first stable version of Aedo.",
-    "Aedo is now free software. You will find the code, the licences and the privacy details in About Aedo.",
-    "The website is moving to aedo.fyi. Your books and settings stay on this device.",
-    "Update the server at home too when you can. It will keep working in the meantime."
+    "Translate a book as you read it, and listen to it in another language. The original stays one tap away.",
+    "In novels in Spanish, each character can speak with a voice of their own. You will find it in the masks, next to the voice button.",
+    "Four new women narrators from Spain, with Greek names: Safo, Ánite, Erina and Corina. Clío retires, and other narrators change their name but not their voice.",
+    "In Settings, Graphics card, you see what takes the memory and the jobs under way. Before starting one, you know whether it fits and how long it will take.",
+    "For all this, update the server at home with the command aedo-server update. Then, whoever runs it installs Hermes or Iris in Settings, Voice engines."
   ]
 }

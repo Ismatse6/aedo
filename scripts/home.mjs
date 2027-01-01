@@ -9,10 +9,10 @@ const mark = '<svg viewBox="0 0 64 64" width="30" height="30" fill="none" stroke
 const NARRATORS = [
   ['marie', 'Marie', 'French', 'Francés'],
   ['talia', 'Thalia', 'American English', 'Inglés de EE. UU.'],
-  ['clio', 'Clío', 'Latin American Spanish', 'Español de América'],
-  ['anselmo', 'Anselmo', 'Spanish', 'Español'],
+  ['safo', 'Safo', 'Spanish', 'Español'],
+  ['anselmo', 'Píndaro', 'Spanish', 'Español'],
   ['demodoco', 'Demódoco', 'Spanish', 'Español'],
-  ['tomas', 'Tomás', 'Spanish', 'Español'],
+  ['tomas', 'Alceo', 'Spanish', 'Español'],
   ['orfeo', 'Orpheus', 'British English', 'Inglés británico'],
   ['beatrice', 'Beatrice', 'Italian', 'Italiano'],
   ['ines', 'Inês', 'Portuguese', 'Portugués'],
@@ -117,7 +117,8 @@ function home(lang) {
     ${shot('read', t('Reading screen with the current sentence highlighted', 'Pantalla de lectura con la frase actual resaltada'), t('Tap a sentence and the voice goes there.', 'Toca una frase y la voz va allí.'))}
     ${shot('library', t('Library with book covers and filters', 'Biblioteca con portadas y filtros'), t('Every book opens where you left it.', 'Cada libro se abre donde lo dejaste.'))}
     ${shot('book', t('Details of a book, with its year, genre and similar books', 'Ficha de un libro, con su año, su género y libros parecidos'), t('Author, year and genre, filled in for you.', 'Autor, año y género, ya rellenos.'))}
-    ${shot('voices', t('List of narrators', 'Lista de narradores'), t('Twelve voices in six languages.', 'Doce voces en seis idiomas.'))}
+    ${shot('voices', t('List of narrators', 'Lista de narradores'), t('Fifteen voices in six languages.', 'Quince voces en seis idiomas.'))}
+    ${shot('cast', t('The characters of a novel, each one with a voice', 'Los personajes de una novela, cada uno con su voz'), t('In Spanish, every character has a voice.', 'Cada personaje, con su voz.'))}
     ${shot('night', t('Reading screen in the night theme', 'Pantalla de lectura con el tema de noche'), t('A timer for falling asleep.', 'Un temporizador para dormirte.'))}
   </ul></div></div>
 </section>

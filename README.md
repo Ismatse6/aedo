@@ -53,7 +53,10 @@ You can also skip the server and start with your device's own voice. The [guide]
 - Changes its look with several themes, each with its papyrus, light, dark and night tones. You can make your own or import one from Omarchy or T3 Code.
 - Suggests books like the one you are listening to, or that fit a filter when you have none.
 - Runs sealed on Linux, doesn't send a device's key over the network when it is used, and tells you when a new one is linked. The [guide](docs/server.en.md#security) explains the safest way to use it, and where it stops.
-- Has twelve narrators of its own in six languages, plus those of Kokoro.
+- Translates the book as you read it, without leaving it, and reads it with a voice of the other language. The original is one tap away.
+- In a novel in Spanish, works out who is speaking and gives each character a voice. What is not clear gets a mark, and you correct it with a tap.
+- Shows what takes the memory of the graphics card and, before a long job, says whether it fits and how long it will take.
+- Has fifteen narrators of its own in six languages, plus those of Kokoro.
 
 ## How it is made
 
@@ -73,7 +76,7 @@ Aedo is free. If you find it useful, you can [support it on GitHub Sponsors](htt
 
 © 2026 ismatse6. Aedo is free software under the [AGPL 3.0](LICENSE) or any later version: you can use it, change it and share it. If you distribute your own version, or let others use it over a network, you must offer them its code under the same licence.
 
-- **Narrators.** The twelve voices are synthetic: they were made with Qwen3-TTS from written descriptions, without recording anyone. They have the same licence.
+- **Narrators.** The fifteen voices are synthetic: they were made with Qwen3-TTS from written descriptions, without recording anyone. They have the same licence.
 - **Application stores.** An [additional permission](LICENSE-EXCEPTIONS.md) lets Aedo be distributed through them, as long as its code stays available to everyone.
 - **Name and logo.** The licence doesn't cover them. If you publish your own version, give it another name and another logo.
-- **Projects by others.** The voice models, Qwen3-TTS and Kokoro, are Apache 2.0. [qwentts.cpp](https://github.com/ServeurpersoCom/qwentts.cpp), which runs the first one, is MIT. Kokoro also installs espeak-ng, which is GPL 3.0. The rest are in the app, under **Settings**, **About Aedo**, **Licences**.
+- **Projects by others.** The voice models, Qwen3-TTS and Kokoro, are Apache 2.0. [qwentts.cpp](https://github.com/ServeurpersoCom/qwentts.cpp), which runs the first one, is MIT. The models that translate and recognise characters, Gemma 4 and Hy-MT3, are Apache 2.0, and [llama.cpp](https://github.com/ggml-org/llama.cpp), which runs them, is MIT. Kokoro also installs espeak-ng, which is GPL 3.0. The rest are in the app, under **Settings**, **About Aedo**, **Licences**.

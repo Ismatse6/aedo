@@ -2,7 +2,7 @@
 
 The server is a small program that stays on your computer. It receives a sentence, turns it into speech with your graphics card and sends it back to the app. It takes one command to install, and you don't need to know about computers.
 
-Your documents are kept on your phone. Only the sentences you are about to hear travel to the computer, plus the page images if the document is a scan.
+Your documents are kept on your phone. Only the sentences you are about to hear travel to the computer, plus the page images if the document is a scan and, if you ask to translate a book or to give voices to its characters, its text.
 
 ## What you need
 
@@ -17,6 +17,13 @@ Your documents are kept on your phone. Only the sentences you are about to hear 
 | Kokoro | Any computer, even without a graphics card | None | 0.8 GB | Clear and very fast, less expressive |
 
 You don't have to choose: the installer looks at your computer and suggests the best one that fits.
+
+[Translating](#translate-a-book) and giving [a voice to each character](#a-voice-for-each-character) take other engines. They are optional, and you install them later from the app:
+
+| Engine | What it is for | For | Graphics memory | Disk |
+| --- | --- | --- | --- | --- |
+| Hermes | Translates and recognises the characters | A card with 8 GB or more | 7.5 GB | 7.2 GB |
+| Iris | Translates, less fluently | Any computer | 2.5 GB | 2.1 GB |
 
 ## Install it
 
@@ -178,7 +185,7 @@ When you link the first device, Aedo asks who the server is for. If you were alr
 
 ### The administrator
 
-Is the one who can install, activate and remove the voice engines, say who the server is for, who uploads books and how much space they can take, choose how its library looks, remove anyone's books or devices and, in a family, rename the others or remove them. The others listen with the active engine and choose among its voices.
+Is the one who can install, activate and remove the engines, free the graphics card and pause the jobs, say who the server is for, who uploads books and how much space they can take, choose how its library looks, remove anyone's books or devices and, in a family, rename the others or remove them. The others listen with the active engine and choose among its voices.
 
 **In a family, a person administers it.** The first one is whoever uses the device that was linked first, and they do it from all their devices. To let someone else do it too, tap their name in **Family** and, in their menu, press **Make administrator**. The permission stays with the person: if you give someone your old phone and they choose their own name, they administer nothing. Choosing your name doesn't work for anyone either until you confirm it.
 
@@ -269,6 +276,35 @@ There is no copy of the others anywhere else: if you clear the data of the app o
 
 If you don't see the switch, [update the server](#update-and-uninstall).
 
+## Translate a book
+
+Open the book and press **Translate**, at the top. Choose the language and go on reading: the server translates ahead of you, and the voice changes to one of that language. The same button takes you back to the original, at the same sentence. Your notes and bookmarks are valid in both.
+
+The first time, whoever runs the server has to install **Hermes** or **Iris** in **Settings**, **Voice engines**, under **Translation and characters**. With a card of 8 GB it is worth having both: Hermes translates better but does not fit next to the voice, and Iris does.
+
+To download the audio of a translation, the whole book is translated first. A translation made by a computer has mistakes: if a sentence sounds odd, look at it in the original.
+
+## A voice for each character
+
+In a novel in Spanish, translated ones included, the server works out who says each thing, and each character speaks with a voice of their own. It takes **Hermes**.
+
+1. With the book open, press the **masks**, next to the voice button, and then **Analyse characters**. A ring shows how it is going. You can close the app: the analysis goes on.
+2. Once it knows the characters, it gives them voices. Change them right there, or turn off **Read with the voices of the characters** to go back to a single narrator.
+3. Where it is not clear who is speaking there is a mark in the text. Tap it to correct it.
+
+It is not always right: in our tests with 19th-century novels, it got almost nine out of ten speeches.
+
+## What fits in the graphics card
+
+In **Settings**, **Graphics card**, you see what takes its memory: the voice, the engine that translates, other programs and what is free. Also the jobs under way and how long they have left. Any linked device sees it, without the titles of others.
+
+- **The voice is loaded only once**, even if several people are listening.
+- **Hermes and Iris only take it while they work.** They leave when they finish or when you go back to the original.
+- **Before starting**, the app tells you how much it will take and how long. The first times are a rough idea and get better with use.
+- **If it does not fit**, you choose: take turns with the voice, wait until there is room or, to translate, use Iris.
+
+The administrator can also **Free** the voice and **Pause jobs**: translations, analyses and downloads wait until they resume them, even if the server restarts. Whoever is listening does not notice.
+
 ## Audio for a trip
 
 Normally you listen with a connection: the server reads as you go. For a plane or a road without coverage, download the audio first:
@@ -323,8 +359,8 @@ Close the terminal and open another: the command is added when it opens.
 ### The engine doesn't start
 
 - Update the driver of the card and restart. On Linux, with an AMD or Intel card, check that `mesa-vulkan-drivers` is installed (`vulkan-radeon` or `vulkan-intel` on Arch).
-- Close games and programs that use the graphics card. In the app, **Settings**, **Voice engines** shows how much memory is in use.
-- If Aedo is the one getting in the way of a game, open the engine's menu in **Settings**, **Voice engines** and choose **Free the graphics card**.
+- Close games and programs that use the graphics card. In the app, **Settings**, **Graphics card** shows what takes the memory.
+- If Aedo is the one getting in the way of a game, open **Settings**, **Graphics card**, turn on **Pause jobs** and press **Free** next to the voice.
 - Try Hesíodo or Kokoro, which need less.
 - Each engine's log is in the folder that `aedo-server doctor` shows.
 
@@ -344,7 +380,7 @@ The server prepares several sentences ahead. If it still stops, the engine is to
 | `aedo-server wifi` | Opens or closes the way in from the home network: `on` or `off` |
 | `aedo-server update` | Installs the new version; with `--check`, only looks for one; with `--notices off`, stops the notices |
 | `aedo-server engines` | Lists the engines |
-| `aedo-server install kokoro` | Installs another engine |
+| `aedo-server install kokoro` | Installs another engine: `qwen`, `qwen-small`, `kokoro`, `hermes` or `iris` |
 | `aedo-server devices` | Lists the linked devices; with `--remove` and its code, removes one; with `--admin`, makes it an administrator, or no longer (in a family, the person who uses it) |
 | `aedo-server books` | How much space the uploaded books take; with `--limit` and a number, the most in GB; with `--day`, how many each one can upload a day |
 | `aedo-server use` | Who the server is for: `personal`, `family` or `anonymous` |
@@ -395,6 +431,7 @@ It also works the other way round: if you already have an OpenAI-compatible serv
 - Documents and saved audio stay on your phone. The books you upload to your server can be seen by anyone linked to it, except those you upload only for yourself.
 - Your notes stay on your device too. Only those you let others read go to the server. You can have new ones start open to your family, and change it on each one.
 - On a family server, what you read and the list of your books only reach the server if you turn it on yourself, on your device. When you turn it off, they are deleted.
+- If you ask to translate a book or to give voices to its characters, its text goes to your server. It is kept in memory while it works, and never on the disk.
 - Scanned pages and photos travel to your computer, which recognises their text and doesn't keep the image.
 - The title, the author and sometimes the ISBN of your books are sent to [Open Library](https://openlibrary.org), a public catalogue, to find their year and genre, fetch their cover and suggest others in the language of the app. The text is never sent, and nothing about documents that aren't books. You can turn it off in **Settings**, **Books and downloads**.
 - On Android, **Find books on this device** needs permission to see all your files. Aedo only opens PDFs and EPUBs, and only when you ask it to look. Without that permission, everything else works.

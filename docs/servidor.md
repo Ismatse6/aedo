@@ -2,7 +2,7 @@
 
 El servidor es un programa pequeño que se queda en tu ordenador. Recibe una frase, la convierte en voz con tu tarjeta gráfica y se la devuelve a la app. Se instala con una sola orden y no necesitas saber de informática.
 
-Los documentos se guardan en tu móvil. Al ordenador solo llegan las frases que vas a escuchar y, si es un escaneado, la imagen de sus páginas.
+Los documentos se guardan en tu móvil. Al ordenador solo llegan las frases que vas a escuchar, la imagen de las páginas si es un escaneado y, si pides traducir un libro o dar voz a sus personajes, su texto.
 
 ## Qué necesitas
 
@@ -17,6 +17,13 @@ Los documentos se guardan en tu móvil. Al ordenador solo llegan las frases que 
 | Kokoro | Cualquiera, también sin tarjeta gráfica | Ninguna | 0,8 GB | Claro y muy rápido, con menos expresión |
 
 No tienes que elegir: el instalador mira tu equipo y propone el mejor que cabe.
+
+Para [traducir](#traducir-un-libro) y para dar [una voz a cada personaje](#una-voz-para-cada-personaje) hacen falta otros motores. Son opcionales, y se instalan después desde la app:
+
+| Motor | Para qué sirve | Para qué equipo | Memoria gráfica | Disco |
+| --- | --- | --- | --- | --- |
+| Hermes | Traduce y reconoce a los personajes | Tarjeta de 8 GB o más | 7,5 GB | 7,2 GB |
+| Iris | Traduce, con menos soltura | Cualquiera | 2,5 GB | 2,1 GB |
 
 ## Instálalo
 
@@ -178,7 +185,7 @@ Al enlazar el primer dispositivo, Aedo te pregunta para quién es el servidor. S
 
 ### El administrador
 
-Es quien puede instalar, activar y quitar los motores de voz, decir para quién es el servidor, quién sube libros y cuánto pueden ocupar, elegir cómo se ve su biblioteca, quitar libros o dispositivos de cualquiera y, en una familia, cambiar el nombre a los demás o quitarlos. Los demás escuchan con el motor que esté activo y eligen entre sus voces.
+Es quien puede instalar, activar y quitar los motores, liberar la tarjeta gráfica y pausar los trabajos, decir para quién es el servidor, quién sube libros y cuánto pueden ocupar, elegir cómo se ve su biblioteca, quitar libros o dispositivos de cualquiera y, en una familia, cambiar el nombre a los demás o quitarlos. Los demás escuchan con el motor que esté activo y eligen entre sus voces.
 
 **En una familia, administra una persona.** La primera es quien usa el dispositivo que se enlazó primero, y administra desde todos los suyos. Para que otra también pueda, toca su nombre en **Familia** y, en su menú, pulsa **Hacer administrador**. El permiso se queda con ella: si le das a alguien tu móvil viejo y elige su nombre, no administra nada. Que alguien elija el tuyo tampoco le sirve hasta que lo confirmes.
 
@@ -269,6 +276,35 @@ Las demás no tienen copia en ningún otro sitio: si borras los datos de la app 
 
 Si no aparece el interruptor, [actualiza el servidor](#actualizar-y-desinstalar).
 
+## Traducir un libro
+
+Abre el libro y pulsa **Traducir**, arriba. Elige el idioma y sigue leyendo: el servidor traduce por delante de ti, y la voz pasa a una de ese idioma. Con el mismo botón vuelves al original, en la misma frase. Tus notas y marcapáginas valen para los dos.
+
+La primera vez, quien administra el servidor tiene que instalar **Hermes** o **Iris** en **Ajustes**, **Motores de voz**, en el apartado **Traducción y personajes**. Con una tarjeta de 8 GB convienen los dos: Hermes traduce mejor, pero no cabe junto a la voz, e Iris sí.
+
+Para descargar el audio de una traducción, antes se traduce el libro entero. Una traducción hecha por un ordenador tiene errores: si una frase suena rara, mírala en el original.
+
+## Una voz para cada personaje
+
+En una novela en español, también si es traducida, el servidor averigua quién dice cada cosa y cada personaje habla con su voz. Hace falta **Hermes**.
+
+1. Con el libro abierto, pulsa las **máscaras**, junto al botón de la voz, y después **Analizar personajes**. Un anillo enseña cómo va. Puedes cerrar la app: el análisis sigue.
+2. Cuando conoce a los personajes, les reparte las voces. Cámbiaselas ahí mismo, o apaga **Leer con las voces de los personajes** para volver a un solo narrador.
+3. Donde no está claro quién habla hay una marca en el texto. Tócala para corregirlo.
+
+No acierta siempre: en nuestras pruebas con novelas del siglo XIX, atribuyó bien casi nueve de cada diez intervenciones.
+
+## Cuánto cabe en la tarjeta gráfica
+
+En **Ajustes**, **Tarjeta gráfica**, ves qué ocupa su memoria: la voz, el motor que traduce, los demás programas y lo que queda libre. También los trabajos en marcha y lo que les falta. Lo ve cualquier dispositivo enlazado, sin los títulos de los demás.
+
+- **La voz se carga una sola vez**, aunque escuchen varias personas.
+- **Hermes e Iris solo la ocupan mientras trabajan.** La sueltan al terminar o cuando vuelves al original.
+- **Antes de empezar**, la app te dice lo que ocupará y lo que tardará. Los primeros tiempos son aproximados y se afinan con el uso.
+- **Si no cabe**, eliges: trabajar por turnos con la voz, esperar a que haya sitio o, para traducir, usar Iris.
+
+El administrador puede además **Liberar** la voz y **Pausar trabajos**: las traducciones, los análisis y las descargas esperan hasta que los reanude, también si el servidor se reinicia. Quien está escuchando no lo nota.
+
 ## Audio para un viaje
 
 Lo normal es escuchar con conexión: el servidor lee según avanzas. Para un avión o una carretera sin cobertura, descarga antes el audio:
@@ -323,8 +359,8 @@ Cierra la terminal y abre otra: la orden se añade al abrirla.
 ### El motor no arranca
 
 - Actualiza el controlador de la tarjeta y reinicia. En Linux, con una AMD o una Intel, comprueba que está instalado `mesa-vulkan-drivers` (en Arch, `vulkan-radeon` o `vulkan-intel`).
-- Cierra los juegos y programas que ocupen la tarjeta gráfica. En la app, **Ajustes**, **Motores de voz** muestra cuánta memoria hay en uso.
-- Si es Aedo quien estorba a un juego, abre en **Ajustes**, **Motores de voz** el menú del motor y elige **Liberar la tarjeta gráfica**.
+- Cierra los juegos y programas que ocupen la tarjeta gráfica. En la app, **Ajustes**, **Tarjeta gráfica** muestra qué ocupa la memoria.
+- Si es Aedo quien estorba a un juego, abre **Ajustes**, **Tarjeta gráfica**, enciende **Pausar trabajos** y pulsa **Liberar** junto a la voz, cuando no esté leyendo.
 - Prueba con Hesíodo o Kokoro, que piden menos.
 - El registro de cada motor está en la carpeta que indica `aedo-server doctor`.
 
@@ -344,7 +380,7 @@ El servidor prepara varias frases por adelantado. Si aun así se corta, el motor
 | `aedo-server wifi` | Abre o cierra la entrada por la red de casa: `on` u `off` |
 | `aedo-server update` | Instala la versión nueva; con `--check`, solo mira si la hay; con `--notices off`, deja de avisar |
 | `aedo-server engines` | Lista los motores |
-| `aedo-server install kokoro` | Instala otro motor |
+| `aedo-server install kokoro` | Instala otro motor: `qwen`, `qwen-small`, `kokoro`, `hermes` o `iris` |
 | `aedo-server devices` | Lista los dispositivos enlazados; con `--remove` y su código, quita uno; con `--admin`, lo hace administrador, o deja de serlo (en una familia, a la persona que lo usa) |
 | `aedo-server books` | Lo que ocupan los libros subidos; con `--limit` y un número, lo máximo en GB; con `--day`, cuántos puede subir cada uno al día |
 | `aedo-server use` | Para quién es el servidor: `personal`, `family` (familiar) o `anonymous` (anónimo) |
@@ -395,6 +431,7 @@ Y al revés: si ya tienes un servidor compatible con OpenAI, como Kokoro-FastAPI
 - Los documentos y el audio guardado se quedan en tu móvil. Los libros que subas a tu servidor los ve cualquiera que esté enlazado a él, menos los que subas solo para ti.
 - Tus notas también se quedan en tu dispositivo. Al servidor solo van las que dejes leer a los demás. Puedes hacer que las nuevas nazcan abiertas a tu familia, y cambiarlo en cada una.
 - En un servidor familiar, lo que lees y la lista de tus libros solo llegan al servidor si lo enciendes tú, en tu dispositivo. Al apagarlo, se borran.
+- Si pides traducir un libro o dar voz a sus personajes, su texto va a tu servidor. Lo tiene en la memoria mientras trabaja y no lo guarda en el disco.
 - Las páginas escaneadas y las fotos viajan a tu ordenador, que reconoce su texto y no guarda la imagen.
 - El título, el autor y a veces el ISBN de tus libros se envían a [Open Library](https://openlibrary.org), un catálogo público, para saber su año y su género, traer su portada y sugerirte otros en el idioma de la app. Nunca se envía el texto, ni nada de los documentos que no son libros. Se apaga en **Ajustes**, **Libros y descargas**.
 - En Android, **Buscar libros en este dispositivo** necesita permiso para ver todos tus archivos. Aedo solo abre PDF y EPUB, y solo cuando le pides que busque. Sin ese permiso, lo demás funciona igual.

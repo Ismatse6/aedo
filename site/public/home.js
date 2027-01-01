@@ -243,7 +243,7 @@
   const VERSES = {
     marie: ['fr', 'Ô Muse, conte-moi l’aventure de l’Inventif, celui qui pilla Troie et qui, pendant des années, erra.'],
     talia: ['en', EN], orfeo: ['en', EN],
-    clio: ['es', ES], anselmo: ['es', ES], demodoco: ['es', ES], tomas: ['es', ES],
+    safo: ['es', ES], anselmo: ['es', ES], demodoco: ['es', ES], tomas: ['es', ES],
     beatrice: ['it', 'Musa, quell’uom di multiforme ingegno dimmi, che molto errò, poich’ebbe a terra gittate d’Ilïòn le sacre torri.'],
     ines: ['pt', 'Fala-me, Musa, do homem astuto que tanto vagueou, depois de destruir a cidade sagrada de Troia.'],
     walther: ['de', 'Sage mir, Muse, die Taten des vielgewanderten Mannes, welcher so weit geirrt, nach der heiligen Troja Zerstörung.'],
