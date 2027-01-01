@@ -317,7 +317,8 @@ dialog .tips { margin-top: 4px; }
 .list .doc h2 { -webkit-line-clamp: 1; padding: 0; }
 .list .doc .foot > p:not(.by) { display: inline; }
 .list .doc .foot > p:not(.by, .only) + p:not(.by)::before { content: ' · '; }
-.list .doc .menu-at { top: 50%; margin: 0; translate: 0 -50%; }
+/* Centred without moving it: with `translate`, its menu would stay under the next books. */
+.list .doc .menu-at { inset-block: 0; margin: 0; display: flex; align-items: center; }
 .list .importing { grid-template-rows: auto auto; }
 .list .importing .cover { grid-row: span 2; }
 .list .importing .cover svg { width: 30px; }

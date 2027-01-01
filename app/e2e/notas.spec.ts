@@ -145,7 +145,7 @@ test('cambiar el idioma del texto no mueve de sitio', async ({ page }) => {
   const at = (await page.locator('.s.on').textContent())!;
   for (const lang of ['en', 'ja', 'es']) {
     await page.getByRole('button', { name: 'Aspecto' }).click();
-    await page.locator('dialog select').selectOption(lang);
+    await page.getByLabel('Idioma del texto').selectOption(lang);
     await page.keyboard.press('Escape');
     await expect(page.locator('.s.on')).toContainText(at.slice(0, 20));
     await expect(page.locator('.s.on')).toBeInViewport();

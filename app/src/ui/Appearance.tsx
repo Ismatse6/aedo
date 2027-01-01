@@ -1,7 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { useT, type Key, type T } from '../lib/i18n';
 import { toast } from '../lib/library';
-import { lookOf, looksOf, realTone, settings, useSettings, type Tone } from '../lib/settings';
+import { lookOf, looksOf, realTone, settings, useSettings, type Settings, type Tone } from '../lib/settings';
 import { BadTheme, color, fetchTheme, readTheme, sideOf, varsOf, writeTheme, type Look, type Real, type Side } from '../lib/themes';
 import { Icon } from './icons';
 import { copyText, Segmented, Sheet, Slider, Switch } from './kit';
@@ -181,6 +181,18 @@ export function Listening() {
     <>
       <Switch label={t('highlightWords')} checked={s.highlightWords} onChange={(highlightWords) => settings.set({ highlightWords })} />
       <Switch label={t('autoScroll')} checked={s.autoScroll} onChange={(autoScroll) => settings.set({ autoScroll })} />
+      <label className="setrow">
+        {t('onResume')}
+        <select className="field fit" value={s.onResume} onChange={(e) => settings.set({ onResume: e.target.value as Settings['onResume'] })}>
+          {(['back', 'exact', 'sentence', 'block'] as const).map((v) => <option key={v} value={v}>{t(`rs_${v}`)}</option>)}
+        </select>
+      </label>
+      {s.onResume === 'back' && (
+        <div>
+          <div className="row"><span className="grow">{t('backSeconds')}</span><span className="hint">{t('secs', { n: s.backSeconds })}</span></div>
+          <Slider label={t('backSeconds')} text={t('secs', { n: s.backSeconds })} min={1} max={60} step={1} value={s.backSeconds} onChange={(backSeconds) => settings.set({ backSeconds })} />
+        </div>
+      )}
     </>
   );
 }

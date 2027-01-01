@@ -1,4 +1,4 @@
-import { clip, isSaved } from './clips';
+import { clip, clipKey, isSaved, lasts } from './clips';
 import { castKey, change, changed, dress, fill, give, mayCast, NARRATOR, undress, voiceBy } from './cast';
 import { putDoc, type AudioClip } from './db';
 import { loadDeviceVoices } from './device';
@@ -78,6 +78,10 @@ let misses = 0;
 /** When the voice of the browser was last cut in the middle of something. */
 let silenced = 0;
 let utter: { started: number; rate: number; char: number } | null = null;
+/** Seconds of the sentence that had been heard at the pause, until it goes on. Undefined when the reading was not stopped here, but sent here. */
+let paused: number | undefined;
+/** From where the current sentence has to begin, until it does: a second of it, or some seconds before its end. */
+let start: { at: number } | { left: number } | null = null;
 
 const segsCache = new WeakMap<Chapter, { lang: string; segs: Segment[] }>();
 function segmentsOf(d: DocMeta, c: DocContent, chapter: number): Segment[] {
@@ -189,6 +193,7 @@ export async function openDoc(id: string): Promise<boolean> {
   const at = seat(own, content);
   const chapter = Math.min(at.chapter, content.chapters.length - 1);
   const segments = segmentsOf(doc, content, chapter);
+  paused = own.within;
   player.set({
     doc, content, chapter, segments, index: Math.min(at.segment, Math.max(0, segments.length - 1)), problem: null,
     voice: voiceOf(doc) ?? standInVoice(doc.lang), standIn: false, ended: false,
@@ -218,13 +223,13 @@ let saveTimer: ReturnType<typeof setTimeout> | undefined;
 async function savePosition(now = false) {
   clearTimeout(saveTimer);
   const write = () => {
-    const { doc, content, chapter, index, segments, ended } = player.get();
+    const { doc, content, chapter, index, segments, ended, playing } = player.get();
     if (!doc || !content) return;
     const latest = library.get().docs.find((d) => d.id === doc.id);
     if (!latest) return;
     const here = segments[index];
     if (doc.tongue?.on) look(doc.id, doc.tongue.to, [chapter, here?.block ?? 0], isRaw(content, chapter, here));
-    const next: DocMeta = { ...latest, position: { chapter, segment: index }, spot: (doc.tongue?.on || content.cast) && here ? stamp({ chapter, block: here.block, from: here.from }, content, doc) : undefined, progress: ended ? 1 : progressAt(doc, content, chapter, segments[index]), openedAt: Date.now(), page: pageAt(latest, content, chapter, segments[index]) };
+    const next: DocMeta = { ...latest, position: { chapter, segment: index }, within: start ? ('at' in start ? start.at : undefined) : (paused ?? (playing && now ? elapsed() : undefined)), spot: (doc.tongue?.on || content.cast) && here ? stamp({ chapter, block: here.block, from: here.from }, content, doc) : undefined, progress: ended ? 1 : progressAt(doc, content, chapter, segments[index]), openedAt: Date.now(), page: pageAt(latest, content, chapter, segments[index]) };
     // PDFs added before their pages were counted.
     if (!next.pages && content.chapters.some((c) => c.blocks.some((b) => b.lines))) next.pages = pagesOf(latest, content);
     if (ended) next.finishedAt = Date.now();
@@ -234,6 +239,12 @@ async function savePosition(now = false) {
   };
   if (now) write();
   else saveTimer = setTimeout(write, 600);
+}
+
+/** Seconds of the current sentence that have been heard, at normal speed. */
+function elapsed(): number | undefined {
+  if (utter) return Math.max(0, ((Date.now() - utter.started) / 1000) * utter.rate);
+  return loaded && audio && url && audio.src === url ? Math.round(audio.currentTime * 10) / 10 : undefined;
 }
 
 /** Characters from the beginning of the document. */
@@ -370,6 +381,7 @@ export async function step(dir: 1 | -1, natural = false) {
   if (natural) listened += player.get().segments[index].text.length;
   if (natural && ((typeof sleep === 'number' && Date.now() >= sleep) || (sleep === 'chapter' && next.chapter !== chapter))) {
     halt();
+    paused = 0;
     const { doc, content } = player.get();
     player.set({ playing: false, waiting: false, sleep: null, chapter: next.chapter, index: next.index, segments: segmentsOf(doc!, content!, next.chapter) });
     moveLast();
@@ -378,6 +390,8 @@ export async function step(dir: 1 | -1, natural = false) {
     return;
   }
   if (natural) {
+    // It was of the sentence that is left behind.
+    start = null;
     const { doc, content } = player.get();
     if (next.chapter !== chapter) player.set({ chapter: next.chapter, segments: segmentsOf(doc!, content!, next.chapter), index: next.index });
     else player.set({ index: next.index });
@@ -409,6 +423,50 @@ export function stepBlock(dir: 1 | -1) {
   goTo(prev.chapter, segs.findIndex((s) => s.block === segs[prev.index].block));
 }
 
+/** Leaves a document as if it had never been opened. If it is the open one, it stays there, at its first sentence. */
+export async function restart(id: string) {
+  if (player.get().doc?.id === id) {
+    pause();
+    goTo(0, 0, false);
+  }
+  await patchDoc(id, { finishedAt: undefined, progress: 0, position: { chapter: 0, segment: 0 }, within: undefined, spot: undefined, last: undefined });
+}
+
+type Seat = { chapter: number; index: number };
+
+/** Where to go on from after a pause, when it is in the same sentence or at the beginning of its paragraph. Null: it is further back. */
+function resumeHere(from: number): (Seat & { at: number }) | null {
+  const { chapter, segments, index } = player.get();
+  const { onResume, backSeconds, rate } = settings.get();
+  if (onResume === 'exact') return { chapter, index, at: from };
+  if (onResume === 'sentence') return { chapter, index, at: 0 };
+  if (onResume === 'block') return { chapter, index: segments.findIndex((s) => s.block === segments[index].block), at: 0 };
+  const at = from - backSeconds * rate;
+  return at >= 0 || !neighbour(chapter, index, -1) ? { chapter, index, at: Math.max(0, at) } : null;
+}
+
+/** The sentence that was sounding some seconds before the beginning of this one, and how much of it was left. */
+async function before(seconds: number, voice: VoiceRef): Promise<Seat & { left: number }> {
+  const { doc, content, chapter, index } = player.get();
+  let at: Seat & { left: number } = { chapter, index, left: Infinity };
+  let last = at;
+  for (let left = seconds; left > 0; ) {
+    const seat = neighbour(at.chapter, at.index, -1);
+    if (!seat) return { ...at, left: Infinity };
+    at = { ...seat, left };
+    const segs = segmentsOf(doc!, content!, seat.chapter);
+    const text = spoken(segs[seat.index], opts());
+    if (!text) continue;
+    const pause = rest(segs, seat.index, content!.chapters[seat.chapter].blocks);
+    const known = await lasts(clipKey(doc!.id, toned(segs[seat.index], voice), text, pause, shownIn(doc!)));
+    // Without its server, it does not leave what is here for something that cannot be heard.
+    if (!known && voice.source !== 'device' && (doc!.saved || status.get().state !== 'online')) return last;
+    left -= known || text.length / CPS + pause;
+    last = { ...at, left: Infinity };
+  }
+  return at;
+}
+
 export async function play() {
   const { doc, ended, segments } = player.get();
   if (!doc) return;
@@ -438,7 +496,10 @@ export async function play() {
   if (voice.source === server?.id && settings.get().lastVoices[baseLang(doc.lang)]?.id !== voice.id)
     settings.set((s) => ({ lastVoices: { ...s.lastVoices, [baseLang(doc.lang)]: voice } }));
   const changed = player.get().voice?.id !== voice.id || player.get().voice?.source !== voice.source;
-  const resume = !changed && !isLive(voice) && loaded && loaded.key === currentKey(voice) && a.src === url && !a.ended && url;
+  const from = paused;
+  const to = from === undefined ? undefined : resumeHere(from);
+  const same = to !== null && (!to || (to.index === player.get().index && to.chapter === player.get().chapter));
+  const resume = same && !start && !changed && !isLive(voice) && loaded && loaded.key === currentKey(voice) && a.src === url && !a.ended && url;
   player.set({ playing: true, waiting: false, problem: null, voice, standIn });
   heard = false;
   skipped = false;
@@ -446,6 +507,8 @@ export async function play() {
   session();
   if (resume) {
     a.playbackRate = settings.get().rate;
+    if (to && to.at < a.currentTime) a.currentTime = to.at;
+    paused = undefined;
     try {
       await a.play();
       prefetch(run);
@@ -455,6 +518,28 @@ export async function play() {
     return session();
   }
   if (!isLive(voice)) claim(a);
+  if (from !== undefined) {
+    const mine = ++run;
+    const { backSeconds, rate } = settings.get();
+    let seat: Seat & ({ at: number } | { left: number }) = to!;
+    while (!to) {
+      const { content } = player.get();
+      seat = await before(backSeconds * rate - from, voice);
+      if (mine !== run || !player.get().playing) return;
+      // A paragraph translated in the meantime has other sentences.
+      if (player.get().content === content) break;
+    }
+    const { doc: d, content } = player.get();
+    paused = undefined;
+    if (!same) {
+      ahead.abort();
+      forget();
+      loaded = null;
+      player.set({ chapter: seat.chapter, index: seat.index, segments: segmentsOf(d!, content!, seat.chapter) });
+      void savePosition();
+    }
+    start = 'at' in seat ? { at: seat.at } : { left: seat.left };
+  }
   await speak();
 }
 
@@ -473,6 +558,8 @@ const currentKey = (v: VoiceRef) => {
 };
 
 export function pause() {
+  // Stopped again before it sounded, `paused` or `start` still say where it was.
+  if (player.get().playing && !start) paused ??= elapsed() ?? 0;
   player.set({ playing: false, waiting: false });
   if (utter) {
     run++;
@@ -494,6 +581,8 @@ function halt() {
   soon.abort();
   ahead.abort();
   forget();
+  paused = undefined;
+  start = null;
   loaded = null;
   utter = null;
   audio?.pause();
@@ -687,6 +776,14 @@ function watch() {
 }
 if (typeof window !== 'undefined') setInterval(watch, 1000);
 
+/** Until then, it cannot be sent to a second of it. */
+const measured = (a: HTMLAudioElement) =>
+  new Promise<void>((done) => {
+    if (a.readyState >= 1) return done();
+    // Not `abort`: that one is of what was in the player before, and arrives late.
+    for (const e of ['loadedmetadata', 'error']) a.addEventListener(e, () => done(), { once: true });
+  });
+
 /** Plays the current sentence: in the player where it was waiting, or in the one that has just finished. */
 async function sound(c: AudioClip, text: string, mine: number, hot?: NonNullable<typeof ready>) {
   const voice = player.get().voice!;
@@ -703,6 +800,13 @@ async function sound(c: AudioClip, text: string, mine: number, hot?: NonNullable
   // The other one ends its last silence by itself.
   if (before && before !== a) idle = before;
   if (old && old !== url) setTimeout(() => URL.revokeObjectURL(old), hot?.a ? 3000 : 0);
+  const from = start && ('at' in start ? start.at : c.duration - start.left);
+  if (from && from > 0) {
+    await measured(a);
+    if (mine !== run || !player.get().playing) return;
+    a.currentTime = Math.min(from, Math.max(0, a.duration - 0.3) || 0);
+  }
+  start = null;
   const since = performance.now();
   await a.play();
   if (mine !== run) return;
@@ -794,13 +898,17 @@ function speakDevice(text: string, voice: VoiceRef, mine: number) {
   };
   u.onend = () => {
     clearTimeout(mute);
-    if (mine === run && player.get().playing) void step(1, true);
+    if (mine !== run) return;
+    utter = null;
+    if (player.get().playing) void step(1, true);
   };
   u.onerror = (e) => {
     clearTimeout(mute);
     if (mine === run && e.error !== 'interrupted' && e.error !== 'canceled') fail('device');
   };
   utter = { started: Date.now(), rate: u.rate, char: -1 };
+  // It cannot begin in the middle.
+  start = null;
   loaded = { key: '', words: wordTimeline(player.get().segments[player.get().index].text), spoken: text, pause: 0 };
   speechSynthesis.cancel();
   // Some browsers lose what they are told right after being silenced.
@@ -875,7 +983,7 @@ export async function patchDoc(id: string, patch: Partial<DocMeta>) {
     fresh = await contentOf({ ...cur, lang: patch.lang! });
     const chapter = open ? s.chapter : cur.position.chapter;
     const was = content?.chapters[chapter] && (open ? s.segments[s.index] : segmentsOf(cur, content, chapter)[cur.position.segment]);
-    if (was) patch = { ...patch, position: { chapter, segment: segmentAt(segmentsOf({ ...cur, lang: patch.lang! }, fresh!, chapter), was) } };
+    if (was) patch = { ...patch, position: { chapter, segment: segmentAt(segmentsOf({ ...cur, lang: patch.lang! }, fresh!, chapter), was) }, within: undefined };
   }
   const next = { ...(library.get().docs.find((d) => d.id === id) ?? cur), ...patch };
   library.set((l) => ({ docs: l.docs.map((d) => (d.id === id ? next : d)) }));
@@ -991,7 +1099,7 @@ export async function turnTo(id: string, to: string | null, how?: How) {
   const segments = segmentsOf(face, content, chapter);
   const index = Math.max(0, segmentAt(segments, into(place, content, face)));
   const s2 = segments[index];
-  const done: DocMeta = { ...next, position: { chapter, segment: index }, spot: to && s2 ? stamp({ chapter, block: s2.block, from: s2.from }, content, face) : undefined };
+  const done: DocMeta = { ...next, position: { chapter, segment: index }, within: undefined, spot: to && s2 ? stamp({ chapter, block: s2.block, from: s2.from }, content, face) : undefined };
   library.set((l) => ({ docs: l.docs.map((d) => (d.id === id ? done : d)) }));
   if (open) {
     halt();
@@ -1049,7 +1157,7 @@ export async function reseat(id: string, to: string | undefined, how: () => Prom
   const now = s && (await placeOf());
   if (!now) return;
   const { chapter } = now.own.position;
-  await patchDoc(id, { position: { chapter, segment: segmentAt(now.segs, s) }, spot: stamp({ chapter, block: s.block, from: s.from }, now.content, now.own) });
+  await patchDoc(id, { position: { chapter, segment: segmentAt(now.segs, s) }, within: undefined, spot: stamp({ chapter, block: s.block, from: s.from }, now.content, now.own) });
 }
 
 changed.subscribe(() => {

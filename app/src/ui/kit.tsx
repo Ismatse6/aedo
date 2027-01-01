@@ -67,13 +67,13 @@ export function MenuButton({ items, label, className, children, onOpen }: { item
     const b = wrap.current.getBoundingClientRect();
     // Its rectangle would be measured mid-animation, a little smaller than it ends up.
     const m = { width: menu.current.offsetWidth, height: menu.current.offsetHeight };
-    const area = wrap.current.closest('.scroll')?.getBoundingClientRect() ?? { top: 0, bottom: innerHeight };
+    const area = wrap.current.closest('.scroll')?.getBoundingClientRect() ?? { top: 0, bottom: innerHeight, left: 0, right: innerWidth };
     const [from, to] = [Math.max(0, area.top) + 8, Math.min(innerHeight, area.bottom) - 8];
     const height = Math.min(m.height, to - from);
     const wanted = b.bottom + 6 + height > to && b.top - 6 - height >= from ? b.top - 6 - height : b.bottom + 6;
     setPos({
       top: Math.max(from, Math.min(wanted, to - height)) - b.top,
-      left: Math.max(12, Math.min(b.right - m.width, innerWidth - m.width - 12)) - b.left,
+      left: Math.max(area.left + 12, Math.min(b.right - m.width, area.right - m.width - 12)) - b.left,
       ...(height < m.height && { maxHeight: height, overflowY: 'auto' }),
     });
     menu.current.querySelector<HTMLButtonElement>('[aria-checked="true"], button')?.focus({ preventScroll: true });
