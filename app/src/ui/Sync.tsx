@@ -60,8 +60,10 @@ export function Syncing({ s, info }: { s: ServerConfig; info: ServerInfo }) {
             {info.sync.asks.map((d) => (
               <li key={d.device} className="row wrap">
                 <Icon name="phone" /><b className="grow">{d.name || '—'}</b>
-                <button className="btn small" onClick={() => void accept(s, d.device, false).catch(oops)}>{t('syncNo')}</button>
-                <button className="btn small main" onClick={() => void accept(s, d.device, true).catch(oops)}>{t('syncYes')}</button>
+                <span className="row" style={{ marginLeft: 'auto' }}>
+                  <button className="btn small" onClick={() => void accept(s, d.device, false).catch(oops)}>{t('syncNo')}</button>
+                  <button className="btn small main" onClick={() => void accept(s, d.device, true).catch(oops)}>{t('syncYes')}</button>
+                </span>
               </li>
             ))}
           </ul>

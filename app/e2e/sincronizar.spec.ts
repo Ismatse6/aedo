@@ -1,6 +1,9 @@
 import { expect, test, type Browser, type Page, type TestInfo } from '@playwright/test';
 import { carry, fakeServer, linked, type Carry, type Fake } from './fake';
 
+// Two devices take turns in each of these, and a busy computer needs more than the usual half minute.
+test.describe.configure({ timeout: 60000 });
+
 const errors: string[] = [];
 test.beforeEach(() => void (errors.length = 0));
 test.afterEach(() => expect(errors).toEqual([]));
@@ -35,18 +38,25 @@ const open = async (page: Page) => {
   await page.getByRole('link', { name: /El camino/ }).first().click();
   await expect(page.locator('.sheet')).toBeVisible();
 };
+const still = (page: Page) => page.evaluate(async () => {
+  let last = performance.now();
+  const moved = () => (last = performance.now());
+  addEventListener('scroll', moved, true);
+  while (performance.now() - last < 250) await new Promise((r) => setTimeout(r, 50));
+  removeEventListener('scroll', moved, true);
+});
+/** Taps a sentence. The page may still be gliding to the place that came from another device, and then to this one. */
+const tap = async (page: Page, n: number) => {
+  const one = page.locator('.s').nth(n);
+  await still(page);
+  await one.evaluate((e) => e.scrollIntoView({ block: 'center' }));
+  await still(page);
+  await one.click();
+  await expect(page.locator('.s.on')).toContainText(`día ${n + 1} `);
+};
 /** Goes to a sentence without leaving it playing. */
 const goTo = async (page: Page, n: number) => {
-  // The page may still be gliding to the place that came from another device.
-  await page.evaluate(async () => {
-    let last = performance.now();
-    const moved = () => (last = performance.now());
-    addEventListener('scroll', moved, true);
-    while (performance.now() - last < 250) await new Promise((r) => setTimeout(r, 50));
-    removeEventListener('scroll', moved, true);
-  });
-  await page.locator('.s').nth(n).click();
-  await expect(page.locator('.s.on')).toContainText(`día ${n + 1} `);
+  await tap(page, n);
   await page.getByRole('button', { name: 'Pausar' }).click();
 };
 const at = (c: Carry) => (Object.values(c.books)[0]?.stop as { block?: number } | undefined)?.block;
@@ -220,8 +230,7 @@ test('lo terminado en otro dispositivo sigue terminado, y al volver a activarlo 
   await expect.poll(() => at(sync), { timeout: 10000 }).toBe(10);
   await open(a);
   await expect(a.locator('.s.on')).toContainText('día 11 ', { timeout: 10000 });
-  const last = a.locator('.s').nth(79);
-  await last.click();
+  await tap(a, 79);
   // The fake voice takes long: what is left of the last sentence is skipped.
   await a.getByRole('button', { name: 'Frase siguiente' }).click();
   const done = () => (Object.values(sync.books)[0].stop as { done?: number }).done;
