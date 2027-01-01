@@ -274,6 +274,8 @@ export interface Carried {
   marks?: Mark[];
   notes?: Omit<Note, 'doc'>[];
   gone?: Record<string, number>;
+  /** Notes that were closed, when they do not fit whole. */
+  shut?: Record<string, number>;
 }
 export interface SyncInfo {
   state: 'off' | 'waiting' | 'on';

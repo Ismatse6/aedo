@@ -138,10 +138,12 @@ export interface Note {
   quote?: string;
   /** Those who use the server can read it too. */
   open?: boolean;
+  /** When that was last chosen, one way or the other. */
+  shown?: number;
 }
 
 /** What someone else has written about a book of the server. */
-export interface TheirNote extends Omit<Note, 'doc' | 'open'> {
+export interface TheirNote extends Omit<Note, 'doc' | 'open' | 'shown'> {
   by: string;
   /** The person of the family, when the server is one. */
   who?: string;
@@ -223,6 +225,8 @@ export interface DocMeta {
   stop?: Stop;
   /** The name of its text, by which another device of the person knows that it is the same book. */
   print?: string;
+  /** How many paragraphs each of its chapters has: the same text may be divided in another way elsewhere. */
+  parts?: number[];
   /** Bookmarks and notes that were taken away, and when, so that another device does not bring them back. */
   gone?: Record<string, number>;
   /** Another device went on reading: which one, and where this one was. It is said when the document is opened. */

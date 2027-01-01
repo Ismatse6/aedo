@@ -176,6 +176,20 @@ test('una nota abierta aquí no deshace lo que se hace con ella en otro disposit
   await b.waitForTimeout(3000);
   await expect(b.locator('.pin')).toHaveCount(0);
   await expect(a.locator('.pin')).toHaveCount(0);
+  // What was being written when it was deleted there stays, as a note that only this person reads.
+  await goTo(a, 5);
+  await a.getByRole('button', { name: 'Poner una nota en esta frase' }).click();
+  await field(a).fill('Otra');
+  await a.locator('dialog').getByRole('button', { name: 'Guardar' }).click();
+  await b.locator('.pin').first().click({ timeout: 10000 });
+  await field(b).fill('A medias');
+  await a.locator('.pin').first().click();
+  await a.locator('dialog').getByRole('button', { name: 'Eliminar' }).click();
+  await expect(b.locator('.pin')).toHaveCount(0, { timeout: 10000 });
+  await b.locator('dialog').getByRole('button', { name: 'Guardar' }).click();
+  await a.locator('.pin').first().click({ timeout: 10000 });
+  await expect(field(a)).toHaveValue('A medias');
+  await expect(b.locator('.pin')).toHaveCount(1);
 });
 
 test('lo terminado en otro dispositivo sigue terminado, y al volver a activarlo no falta nada', async ({ browser }, info) => {

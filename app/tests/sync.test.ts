@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { blend, factsOf, later, packed, printOf } from '../src/lib/sync';
+import { blend, factsOf, flat, later, packed, placeIn, printOf } from '../src/lib/sync';
 import type { DocMeta, Note } from '../src/lib/types';
 
 const note = (o: Partial<Note>): Note => ({ id: 'n', doc: 'a', text: 'x', at: 1, ...o });
@@ -32,6 +32,25 @@ test('una nota borrada y recuperada en otro dispositivo se queda', () => {
   const { put, drop } = blend('a', [note({ at: 1 })], { notes: [note({ text: 'otra vez', edited: 60 })], gone: { n: 30 } }, {}, 40);
   expect(put.map((n) => n.text)).toEqual(['otra vez']);
   expect(drop).toEqual([]);
+});
+
+test('corregir una nota no la vuelve a abrir a los demás, ni cerrarla deshace la corrección', () => {
+  const closed = note({ at: 1, shown: 30 });
+  const fixed = note({ at: 1, open: true, shown: 20, text: 'corregida', edited: 40 });
+  expect(blend('a', [closed], { notes: [fixed] }, {}, 50).put).toMatchObject([{ text: 'corregida', open: undefined, shown: 30 }]);
+  expect(blend('a', [fixed], { notes: [closed] }, {}, 50).put).toMatchObject([{ text: 'corregida', edited: 40, open: undefined, shown: 30 }]);
+  expect(blend('a', [closed], { notes: [closed] }, {}, 50).put).toEqual([]);
+});
+
+test('un sitio del texto es el mismo aunque los capítulos se hayan partido de otra manera', () => {
+  const p = { chapter: 2, block: 1, from: 7, last: 2, to: 3 };
+  const wire = flat(p, [3, 0, 4]);
+  expect(wire).toEqual({ chapter: 0, block: 4, from: 7, last: 5, to: 3 });
+  expect(placeIn(wire, [3, 0, 4])).toEqual(p);
+  expect(placeIn(wire, [7])).toEqual(wire);
+  // What went from one chapter into another stays in the first one.
+  expect(placeIn(wire, [5, 2])).toEqual({ ...wire, last: 4 });
+  expect(placeIn({ chapter: 0, block: 7, from: 0 }, [3, 4])).toBeUndefined();
 });
 
 test('solo se manda lo que ha cambiado', () => {

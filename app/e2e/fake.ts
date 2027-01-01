@@ -115,7 +115,7 @@ export interface Carry {
   rev: number;
   on: { id: string; name: string }[];
   asks: { id: string; name: string }[];
-  books: Record<string, { rev: number; from: string; stop?: { at: number; by: string }; marks: Record<string, { id: string; at: number }>; notes: Record<string, { id: string; at: number; edited: number }>; gone: Record<string, number> }>;
+  books: Record<string, { rev: number; from: string; stop?: { at: number; by: string }; marks: Record<string, { id: string; at: number }>; notes: Record<string, { id: string; at: number; edited: number; shown: number; open?: boolean }>; gone: Record<string, number> }>;
 }
 export const carry = (): Carry => ({ rev: 0, on: [], asks: [], books: {} });
 
@@ -307,7 +307,7 @@ export async function fakeServer(page: Page, o: Partial<Fake> = {}, base = SERVE
     if (path === '/api/sync/books' && f.sync) {
       const c = f.sync;
       if (mySync().state !== 'on') return json(r, { detail: 'No está activada.' }, 409);
-      const b = q.postDataJSON() as { since: number; want: string[]; books: Record<string, { stop?: { at: number }; marks?: { id: string; at: number }[]; notes?: { id: string; at: number; edited: number }[]; gone?: Record<string, number> }> };
+      const b = q.postDataJSON() as { since: number; want: string[]; books: Record<string, { stop?: { at: number }; marks?: { id: string; at: number }[]; notes?: { id: string; at: number; edited: number; shown: number; open?: boolean }[]; gone?: Record<string, number> }> };
       const news = Object.keys(c.books).filter((k) => c.books[k].rev > b.since);
       for (const [k, x] of Object.entries(b.books)) {
         const old = (c.books[k] ??= { rev: 0, from: me, marks: {}, notes: {}, gone: {} });
@@ -315,7 +315,11 @@ export async function fakeServer(page: Page, o: Partial<Fake> = {}, base = SERVE
         if (x.stop && x.stop.at > (old.stop?.at ?? -1)) old.stop = { ...x.stop, by: c.on.find((d) => d.id === me)!.name };
         Object.assign(old.gone, x.gone);
         for (const m of x.marks ?? []) old.marks[m.id] ??= m;
-        for (const n of x.notes ?? []) if (!(old.notes[n.id]?.edited >= n.edited)) old.notes[n.id] = n;
+        for (const n of x.notes ?? []) {
+          const o = old.notes[n.id];
+          const who = o && o.shown > n.shown ? o : n;
+          old.notes[n.id] = { ...(o && o.edited >= n.edited ? o : n), shown: who.shown, open: who.open };
+        }
         for (const [id, at] of Object.entries(old.gone)) {
           if (old.marks[id]?.at <= at) delete old.marks[id];
           if (old.notes[id]?.edited <= at) delete old.notes[id];

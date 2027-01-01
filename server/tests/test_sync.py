@@ -144,7 +144,9 @@ def test_only_what_is_new_travels(both, monkeypatch):
     assert swap(c, since=got["rev"], group=got["group"])["books"] == {}
     # Un libro recién añadido pide lo suyo, aunque sea de antes.
     assert swap(c, since=got["rev"], group=got["group"], want=[A])["books"].keys() == {A}
-    assert swap(c, since=got["rev"], group="otro")["books"].keys() == {A, B}
+    assert swap(c, since=got["rev"])["books"].keys() == {A, B}
+    # Lo de otro grupo no entra en este.
+    assert c.post("/api/sync/books", json={"books": {B: {"stop": stop(9)}}, "group": "otro"}).status_code == 409
     # A trozos si son muchos, sin perder ninguno.
     monkeypatch.setattr(sync, "BATCH", 1)
     one = swap(c, other)
@@ -177,7 +179,12 @@ def test_the_last_one_out_takes_everything(both):
     assert swap(c, other)["books"].keys() == {A}
     c.delete(f"/api/devices/{device(c, other)}")
     c.get("/api/info")
-    assert [p.name for p in (store.root / "sync").iterdir()] == ["groups.json"]
+    for _ in range(50):
+        if not list((store.root / "sync").glob("*/*")):
+            break
+        time.sleep(0.02)
+    assert not [p for p in (store.root / "sync").iterdir() if p.is_dir()]
+    assert "algo" not in "".join(p.read_text() for p in (store.root / "sync").iterdir())
 
 
 @pytest.mark.parametrize(
@@ -195,6 +202,10 @@ def test_the_last_one_out_takes_everything(both):
             }
         },
         {A: {"stop": stop(at=float("1e300"))}},
+        {
+            A: {"shut": {"n": 1}, "notes": [{"id": "n", "at": "hoy", "text": "x", "shown": "ayer", "edited": []}]},
+            B: {"shut": [3]},
+        },
     ],
 )
 def test_nonsense_is_left_out(both, bad):
@@ -247,12 +258,12 @@ def test_a_note_closed_on_one_device_is_closed_for_everyone_at_once(both):
     # La traen los dos, pero es una.
     assert [n["id"] for n in c.get(url, headers=reader).json()["notes"]] == ["n1"]
     assert c.get(url).json()["notes"] == []
-    swap(c, other, books={book: {"notes": [{**opened, "edited": now() - 500}]}})
+    swap(c, other, books={book: {"notes": [{**opened, "shown": now() - 500}]}})
     assert c.get(url, headers=reader).json()["notes"] == []
     # El que no se ha enterado la vuelve a traer, y no vale.
     c.post(url, json={"name": "Ana", "notes": [opened]})
     assert c.get(url, headers=reader).json()["notes"] == []
-    c.post(url, json={"name": "Ana", "notes": [{**opened, "edited": now()}]})
+    c.post(url, json={"name": "Ana", "notes": [{**opened, "shown": now()}]})
     assert len(c.get(url, headers=reader).json()["notes"]) == 1
 
 
@@ -304,7 +315,7 @@ def test_closing_a_note_makes_room_even_when_there_is_none(both, monkeypatch):
     c.post(url, json={"name": "Ana", "notes": [opened]})
     monkeypatch.setattr(sync, "SIZE", 10)
     # Lo demás no cabe, pero la nota deja de verse.
-    books = {B: {"stop": stop()}, book: {"notes": [{**opened, "edited": now() - 500}]}}
+    books = {B: {"stop": stop()}, book: {"notes": [{**opened, "shown": now() - 500}]}}
     assert c.post("/api/sync/books", json={"books": books}, headers=other).status_code == 507
     assert c.get(url, headers=reader).json()["notes"] == []
 
@@ -320,7 +331,7 @@ def test_a_note_is_closed_even_if_its_device_no_longer_syncs_or_could_not_be_tol
     c.post("/api/sync", json={"on": False})
     # Algo falla justo al retirarla: tampoco se enseña.
     monkeypatch.setattr("aedo_server.shelf.Shelf.hush", lambda *_: None)
-    swap(c, other, books={book: {"notes": [{**opened, "edited": now() - 500}]}})
+    swap(c, other, books={book: {"notes": [{**opened, "shown": now() - 500}]}})
     assert c.get(url, headers=reader).json()["notes"] == []
     c.post(url, json={"name": "Ana", "notes": [opened]})
     assert c.get(url, headers=reader).json()["notes"] == []
@@ -348,7 +359,7 @@ def test_a_closed_note_does_not_come_back_to_the_profile(linked):  # noqa: F811
     swap(c, books={A: {"notes": [{**opened, "open": True}]}})
     c.post("/api/family/show", json=shown, headers=tablet)
     assert len(c.get(f"/api/family/{ana}", headers=luis).json()["notes"]) == 1
-    swap(c, books={A: {"notes": [{**opened, "edited": now() - 500}]}})
+    swap(c, books={A: {"notes": [{**opened, "shown": now() - 500}]}})
     assert c.get(f"/api/family/{ana}", headers=luis).json()["notes"] == []
     # La tableta todavía no se ha enterado.
     c.post("/api/family/show", json=shown, headers=tablet)
@@ -364,6 +375,7 @@ def test_who_is_not_confirmed_does_not_count(linked):  # noqa: F811
     assert c.post("/api/sync", json={"device": device(c, tablet), "yes": True}).status_code == 404
     # Al irse el único confirmado se borra todo, y quien esperaba sigue esperando.
     c.post("/api/sync", json={"on": False})
+    time.sleep(0.1)
     assert not list((store.root / "sync").glob("*/*.json"))
     assert c.get("/api/info", headers=tablet).json()["sync"]["state"] == "waiting"
     c.post("/api/family/sure", json={"device": device(c, tablet), "yes": True})
@@ -382,3 +394,62 @@ def test_a_request_on_its_way_does_not_reach_the_books_of_another_person(tmp_pat
     s.on("movil", "luis", sure=False)
     assert s.state("movil") == "waiting"
     assert s.swap("movil", ana, {}, [A], 0) == {} and s.swap("movil", luis, {}, [A], 0) == {}
+
+
+def test_correcting_a_note_does_not_open_it_again(both):
+    c, other, _ = both
+    opened = note("n1", "a la vista", at=now() - 9000)
+    swap(c, books={A: {"notes": [{**opened, "open": True}]}})
+    swap(c, books={A: {"notes": [{**opened, "shown": now() - 5000}]}})
+    # La tableta no sabía que estaba cerrada, y corrige después una palabra.
+    swap(c, other, books={A: {"notes": [{**opened, "open": True, "text": "corregida", "edited": now() - 1000}]}})
+    (got,) = swap(c)["books"][A]["notes"]
+    assert got["text"] == "corregida" and "open" not in got
+
+
+def test_a_note_that_was_deleted_restored_and_closed_is_still_closed(tmp_path):
+    s = Sync(tmp_path)
+    s.on("movil", None)
+    g, t = s.peers("movil")["group"], now() - 9000
+    n = note("n1", at=t)
+    s.swap("movil", g, {A: {"notes": [{**n, "open": True}], "gone": {"n1": t + 10}}}, [], 0)
+    s.swap("movil", g, {A: {"notes": [{**n, "open": True, "edited": t + 20, "shown": t + 20}]}}, [], 0)
+    s.swap("movil", g, {A: {"notes": [{**n, "edited": t + 20, "shown": t + 30}]}}, [], 0)
+    assert s.fresh("movil", [{**n, "edited": t + 20, "shown": t + 20}]) == []
+    assert len(s.fresh("movil", [{**n, "edited": t + 20, "shown": t + 40}])) == 1
+
+
+def test_what_was_closed_stays_closed_when_the_group_is_gone(both):
+    c, other, store = both
+    opened = note("n1", "a la vista", edited=now() - 1000)
+    swap(c, books={A: {"notes": [{**opened, "open": True}]}})
+    c.post("/api/sync", json={"on": False}, headers=other)
+    swap(c, books={A: {"notes": [{**opened, "shown": now() - 500}]}})
+    c.post("/api/sync", json={"on": False})
+    s, tablet = Sync(store.root), device(c, other)
+    assert s.groups == {} and s.fresh(tablet, [opened]) == []
+    assert len(s.fresh(tablet, [{**opened, "shown": now()}])) == 1
+
+
+def test_a_note_is_closed_even_if_the_rest_of_the_book_does_not_fit(both, monkeypatch):
+    c, other, _ = both
+    opened = note("n1", "a la vista", edited=now() - 1000)
+    swap(c, books={A: {"notes": [{**opened, "open": True}]}})
+    monkeypatch.setattr(sync, "TEXT", 20)
+    got = swap(c, other, books={A: {"notes": [{**opened, "shown": now() - 500}, note("n2", "x" * 30)]}})
+    assert got["over"] == [A]
+    (left,) = swap(c)["books"][A]["notes"]
+    assert left["id"] == "n1" and "open" not in left
+
+
+def test_a_disk_that_fails_does_not_erase_what_there_was(both, monkeypatch):
+    c, *_ = both
+    swap(c, books={A: {"notes": [note("n1")]}})
+
+    def broken(*_):
+        raise OSError("disco")
+
+    with monkeypatch.context() as m:
+        m.setattr(Sync, "_read", broken)
+        assert c.post("/api/sync/books", json={"books": {A: {"stop": stop()}}}).status_code == 503
+    assert swap(c)["books"][A]["notes"][0]["id"] == "n1"

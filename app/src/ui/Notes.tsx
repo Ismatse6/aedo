@@ -6,7 +6,7 @@ import { inFamily } from '../lib/family';
 import { dropNote, inOrder, newNote, notes, notesOf, notesServer, readAt, saveNote, syncNotes, theirs } from '../lib/notes';
 import { pageAt } from '../lib/pages';
 import { goPlace, openDoc, pause, placed, play, player } from '../lib/player';
-import { settings, useSettings } from '../lib/settings';
+import { settings, useSettings, type Settings } from '../lib/settings';
 import { isPrivate, shelf } from '../lib/shared';
 import { status } from '../lib/speech';
 import { Store, useStore } from '../lib/store';
@@ -49,6 +49,9 @@ export const writeNote = (doc: string, place?: Stretch, quote?: string) => {
   editNote({ ...newNote(doc, place && player.get().doc?.id === doc ? placed(place) : place, quote), ...(open && { open }) });
 };
 
+/** Notes are also on a server, for my other devices. */
+const carried = (s: Settings) => s.servers.some((x) => x.sync);
+
 export const howMany = (n: number, t: T) => (n === 1 ? t('oneNote') : t('nNotes', { n }));
 
 export function Notes() {
@@ -68,10 +71,13 @@ function Editor({ note }: { note: Note }) {
   // Another device may change it, or take it away, while it is open here.
   const now = useStore(notes, (s) => s.list.find((n) => n.id === note.id));
   const [old] = useState(!!now);
+  const was = useRef(old);
+  if (now) was.current = true;
   const base = now ?? note;
   useStore(shelf, (s) => s.books);
   const d = useStore(library, (s) => s.docs.find((x) => x.id === note.doc));
   const family = useSettings(inFamily);
+  const synced = useSettings(carried);
   const server = notesServer(d);
   // Writing a note never uploads a book: if the others cannot get to it, there is nothing to choose.
   const where = family && readAt(d);
@@ -87,8 +93,13 @@ function Editor({ note }: { note: Note }) {
     if (shown && !family && name.trim() !== settings.get().noteName) settings.set({ noteName: name.trim() });
     // Without a change, a note that was closed or deleted on another device stays that way.
     if (draft === undefined && (pick === undefined || !now)) return;
+    // Deleted on another device while it was being written here: what is written stays, as a note of its own that only I read.
+    if (!now && was.current) {
+      if (draft !== undefined) void saveNote({ ...newNote(note.doc, note.place, note.quote), text });
+      return setDraft(undefined);
+    }
     // Both wrote at the same time: nothing that someone has written is lost.
-    if (draft !== undefined && now && now.text !== began.current && now.text !== text.trim()) void saveNote({ ...now, id: newId(), open: undefined });
+    if (draft !== undefined && now && now.text !== began.current && now.text !== text.trim()) void saveNote({ ...now, id: newId(), open: undefined, shown: undefined });
     void saveNote({ ...base, text, open: shown || undefined });
     setDraft(undefined);
     show(undefined);
@@ -120,7 +131,7 @@ function Editor({ note }: { note: Note }) {
         <div className="whosees">
           <span>{t('noteWho')}</span>
           <Segmented label={t('noteWho')} value={shown ? 'all' : 'me'} onChange={(v) => show(v === 'all')} options={[{ value: 'me', label: t('seeMe') }, { value: 'all', label: t('theFamily') }]} />
-          <p className="hint">{shown ? t(where === 'book' ? 'noteFamilyHint' : 'noteProfileHint', { s: family.name, p: family.me!.name }) : t('noteMine')}</p>
+          <p className="hint">{shown ? t(where === 'book' ? 'noteFamilyHint' : 'noteProfileHint', { s: family.name, p: family.me!.name }) : t(synced ? 'noteMineSync' : 'noteMine')}</p>
         </div>
       )}
       {server && !family && shown && <label className="label">{t('noteName')}<input className="field sign" value={name} maxLength={60} autoComplete="given-name" onChange={(e) => setName(e.target.value)} /></label>}
@@ -169,6 +180,7 @@ function Item({ n, page, mine, onGo }: { n: Note | TheirNote; page?: number; min
 
 function List({ id }: { id: string }) {
   const t = useT();
+  const synced = useSettings(carried);
   const d = useStore(library, (s) => s.docs.find((x) => x.id === id));
   const all = useStore(notes, (s) => s.list);
   const others = useStore(theirs, (s) => s);
@@ -208,7 +220,7 @@ function List({ id }: { id: string }) {
           <ul className="slips">{placed.map(item)}</ul>
         </section>
       )}
-      <p className="hint">{t(mine.some((n) => n.open) && readAt(d) ? 'notesOpen' : 'notesPrivate')}</p>
+      <p className="hint">{t(mine.some((n) => n.open) && readAt(d) ? 'notesOpen' : synced ? 'notesSync' : 'notesPrivate')}</p>
       {mine.length > 0 && content && (
         <div className="row sticky">
           <button className="btn main grow" onClick={() => void word(d, content, mine, t)}><Icon name="file" size={19} />{t('toWord')}</button>
@@ -230,10 +242,11 @@ async function word(d: DocMeta, c: DocContent, list: Note[], t: T) {
 function Ask({ d, yes }: { d: DocMeta; yes: () => void }) {
   const t = useT();
   const n = notesOf(d.id).length;
+  const synced = useSettings(carried);
   const close = () => open.set({ ask: null });
   return (
     <Sheet title={t('delNotes')} onClose={close}>
-      <p>{t('delNotesBody', { t: d.title, n: howMany(n, t) })}</p>
+      <p>{t(synced ? 'delNotesSync' : 'delNotesBody', { t: d.title, n: howMany(n, t) })}</p>
       <div className="row end wrap">
         <button className="btn quiet" onClick={close}>{t('cancel')}</button>
         <button className="btn" onClick={() => void getContent(d.id).then((c) => c && word(d, c, notesOf(d.id), t))}>{t('toWord')}</button>

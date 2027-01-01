@@ -13,7 +13,7 @@ import { skew } from './sign';
 import { refreshServer, status } from './speech';
 import { Store } from './store';
 import { contentOf } from './tongue';
-import type { DocContent, DocMeta, Mark, Note, ServerConfig } from './types';
+import type { DocContent, DocMeta, Mark, Note, Place, ServerConfig } from './types';
 
 /**
  * Where the person is in each book, their bookmarks and their notes, carried between their own devices through their
@@ -74,13 +74,14 @@ export function later(a: Parameters<typeof rank>[0], b: Parameters<typeof rank>[
 
 const ofDoc = (id: string, list = notes.get().list) => list.filter((n) => n.doc === id);
 const edited = (n: Pick<Note, 'at' | 'edited'>) => n.edited ?? n.at;
+const shown = (n: Pick<Note, 'at' | 'shown'>) => n.shown ?? n.at;
 
 /** Changes with each thing that has to be carried. */
 type Facts = Synced['has'][string];
 export const factsOf = (d: DocMeta, mine: Note[]): Facts => [
   d.stop?.at ?? 0,
   hash((d.marks ?? []).map((m) => m.id).sort().join()),
-  hash(mine.map((n) => `${n.id}:${edited(n)}`).sort().join()),
+  hash(mine.map((n) => `${n.id}:${edited(n)}:${shown(n)}`).sort().join()),
   hash(Object.entries(d.gone ?? {}).sort().join()),
 ];
 
@@ -88,17 +89,47 @@ export const factsOf = (d: DocMeta, mine: Note[]): Facts => [
 const timed = (r: Carried, by: number): Carried => ({
   ...(r.stop && { stop: { ...r.stop, at: r.stop.at + by, done: r.stop.done && r.stop.done + by } }),
   ...(r.marks && { marks: r.marks.map((m) => ({ ...m, at: m.at + by })) }),
-  ...(r.notes && { notes: r.notes.map((n) => ({ ...n, at: n.at + by, edited: edited(n) + by })) }),
+  ...(r.notes && { notes: r.notes.map((n) => ({ ...n, at: n.at + by, edited: edited(n) + by, shown: shown(n) + by })) }),
   ...(r.gone && { gone: Object.fromEntries(Object.entries(r.gone).map(([k, at]) => [k, at + by])) }),
 });
+
+/**
+ * Places travel counted over the whole text, in paragraphs, as if it had a single chapter: two copies of a book may be
+ * divided in different ways.
+ */
+const before = (parts: number[], chapter: number) => parts.slice(0, chapter).reduce((n, x) => n + x, 0);
+export const flat = <P extends Place & { last?: number }>(p: P, parts: number[]): P => {
+  const n = before(parts, p.chapter);
+  return { ...p, chapter: 0, block: p.block + n, ...(p.last !== undefined && { last: p.last + n }) };
+};
+/** Undefined when this text has no such place. */
+export function placeIn<P extends Place & { last?: number }>(p: P, parts: number[]): P | undefined {
+  const all = p.block + before(parts, p.chapter);
+  let chapter = 0;
+  let n = 0;
+  while (chapter < parts.length && all >= n + parts[chapter]) n += parts[chapter++];
+  if (chapter >= parts.length) return;
+  return { ...p, chapter, block: all - n, ...(p.last !== undefined && { last: Math.max(all - n, Math.min(parts[chapter] - 1, p.last + before(parts, p.chapter) - n)) }) };
+}
+/** What came of a book, with its places where they are in this copy. */
+const settled = (r: Carried, parts: number[]): Carried => {
+  const stop = r.stop && placeIn(r.stop, parts);
+  return {
+    gone: r.gone,
+    ...(stop && { stop }),
+    ...(r.marks && { marks: r.marks.flatMap((m) => placeIn(m, parts) ?? []) }),
+    ...(r.notes && { notes: r.notes.map((n) => ({ ...n, place: n.place && placeIn(n.place, parts) })) }),
+  };
+};
 
 /** What is sent of a book: what has changed since the last time. */
 export function packed(d: DocMeta, mine: Note[], has?: Facts): Carried {
   const now = factsOf(d, mine);
+  const parts = d.parts ?? [];
   return {
-    ...(d.stop && now[0] !== has?.[0] && { stop: { ...d.stop, progress: d.progress, page: d.page, done: d.finishedAt } }),
-    ...(d.marks?.length && now[1] !== has?.[1] && { marks: d.marks }),
-    ...(mine.length && now[2] !== has?.[2] && { notes: mine.map(({ doc: _, ...n }) => n) }),
+    ...(d.stop && now[0] !== has?.[0] && { stop: { ...flat(d.stop, parts), progress: d.progress, page: d.page, done: d.finishedAt } }),
+    ...(d.marks?.length && now[1] !== has?.[1] && { marks: d.marks.map((m) => flat(m, parts)) }),
+    ...(mine.length && now[2] !== has?.[2] && { notes: mine.map(({ doc: _, ...n }) => ({ ...n, ...(n.place && { place: flat(n.place, parts) }) })) }),
     ...(d.gone && now[3] !== has?.[3] && { gone: d.gone }),
   };
 }
@@ -108,10 +139,17 @@ export function blend(doc: string, mine: Note[], r: Pick<Carried, 'notes' | 'gon
   const put: Note[] = [];
   for (const n of r.notes ?? []) {
     const old = mine.find((x) => x.id === n.id);
-    if (old ? edited(n) <= edited(old) : (gone[n.id] ?? -1) >= edited(n)) continue;
-    put.push({ ...n, doc });
+    if (!old) {
+      if ((gone[n.id] ?? -1) < edited(n)) put.push({ ...n, doc });
+      continue;
+    }
+    // The text and who can read it go each on their own: correcting a word does not open again what was closed.
+    const words = edited(n) > edited(old);
+    const who = shown(n) > shown(old) || (shown(n) === shown(old) && !n.open) ? n : old;
+    if (!words && !!who.open === !!old.open && shown(who) === shown(old)) continue;
+    put.push({ ...(words ? n : old), doc, open: who.open || undefined, shown: shown(who) });
     // Written on two devices that did not know of each other: nothing that someone has written is lost.
-    if (old && edited(old) > seen && old.text !== n.text) put.push({ ...old, id: newId(), edited: undefined, open: undefined });
+    if (words && edited(old) > seen && old.text !== n.text) put.push({ ...old, id: newId(), edited: undefined, open: undefined, shown: undefined });
   }
   // One that was taken away and came back has both things said of it.
   const back = new Set(put.map((n) => n.id));
@@ -123,20 +161,21 @@ function chosen(): Map<string, DocMeta> {
   const out = new Map<string, DocMeta>();
   for (const d of library.get().docs) {
     const o = d.print && out.get(d.print);
-    if (d.print && !d.waiting && (!o || (d.openedAt ?? 0) > (o.openedAt ?? 0))) out.set(d.print, d);
+    if (d.print && d.parts && !d.waiting && (!o || (d.openedAt ?? 0) > (o.openedAt ?? 0))) out.set(d.print, d);
   }
   return out;
 }
 
 /** Documents from before this was noted down learn what text they are and when they were last read. */
 async function prepare() {
-  for (const { id } of library.get().docs.filter((d) => !d.waiting && (!d.print || (!d.stop && d.progress > 0.003)))) {
+  for (const { id } of library.get().docs.filter((d) => !d.waiting && (!d.print || !d.parts || (!d.stop && d.progress > 0.003)))) {
     const d = library.get().docs.find((x) => x.id === id);
     const [own, c] = d ? [await getContent(id), await contentOf(d)] : [];
     if (!d || !own || !c) continue;
     const print = printOf(own);
     const stop = stopOf(d, c);
-    await update(id, (x) => ({ print, ...(!x.stop && x.progress > 0.003 && stop && { stop: { ...stop, at: x.openedAt ?? x.addedAt, old: true } }) }));
+    const parts = own.chapters.map((x) => x.blocks.length);
+    await update(id, (x) => ({ print, parts, ...(!x.stop && x.progress > 0.003 && stop && { stop: { ...stop, at: x.openedAt ?? x.addedAt, old: true } }) }));
     // A library of hundreds of books must not stop the page.
     await new Promise((r) => setTimeout(r));
   }
@@ -148,10 +187,12 @@ const find = (id: string) => library.get().docs.find((d) => d.id === id);
  * What came of a book from the other devices. `has`: what the server knows of it. Returns what it knows now, unless there
  * is something here that it has yet to be told.
  */
-async function apply(id: string, r: Carried, seen: number, has?: Facts): Promise<Facts | undefined> {
+async function apply(id: string, came: Carried, seen: number, has: Facts | undefined, live: () => boolean): Promise<Facts | undefined> {
   const first = find(id);
   if (!first) return;
+  const r = settled(came, first.parts ?? []);
   const read = r.stop ? await contentOf(first) : undefined;
+  if (!live()) return;
   if (player.get().doc?.id === id) flush();
   // From here on everything is changed in one go: whatever the person does comes before or after, and never in between.
   const d = find(id);
@@ -206,6 +247,8 @@ const WEIGHT = 3e6;
 let again = false;
 /** What the server had from the others the last time. */
 let seen = '';
+/** Times in a row that it could not be done. */
+let failed = 0;
 /** Changes when it is turned on or off: what was on its way no longer counts. */
 let turn = 0;
 
@@ -218,15 +261,18 @@ export async function run(): Promise<void> {
   syncing.set({ busy: true });
   const rev = `${s.id} ${status.get().info!.sync!.rev}`;
   const mine = turn;
+  // Every wait may end with it turned off, or with another server.
+  const live = () => turn === mine && syncServer()?.id === s.id;
   try {
     await prepare();
     let st: Synced = (await getSynced(s.id)) ?? blank(s.id);
-    const live = new Set([...chosen().values()].map((d) => d.id));
-    st.has = Object.fromEntries(Object.entries(st.has).filter(([id]) => live.has(id)));
+    const here = new Set([...chosen().values()].map((d) => d.id));
+    st.has = Object.fromEntries(Object.entries(st.has).filter(([id]) => here.has(id)));
     const facts = (id: string) => factsOf(find(id)!, ofDoc(id));
-    let todo = [...live].filter((id) => find(id) && String(facts(id)) !== String(st.has[id]));
-    let over = new Set<string>();
+    let todo = [...here].filter((id) => find(id) && String(facts(id)) !== String(st.has[id]));
+    const over = new Set<string>();
     for (let more = rev !== seen; more || todo.length; ) {
+      if (!live()) return;
       const by = Math.round(skew(s.token!));
       const sent = new Map<string, Facts>();
       const books: Record<string, Carried> = {};
@@ -253,19 +299,16 @@ export async function run(): Promise<void> {
       } catch (e) {
         if (!(e instanceof ServerError) || e.status !== 413 || sent.size !== 1) throw e;
         // This one alone does not fit. The rest goes on.
-        over.add([...sent.keys()][0]);
+        const d = find([...sent.keys()][0]);
         todo = todo.slice(used);
+        if (!d?.print) continue;
+        over.add(d.id);
+        // Even so, what was closed or deleted has to be.
+        const shut = Object.fromEntries(ofDoc(d.id).filter((n) => !n.open && n.shown).map((n) => [n.id, n.shown! + by]));
+        await swapBooks(s, { group: st.group, since: st.since, want: [], books: { [d.print]: { shut, gone: timed({ gone: d.gone }, by).gone } } });
         continue;
       }
-      if (syncServer()?.id !== s.id || turn !== mine) return;
-      if (st.group && r.group !== st.group) {
-        // Another group knows nothing of what was told to the one before.
-        st = { ...blank(s.id), group: r.group };
-        todo = [...live];
-        over = new Set();
-        more = true;
-        continue;
-      }
+      if (!live()) return;
       // What did not fit there is not there, and what it has of a book may come in the next turn.
       const now = chosen();
       const [no, left] = [r.over, r.left].map((l) => new Set((l ?? []).flatMap((print) => now.get(print)?.id ?? [])));
@@ -273,22 +316,28 @@ export async function run(): Promise<void> {
       for (const [id, f] of sent) if (!no.has(id) && !left.has(id)) st.has[id] = f;
       for (const [print, x] of Object.entries(r.books)) {
         const d = now.get(print);
-        const f = d && (await apply(d.id, timed(x, -by), st.at, st.has[d.id]));
+        const f = d && (await apply(d.id, timed(x, -by), st.at, st.has[d.id], live));
+        if (!live()) return;
         if (f) st.has[d.id] = f;
       }
-      if (turn !== mine) return;
       st = { ...st, group: r.group, since: r.rev, at: r.more ? st.at : started };
       await putSynced(st);
       todo = [...todo.slice(used), ...[...left].filter((id) => sent.has(id))];
       more = r.more;
     }
     seen = rev;
+    failed = 0;
     syncing.set({ at: Date.now(), problem: false, over: [...over].flatMap((id) => find(id)?.title ?? []) });
   } catch (e) {
-    // It goes the next time that the server is seen.
     if (!(e instanceof ServerError)) console.error(e);
     syncing.set({ problem: true });
-    if (e instanceof ServerError && e.status === 409) void refreshServer();
+    if (e instanceof ServerError && e.status === 409) {
+      // What was told to one group is not for another. If this device is in a new one, it starts from nothing.
+      if (live()) await forgetAll(s.id);
+      void refreshServer();
+    }
+    // Nothing else may change here or there to remind it.
+    soon(Math.min(600000, 5000 * 2 ** failed++));
   } finally {
     syncing.set({ busy: false });
     if (again) {

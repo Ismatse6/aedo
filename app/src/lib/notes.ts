@@ -49,7 +49,8 @@ export async function saveNote(n: Note) {
   const old = notes.get().list.find((x) => x.id === n.id);
   if (!text) return old && dropNote(old);
   if (old && old.text === text && !!old.open === !!n.open) return;
-  const next: Note = { ...n, text, ...(old && { edited: Date.now() }) };
+  const now = Date.now();
+  const next: Note = { ...n, text, ...(old && old.text !== text && { edited: now }), ...(old && !!old.open !== !!n.open && { shown: now }) };
   notes.set((s) => ({ list: [...s.list.filter((x) => x.id !== n.id), next] }));
   if (!old) keepSafe();
   try {
@@ -63,9 +64,9 @@ export async function saveNote(n: Note) {
 export const newNote = (doc: string, place?: Stretch, quote?: string): Note => ({ id: newId(), doc, text: '', at: Date.now(), ...(place && { place, quote }) });
 
 export async function dropNote(n: Note) {
+  // All at once: what comes from another device in the meantime must not bring it back.
   notes.set((s) => ({ list: s.list.filter((x) => x.id !== n.id) }));
-  await deleteNotes([n.id]);
-  await forget(n.doc, n.id);
+  await Promise.all([forget(n.doc, n.id), deleteNotes([n.id])]);
   if (n.open) void syncNotes(n.doc);
   toast(t('noteDeleted'), 'info', { label: t('undo'), run: () => void restoreNotes([n]) });
 }
@@ -105,7 +106,7 @@ export function readAt(d: DocMeta | null | undefined): 'book' | 'profile' | null
 }
 
 /** What is sent of a note. `by`: how far the clock of the server is. */
-export const slip = ({ id, text, at, edited, place, quote }: Note, by = 0) => ({ id, text, at: at + by, edited: edited && edited + by, place, quote });
+export const slip = ({ id, text, at, edited, shown, place, quote }: Note, by = 0) => ({ id, text, at: at + by, edited: edited && edited + by, shown: shown && shown + by, place, quote });
 
 /** A book that has just gone up takes with it the notes that were in my profile. */
 export function startNotes() {

@@ -183,8 +183,10 @@ function fail(problem: PlayerState['problem']) {
 export async function openDoc(id: string): Promise<boolean> {
   const cur = player.get();
   if (cur.doc?.id === id && cur.content) return true;
+  const kept = library.get().docs.find((d) => d.id === id);
+  const content = kept && (await contentOf(kept));
+  // Another device may have moved it in the meantime.
   const own = library.get().docs.find((d) => d.id === id);
-  const content = own && (await contentOf(own));
   if (!own || !content) return false;
   const doc = faceOf(own, content);
   if (player.get().doc?.id !== id) {
@@ -202,7 +204,7 @@ export async function openDoc(id: string): Promise<boolean> {
   if (doc.progress > 0.003) moveLast();
   void savePosition(true);
   if (own.came) {
-    said(own.came.by, own.came.back);
+    said(id, own.came.by, own.came.back);
     void patchDoc(id, { came: undefined });
   }
   session();
@@ -318,8 +320,8 @@ export function placed<P extends Place>(p: P): P {
 const marksNow = (id: string) => library.get().docs.find((d) => d.id === id)?.marks ?? [];
 export const addMark = (id: string, { chapter, block, from }: Place) => patchDoc(id, { marks: [...marksNow(id), placed({ id: newId(), chapter, block, from, at: Date.now() })] });
 export async function dropMark(id: string, mark: string) {
-  await patchDoc(id, { marks: marksNow(id).filter((m) => m.id !== mark) });
-  await gone(id, mark);
+  // All at once: what comes from another device in the meantime must not bring it back.
+  await Promise.all([patchDoc(id, { marks: marksNow(id).filter((m) => m.id !== mark) }), gone(id, mark)]);
 }
 /** With another name: for the other devices, the one that was taken away is gone. */
 export const restoreMark = (id: string, m: Mark) => patchDoc(id, { marks: [...marksNow(id).filter((x) => x.id !== m.id), { ...m, id: newId() }] });
@@ -359,14 +361,14 @@ export function arrive(id: string, p: Place, by: string) {
   const gone = far(doc, content, back, p);
   if (playing) {
     void patchDoc(doc.id, { stop: { ...back, at: Date.now() } });
-    if (gone) toast(t('syncAhead', { d: by }), 'info', { label: t('syncGo'), run: () => goPlace(p) }, 'sync');
+    if (gone) toast(t('syncAhead', { d: by }), 'info', { label: t('syncGo'), run: () => void (player.get().doc?.id === id && goPlace(p)) }, 'sync');
     return;
   }
   listened = SETTLED;
   goPlace(p, false);
-  if (gone) said(by, back);
+  if (gone) said(id, by, back);
 }
-const said = (by: string, back: Place) => toast(t('syncCame', { d: by }), 'info', { label: t('syncBack'), run: () => goPlace(back) }, 'sync');
+const said = (id: string, by: string, back: Place) => toast(t('syncCame', { d: by }), 'info', { label: t('syncBack'), run: () => void (player.get().doc?.id === id && goPlace(back)) }, 'sync');
 
 /** Goes to a place that was kept: a bookmark, a note or where one was. */
 export function goPlace(p: Place, autoplay?: boolean) {

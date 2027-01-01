@@ -52,6 +52,20 @@ export function Syncing({ s, info }: { s: ServerConfig; info: ServerInfo }) {
         )}
         {state === 'on' && over.map((d) => <p key={d} className="err">{t('syncOver', { d })}</p>)}
       </section>
+      {state === 'on' && !!info.sync?.asks?.length && (
+        <section>
+          <h3>{t('syncNew')}</h3>
+          <ul className="devs">
+            {info.sync.asks.map((d) => (
+              <li key={d.device} className="row wrap">
+                <Icon name="phone" /><b className="grow">{d.name || '—'}</b>
+                <button className="btn small" onClick={() => void accept(s, d.device, false).catch(oops)}>{t('syncNo')}</button>
+                <button className="btn small main" onClick={() => void accept(s, d.device, true).catch(oops)}>{t('syncYes')}</button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {state === 'on' && !!now?.devices.length && (
         <section>
           <h3>{t('syncWith')}</h3>

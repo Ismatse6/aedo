@@ -913,7 +913,8 @@ class Api:
     async def sync_books(self, req: Request) -> Response:
         me = self._owner(req)
         off = fail(409, tr("La sincronización no está activada.", "Syncing is not on."))
-        if self.sync.state(me) != "on":
+        before = self.sync.peers(me)["group"]
+        if not before:
             return off
         b = await self.body(req, MAX_NOTES)
         if not isinstance(b.get("books"), dict):
@@ -922,9 +923,17 @@ class Api:
         # Mientras llegaba, este dispositivo puede haber pasado a otra persona.
         self.use()
         group = self.sync.peers(me)["group"]
-        # Un grupo nuevo no sabe nada de lo que contó el anterior.
-        since = b.get("since") if b.get("group") == group else 0
-        out = await run_in_threadpool(self.sync.swap, me, group, b["books"], b.get("want"), since)
+        # Lo que se escribió para un grupo no entra en otro. La app empieza de cero, sin decir ninguno.
+        if group != before or b.get("group") not in (None, "", group):
+            return off
+        since = b.get("since") if b.get("group") else 0
+        try:
+            out = await run_in_threadpool(self.sync.swap, me, group, b["books"], b.get("want"), since)
+        except OSError:
+            return fail(
+                503,
+                tr("El servidor no puede leer o guardar lo que se sincroniza.", "The server cannot read or save what is synced."),
+            )
         if not out:
             return off
         # Lo que ha dejado de enseñar se retira ya, aunque lo hubiera traído otro dispositivo que ahora está apagado.

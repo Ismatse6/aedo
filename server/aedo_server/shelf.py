@@ -149,6 +149,8 @@ def notes_of(raw, most: int = MAX_NOTE) -> list[dict]:
             continue
         if number(n.get("edited")):
             note["edited"] = n["edited"]
+        if number(n.get("shown")):  # cuándo se abrió a los demás, o se cerró
+            note["shown"] = n["shown"]
         if place := place_of(n.get("place"), ("chapter", "block", "from", "last", "to"), ("part", "partTo")):
             note["place"] = place
             note["quote"] = plain(n.get("quote"), most)
