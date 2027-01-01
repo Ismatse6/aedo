@@ -28,6 +28,7 @@ async function catalogue(page: Page) {
     const xml = (body: string) => r.fulfill({ contentType: 'application/atom+xml', headers: { 'Access-Control-Allow-Origin': '*' }, body: feed(body) });
     if (o.down) return r.abort();
     if (u.pathname === '/ebooks/17073.opds') return xml('<entry><title>La Regenta</title><link type="application/epub+zip" rel="http://opds-spec.org/acquisition" href="https://www.gutenberg.org/ebooks/17073.epub.noimages"/><link type="application/epub+zip" rel="http://opds-spec.org/acquisition" href="https://www.gutenberg.org/ebooks/17073.epub3.images"/></entry>');
+    if (u.pathname === '/ebooks/9.opds') return xml('<entry><title>Cuentos morales</title><link type="application/epub+zip" length="90000000" href="https://www.gutenberg.org/ebooks/9.epub3.images"/><link type="application/epub+zip" length="500000" href="https://www.gutenberg.org/ebooks/9.epub.noimages"/></entry>');
     if (u.pathname === '/ebooks/5.opds') return xml('<entry><title>Una grabación</title></entry>');
     if (u.searchParams.get('query')?.startsWith('nada')) return xml('');
     if (u.searchParams.has('start_index')) return xml(entry('9', 'Cuentos morales (Spanish)', 'Leopoldo Alas'));
@@ -73,6 +74,28 @@ test('un libro de Project Gutenberg se busca y se añade sin su licencia', async
   await again.getByRole('button', { name: /La Regenta.*Ya lo tienes/ }).click();
   await expect(page.locator('.sheet')).toContainText('La heroica ciudad');
   expect(links).toHaveLength(1);
+});
+
+test('uno con demasiadas imágenes viene sin ellas, y el catálogo no le cambia el título', async ({ page }) => {
+  const { links } = await fakeServer(page, { file: { url: 'https://www.gutenberg.org/ebooks/9.epub.noimages', file: await epub(), name: 'x', mime: 'application/epub+zip' } });
+  await linked(page);
+  await catalogue(page);
+  const d = await begin(page);
+  await d.getByRole('searchbox').fill('alas');
+  await d.getByRole('searchbox').press('Enter');
+  await d.getByRole('button', { name: 'Ver más' }).click();
+  await d.getByRole('button', { name: /Cuentos morales/ }).click();
+  await expect(page.locator('.sheet')).toContainText('La heroica ciudad');
+  expect(links).toEqual(['https://www.gutenberg.org/ebooks/9.epub.noimages']);
+  const docs = await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((ok) => { const r = indexedDB.open('aedo'); r.onsuccess = () => ok(r.result); });
+    const all = db.transaction('docs').objectStore('docs').getAll();
+    await new Promise((ok) => { all.onsuccess = ok; });
+    db.close();
+    return all.result as { title: string; named?: boolean }[];
+  });
+  // The title is the one of the book itself, and not a guess from the name of a file.
+  expect(docs.map((x) => [x.title, !!x.named])).toEqual([['La Regenta', false]]);
 });
 
 test('sin resultados o sin respuesta se dice, y sin servidor se explica', async ({ page, browser }, info) => {

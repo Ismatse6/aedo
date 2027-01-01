@@ -12,6 +12,8 @@ import type { DocMeta } from './types';
  * its catalogue on their own.
  */
 const SITE = 'https://www.gutenberg.org';
+/** In bytes: a phone has the whole book in memory several times while it brings it, and the pictures of some are not worth that. */
+const MUCH = 4e7;
 
 export interface Found { id: number; title: string; author?: string; lang?: string }
 
@@ -74,16 +76,19 @@ export async function bring(b: Found, signal: AbortSignal): Promise<DocMeta> {
   const old = mineOf(b.id);
   if (old) return old;
   const doc = await feed(`/ebooks/${b.id}.opds`, signal);
-  const links = tags(doc, 'link')
+  const all = tags(doc, 'link')
     .filter((l) => l.getAttribute('type') === 'application/epub+zip')
-    .map((l) => l.getAttribute('href') ?? '')
-    .filter((h) => h.startsWith(`${SITE}/`));
+    .map((l) => ({ url: l.getAttribute('href') ?? '', size: Number(l.getAttribute('length')) || 0 }))
+    .filter((l) => l.url.startsWith(`${SITE}/`));
+  const fit = all.filter((l) => l.size <= MUCH);
+  const links = (fit.length ? fit : all.sort((a, b) => a.size - b.size).slice(0, 1)).map((l) => l.url);
   // The newest kind, which has its chapters better marked.
   const url = links.find((h) => h.includes('epub3')) ?? links.find((h) => h.endsWith('.images')) ?? links[0];
   if (!url) throw new NoEpub();
   const data = await file(url);
   signal.throwIfAborted();
-  return importEpub(data, `${b.title}.epub`, pageOf(b.id), shareTo());
+  // With its title as the name of the file, it would seem that it has no other, and the catalogue would put its own.
+  return importEpub(data, `pg${b.id}.epub`, b.title, pageOf(b.id), signal, shareTo());
 }
 
 async function file(url: string): Promise<string> {

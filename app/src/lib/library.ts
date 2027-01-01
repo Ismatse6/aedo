@@ -172,11 +172,12 @@ export async function importFiles(files: File[], share = shareTo()): Promise<Doc
 export const importText = (text: string, title: string) => store(parseText(text, title.trim()), 'text', undefined, undefined, shareTo());
 
 const unpack = (b64: string) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-/** One that has been brought from somewhere else. `source`: its page there. */
-export async function importEpub(b64: string, name: string, source: string, share?: Going): Promise<DocMeta> {
+/** One that has been brought from somewhere else. `name`: of the file. `title`: if it has none inside. `source`: its page there. */
+export async function importEpub(b64: string, name: string, title: string, source: string, signal: AbortSignal, share?: Going): Promise<DocMeta> {
   const file = new File([unpack(b64)], name, { type: 'application/epub+zip' });
-  const { kind, doc } = await parseFile(file);
-  return store(doc, kind, file, source, share);
+  const { kind, doc } = await parseFile(file, () => signal.throwIfAborted());
+  signal.throwIfAborted();
+  return store(doc.named ? { ...doc, title, named: undefined } : doc, kind, file, source, share);
 }
 
 export async function importLink(link: string): Promise<DocMeta> {
