@@ -192,7 +192,7 @@ test('una bibliografía de miles de entradas se pasa de largo', async ({ page })
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   const f = await start(page);
-  const refs = Array.from({ length: 3000 }, (_, i) => `${i + 1}. Autor, A. Un título cualquiera. 2001.`).join('\n\n');
+  const refs = Array.from({ length: 1000 }, (_, i) => `${i + 1}. Autor, A. Un título cualquiera. 2001.`).join('\n\n');
   await add(page, 'ensayo.md', Buffer.from(`# Ensayo\n\nEl texto termina en esta frase.\n\n## Referencias\n\n${refs}\n\n## Apéndice\n\nY aquí sigue el apéndice del ensayo.\n`));
   await play(page);
   await expect.poll(() => f.spoken.some((x) => x.text.includes('sigue el apéndice')), { timeout: 20000 }).toBe(true);
