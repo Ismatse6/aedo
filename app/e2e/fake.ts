@@ -210,9 +210,9 @@ export async function fakeServer(page: Page, o: Partial<Fake> = {}, base = SERVE
     }
     if (path === '/api/voices')
       return json(r, { voices: [
-        { engine: 'kokoro', id: 'ef_dora', name: 'Dora', lang: 'es', native: true },
-        { engine: 'kokoro', id: 'em_alex', name: 'Álex', lang: 'es', native: true },
-        { engine: 'kokoro', id: 'af_heart', name: 'Heart', lang: 'en-US', native: true },
+        { engine: 'kokoro', id: 'ef_dora', name: 'Dora', lang: 'es', native: true, gender: 'f' },
+        { engine: 'kokoro', id: 'em_alex', name: 'Álex', lang: 'es', native: true, gender: 'm' },
+        { engine: 'kokoro', id: 'af_heart', name: 'Heart', lang: 'en-US', native: true, gender: 'f' },
       ], cast: f.cast ? [
         { engine: 'kokoro', id: 'ef_dora', of: 'ef_dora', name: 'Dora', lang: 'es', native: true, gender: 'f', hz: 180, ages: [2, 1] },
         { engine: 'kokoro', id: 'ef_dora~120', of: 'ef_dora', name: 'Dora, muy aguda', lang: 'es', native: true, gender: 'f', hz: 216, ages: [1] },

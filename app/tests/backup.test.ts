@@ -393,3 +393,22 @@ test('el texto que se estropeó aquí vuelve de la copia, y lo que se hizo despu
   expect((await getContent('a'))!.chapters[0].blocks).toHaveLength(30);
   expect(library.get().docs[0]).toMatchObject({ favorite: true, stop: { block: 7 } });
 });
+
+test('las notas a pie de página van en la copia, y completan un libro que no las tenía', async () => {
+  const c = content('a');
+  const noted = { ...c, chapters: [{ ...c.chapters[0], blocks: c.chapters[0].blocks.map((b, i) => (i === 3 ? { ...b, foot: [{ at: 5, text: 'Una nota.', mark: 1 }] } : i === 29 ? { ...b, apart: true } : b)) }] };
+  await put(meta('a', { noted: true, feet: 'same', form: 'book' }), noted);
+  settings.set({ footBooks: 'off', footVoices: { es: 'kokoro|em_alex' } });
+  const { file: b } = await pack(never, nothing);
+  await empty();
+  await back(b, true);
+  expect((await getContent('a'))!.chapters).toEqual(noted.chapters);
+  expect(library.get().docs[0]).toMatchObject({ noted: true, feet: 'same' });
+  expect(settings.get()).toMatchObject({ footBooks: 'off', footVoices: { es: 'kokoro|em_alex' } });
+  await empty();
+  await put(meta('b', { form: 'book', position: { chapter: 0, segment: 9 } }), { ...c, id: 'b' });
+  await back(b);
+  // The first time, the one here does not know its print yet.
+  expect((await getContent('b'))!.chapters[0].blocks[3].foot).toEqual([{ at: 5, text: 'Una nota.', mark: 1 }]);
+  expect(library.get().docs).toHaveLength(1);
+});

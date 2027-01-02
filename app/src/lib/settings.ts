@@ -1,7 +1,7 @@
 import { isNative, native } from './native';
 import { Store, useStore } from './store';
 import { LOOKS, varsOf, type Look, type Real } from './themes';
-import type { LibraryView, ServerConfig, VoiceRef } from './types';
+import type { FootMode, LibraryView, ServerConfig, VoiceRef } from './types';
 
 /** Every theme has the same tones. */
 export type Tone = 'system' | 'light' | 'papyrus' | 'dark' | 'night';
@@ -28,6 +28,16 @@ export interface Settings {
   skipCitations: boolean;
   skipUrls: boolean;
   skipParens: boolean;
+  /** The bibliography at the end of a paper. */
+  skipRefs: boolean;
+  /** The footnotes of books, and those of everything else. */
+  footBooks: FootMode;
+  footPapers: FootMode;
+  footWhen: 'block' | 'sentence';
+  /** Those that only say where something comes from. */
+  skipCites: boolean;
+  /** The voice that reads them in each language, as `engine|id`. Without one, it is chosen to be unlike the narrator. */
+  footVoices: Record<string, string>;
   /** Voice remembered for each language. */
   voices: Record<string, VoiceRef>;
   /** What the server chose by itself for each language, to find its saved audio when it is off. */
@@ -73,6 +83,12 @@ export const DEFAULTS: Settings = {
   skipCitations: true,
   skipUrls: true,
   skipParens: false,
+  skipRefs: true,
+  footBooks: 'other',
+  footPapers: 'off',
+  footWhen: 'block',
+  skipCites: true,
+  footVoices: {},
   voices: {},
   lastVoices: {},
   standIn: true,

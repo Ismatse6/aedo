@@ -168,6 +168,7 @@ export async function whole(id: string) {
   }
 }
 export const getContent = async (id: string) => (await open()).get('content', id);
+export const putContent = async (c: DocContent) => void (await (await open()).put('content', c));
 export const getFile = async (id: string) => (await open()).get('files', id);
 export const getCover = async (id: string) => (await open()).get('covers', id);
 export const coverStored = new Store<{ id: string }>({ id: '' });

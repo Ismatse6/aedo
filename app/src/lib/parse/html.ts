@@ -1,9 +1,10 @@
-import type { Block, BlockType, Chapter, ParsedDoc } from '../types';
+import type { Block, BlockType, Chapter, Foot, ParsedDoc } from '../types';
 import { ParseError } from './errors';
+import { findNotes, headNotes, type Notes } from './notes';
 import { OPENING, PART } from './parts';
 
 const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'SVG', 'NAV', 'BUTTON', 'FORM', 'IFRAME', 'TEMPLATE', 'HEAD', 'AUDIO', 'VIDEO', 'CANVAS', 'RT', 'RP']);
-const BLOCKS = new Set([
+export const BLOCKS = new Set([
   'P', 'DIV', 'SECTION', 'ARTICLE', 'MAIN', 'HEADER', 'FOOTER', 'ASIDE', 'UL', 'OL', 'LI', 'DL', 'DT', 'DD', 'BLOCKQUOTE', 'PRE', 'TABLE', 'THEAD',
   'TBODY', 'TR', 'FIGURE', 'FIGCAPTION', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'HR', 'BODY', 'ADDRESS', 'DETAILS', 'SUMMARY',
 ]);
@@ -18,17 +19,30 @@ function lines(buf: string, type: BlockType): string {
   return all.join(verse ? '\n' : ' ');
 }
 
-/** Walks the document and keeps its text as a flat list of blocks. `anchors` receives the block where each id starts. */
-export function blocksFromHtml(root: Element, anchors?: Map<string, number>): Block[] {
+/** Walks the document and keeps its text as a flat list of blocks. `anchors` receives the block where each id starts. With `notes`, each one goes with the block that calls it. */
+export function blocksFromHtml(root: Element, anchors?: Map<string, number>, notes?: Notes): Block[] {
   const out: Block[] = [];
   let buf = '';
+  let feet: Foot[] = [];
+  /** Inside the text of a note. */
+  let inside = 0;
+  const call = (el: Element, from = buf.length) => {
+    const text = notes?.calls.get(el);
+    if (text) feet.push({ at: buf.length, text, ...(buf.slice(from).trim() && { mark: from }) });
+  };
   let type: BlockType = 'p';
   /** Inside a row of short cells: they are read together, even if each one is a paragraph. */
   let row = false;
   const flush = () => {
-    const text = type === 'code' ? lines(buf, type) : lines(buf, type).replace(/^(?:\s*·\s*)+|(?:\s*·\s*)+$/g, '').replace(/(?: · ){2,}|(?: ·){2,} /g, ' · ');
+    const clean = (s: string) => (type === 'code' ? lines(s, type) : lines(s, type).replace(/^(?:\s*·\s*)+|(?:\s*·\s*)+$/g, '').replace(/(?: · ){2,}|(?: ·){2,} /g, ' · '));
+    const text = clean(buf);
+    const upTo = (n: number) => Math.min(text.length, clean(buf.slice(0, n)).length);
+    const foot = feet.map(({ mark, ...f }) => ({ ...f, at: upTo(f.at), ...(mark !== undefined && { mark: upTo(f.at) - upTo(mark) }) }));
     buf = '';
-    if (text) out.push({ type, text });
+    feet = [];
+    const last = out[out.length - 1];
+    if (text) out.push({ type, text, ...(foot.length && { foot }), ...(inside && { apart: true }) });
+    else if (foot.length && last) last.foot = [...(last.foot ?? []), ...foot.map((f) => ({ ...f, at: last.text.length }))];
   };
   const walk = (node: Node, ctx: BlockType) => {
     if (node.nodeType === 3) {
@@ -47,8 +61,10 @@ export function blocksFromHtml(root: Element, anchors?: Map<string, number>): Bl
     }
     if (tag === 'IMG') return;
     // Footnote markers would be read aloud as stray numbers.
-    if (tag === 'SUP' && /^\W*\d{1,3}\W*$/.test(el.textContent ?? '')) return;
-    if (/noteref/.test(el.getAttribute('epub:type') ?? '') || el.getAttribute('role') === 'doc-noteref') return;
+    if ((tag === 'SUP' && /^\W*\d{1,3}\W*$/.test(el.textContent ?? '')) || /noteref/.test(el.getAttribute('epub:type') ?? '') || el.getAttribute('role') === 'doc-noteref') {
+      for (const x of notes ? [el, ...Array.from(el.querySelectorAll('a'))] : []) call(x);
+      return;
+    }
     // Project Gutenberg wraps every book in its licence, which nobody wants read aloud.
     if (/^pg-(?:machine-)?(?:header|footer)$/.test(el.id)) return;
     // In its editions without pictures, the description of each one takes its place.
@@ -67,10 +83,15 @@ export function blocksFromHtml(root: Element, anchors?: Map<string, number>): Bl
       flush();
       type = next;
     }
+    const from = buf.length;
+    const note = isBlock && notes?.bodies.has(el) ? 1 : 0;
+    inside += note;
     for (const c of Array.from(el.childNodes)) walk(c, next);
+    if (!isBlock) call(el, from);
     if (isBlock) {
       flush();
       type = ctx;
+      inside -= note;
     } else if (tag === 'TD' || tag === 'TH') buf += ' · ';
     else if (outer && (tag === 'P' || tag === 'DIV')) buf += ' ';
     row = outer;
@@ -233,7 +254,7 @@ export async function parseHtml(html: string, name: string, readable: boolean): 
     if (/wikimedia/i.test(author ?? '')) author = undefined;
     title = title.replace(/^(?:BOE-[A-Z]-\d{4}-\d+\s+|GitHub - [\w.-]+\/)/, '').replace(/(?<=^.{12,})\.$/, '');
   }
-  const blocks = blocksFromHtml(body);
+  const blocks = blocksFromHtml(body, undefined, readable ? undefined : await findNotes([{ path: '', body }], () => ''));
   if (readable) {
     for (let i = blocks.length - 1; i >= 0; i--) {
       if (/^\[(?:\d*\]?|Bloque \d+: #\w+(?:-\d+)?\])$/.test(blocks[i].text)) {
@@ -249,5 +270,5 @@ export async function parseHtml(html: string, name: string, readable: boolean): 
     trimEnds(blocks);
     promoteParts(blocks);
   }
-  return { title: title.trim(), author, lang, chapters: chaptersFromBlocks(blocks, 3) };
+  return { title: title.trim(), author, lang, chapters: headNotes(chaptersFromBlocks(blocks, 3)) };
 }

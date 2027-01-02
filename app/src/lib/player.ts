@@ -1,12 +1,13 @@
 import { clip, clipKey, isSaved, lasts } from './clips';
-import { castKey, change, changed, dress, fill, give, mayCast, NARRATOR, undress, voiceBy } from './cast';
+import { castKey, change, changed, dress, fill, give, mayCast, NARRATOR, undress } from './cast';
 import { putDoc, type AudioClip } from './db';
 import { loadDeviceVoices } from './device';
+import { feetOf, sameFeet, saidOf, voiceIn } from './foot';
 import { t } from './i18n';
 import { baseLang } from './lang';
 import { library, newId, toast } from './library';
 import { base64, isNative, native } from './native';
-import { rest, segmentAt, segmentBlocks, spoken, wordTimeline } from './segment';
+import { rest, segmentAt, segmentBlocks, wordTimeline } from './segment';
 import { forget as gone } from './notes';
 import { ServerError, type ServerProblem } from './server';
 import { activeServer, settings } from './settings';
@@ -14,7 +15,7 @@ import { PAGE, pageAt, pagesOf } from './pages';
 import { refreshServer, resolveVoice, sameVoice, serverOf, standInVoice, status, voiceOf, wake } from './speech';
 import { moment } from './sign';
 import { Store } from './store';
-import { arrived, closest, contentOf, faceOf, follow, into, isTurned, isWhole, look, seat, shownIn, stamp, translating, turned, turningOf, unfollow } from './tongue';
+import { arrived, closest, contentOf, faceOf, follow, FOOT, into, isTurned, isWhole, look, seat, shownIn, stamp, translating, turned, turningOf, unfollow } from './tongue';
 import type { Chapter, DocContent, DocMeta, How, Mark, Place, Segment, VoiceRef } from './types';
 
 export interface PlayerState {
@@ -98,7 +99,15 @@ function segmentsOf(d: DocMeta, c: DocContent, chapter: number): Segment[] {
 /** The voice of a sentence: that of whoever says it, when the narrator is this one. */
 export const toned = (s: Segment, main: VoiceRef) => {
   const { doc, content } = player.get();
-  return voiceBy(content?.cast, s, main, doc?.saved && doc.saved.to === shownIn(doc) ? doc.saved : undefined);
+  return voiceIn(content, s, main, kept(doc));
+};
+const kept = (doc: DocMeta | null) => (doc?.saved && doc.saved.to === shownIn(doc) ? doc : undefined);
+/** The person went by hand to something that is usually left out, like the bibliography: then it is read. */
+let wanted = false;
+/** What is said of a sentence when the narrator is this one. */
+const say = (s: Segment, main: VoiceRef) => {
+  const { doc, content } = player.get();
+  return saidOf(content, s.mute && wanted ? { ...s, mute: undefined } : s, main, opts(), kept(doc));
 };
 /** Still in its own language, in the middle of a translation. */
 const isRaw = (c: DocContent | null, chapter: number, s?: Segment) => !!s && !!c?.chapters[chapter]?.blocks[s.block]?.raw;
@@ -242,7 +251,7 @@ async function savePosition(now = false) {
     const { stop } = latest;
     // Opening a book is not reading it: another device may have gone further.
     const still = stop ? stop.chapter === chapter && segmentAt(segments, into(stop, content, doc)) === index : latest.position.chapter === chapter && latest.position.segment === index;
-    const next: DocMeta = { ...latest, ...(place && (!still || (ended && !latest.finishedAt)) && { stop: { ...place, at: moment() } }), position: { chapter, segment: index }, within: start ? ('at' in start ? start.at : undefined) : (paused ?? (playing && now ? elapsed() : undefined)), spot: doc.tongue?.on || content.cast ? place : undefined, progress: ended ? 1 : progressAt(doc, content, chapter, segments[index]), openedAt: Date.now(), page: pageAt(latest, content, chapter, segments[index]) };
+    const next: DocMeta = { ...latest, ...(place && (!still || (ended && !latest.finishedAt)) && { stop: { ...place, at: moment() } }), position: { chapter, segment: index }, within: start ? ('at' in start ? start.at : undefined) : (paused ?? (playing && now ? elapsed() : undefined)), spot: doc.tongue?.on || content.cast || content.feet ? place : undefined, progress: ended ? 1 : progressAt(doc, content, chapter, segments[index]), openedAt: Date.now(), page: pageAt(latest, content, chapter, segments[index]) };
     // PDFs added before their pages were counted.
     if (!next.pages && content.chapters.some((c) => c.blocks.some((b) => b.lines))) next.pages = pagesOf(latest, content);
     if (ended) next.finishedAt = moment();
@@ -271,7 +280,8 @@ function offset(d: DocMeta, c: DocContent, chapter: number, s?: Omit<Place, 'cha
   const blocks = c.chapters[chapter]?.blocks ?? [];
   if (s) {
     for (let i = 0; i < s.block; i++) n += blocks[i]?.text.length ?? 0;
-    n += s.from;
+    // The notes are after their paragraph, and count for nothing.
+    n += Math.min(s.from, blocks[s.block]?.text.length ?? s.from);
   }
   return n;
 }
@@ -343,7 +353,7 @@ export function seatAt(d: DocMeta, c: DocContent, p: Place): Pick<DocMeta, 'posi
   if (!segs.length) return;
   const segment = segmentAt(segs, into(p, c, face));
   const s = segs[segment];
-  const spot = d.tongue?.on || c.cast ? stamp({ chapter: p.chapter, block: s.block, from: s.from }, c, face) : undefined;
+  const spot = d.tongue?.on || c.cast || c.feet ? stamp({ chapter: p.chapter, block: s.block, from: s.from }, c, face) : undefined;
   return { position: { chapter: p.chapter, segment }, spot, page: pageAt(d, c, p.chapter, s), progress: progressAt(face, c, p.chapter, s) };
 }
 /** So far apart that whoever reads would notice. */
@@ -392,7 +402,11 @@ export function locate(d: DocMeta, c: DocContent, f: number): { chapter: number;
     acc += b.text.length;
   }
   let segment = 0;
-  while (segment + 1 < segs.length && starts[segs[segment + 1].block] + segs[segment + 1].from <= n) segment++;
+  for (const s of segs) {
+    if (s.foot !== undefined) continue;
+    if (starts[s.block] + s.from > n) break;
+    segment = s.index;
+  }
   return { chapter, segment };
 }
 
@@ -403,6 +417,7 @@ export function goTo(chapter: number, segment: number, autoplay?: boolean, quiet
   if (!doc || !content || !content.chapters[chapter]) return;
   const segments = segmentsOf(doc, content, chapter);
   halt();
+  wanted = !!segments[Math.max(0, Math.min(segment, segments.length - 1))]?.mute;
   player.set({ chapter, segments, index: Math.max(0, Math.min(segment, segments.length - 1)), ended: false, problem: null, jumps: quiet ? jumps : jumps + 1 });
   if (away(player.get(), from)) listened = 0;
   moveLast();
@@ -429,10 +444,18 @@ function neighbour(chapter: number, index: number, dir: 1 | -1): { chapter: numb
   return { chapter: c, index: i };
 }
 
+/** Whether there is something to hear there. */
+function audible(at: { chapter: number; index: number }, voice: VoiceRef): boolean {
+  const { doc, content } = player.get();
+  return isRaw(content, at.chapter, segmentsOf(doc!, content!, at.chapter)[at.index]) || !!say(segmentsOf(doc!, content!, at.chapter)[at.index], voice);
+}
+
 /** Moves one sentence. When the voice gets there by itself, the timers apply. */
 export async function step(dir: 1 | -1, natural = false) {
-  const { chapter, index, sleep } = player.get();
-  const next = neighbour(chapter, index, dir);
+  const { chapter, index, sleep, voice } = player.get();
+  let next = neighbour(chapter, index, dir);
+  // Going back to something that is not said would bring the voice here again.
+  while (!natural && next && voice && !audible(next, voice)) next = neighbour(next.chapter, next.index, dir);
   if (!next) {
     if (dir > 0) {
       halt();
@@ -521,7 +544,7 @@ async function before(seconds: number, voice: VoiceRef): Promise<Seat & { left: 
     if (!seat) return { ...at, left: Infinity };
     at = { ...seat, left };
     const segs = segmentsOf(doc!, content!, seat.chapter);
-    const text = spoken(segs[seat.index], opts());
+    const text = say(segs[seat.index], voice);
     if (!text) continue;
     const pause = rest(segs, seat.index, content!.chapters[seat.chapter].blocks);
     const known = await lasts(clipKey(doc!.id, toned(segs[seat.index], voice), text, pause, shownIn(doc!)));
@@ -541,6 +564,7 @@ export async function play() {
     goTo(0, 0, false);
   }
   if (!segments.length) return;
+  wanted ||= !!player.get().segments[player.get().index]?.mute;
   const a = element();
   let voice = voiceOf(doc);
   let standIn = false;
@@ -723,7 +747,8 @@ async function speak() {
   if (!doc || !seg || !player.get().voice) return;
   const mine = ++run;
   if (isRaw(content, chapter, seg)) return untranslated();
-  const text = spoken(seg, opts());
+  if (!seg.mute) wanted = false;
+  const text = say(seg, player.get().voice!);
   if (!text) return void step(1, true);
   loaded = null;
   const pause = rest(segments, index, content!.chapters[chapter].blocks);
@@ -904,7 +929,7 @@ function prepare(delay = 500) {
     if (!voice || isLive(voice)) return;
     // Only on the user's own server: others may charge for each sentence.
     if (voice.source !== 'device' && (status.get().state !== 'online' || serverOf(voice)?.kind !== 'aedo')) return;
-    const text = spoken(segments[index], opts());
+    const text = say(segments[index], voice);
     if (text) void clip({ doc: doc.id, voice: toned(segments[index], voice), text, pause: rest(segments, index, content!.chapters[chapter].blocks), lang: doc.lang, to: shownIn(doc), priority: SPARE, signal }).catch(() => {});
   }, delay);
 }
@@ -926,7 +951,7 @@ function prefetch(mine: number) {
       const { content } = player.get();
       const segs = segmentsOf(doc, content!, chapter);
       if (isRaw(content, chapter, segs[index])) return;
-      const text = spoken(segs[index], opts());
+      const text = say(segs[index], voice);
       if (!text) continue;
       const pause = rest(segs, index, content!.chapters[chapter].blocks);
       try {
@@ -1129,6 +1154,8 @@ arrived.subscribe(() => {
   const at = s && segmentAt(here, moved || s);
   player.set({ doc: face, content: next, segments: here, index: at ?? 0 });
   void savePosition();
+  // Its notes may have come as well.
+  if (blocks.some((b) => b[1] >= FOOT)) void refoot(id);
   if (!wasRaw || isRaw(next, chapter, here[at ?? 0])) return;
   if (playing && waiting) void speak();
   else if (!playing) prepare(0);
@@ -1233,6 +1260,34 @@ changed.subscribe(() => {
   if (cast.on && mayCast(doc.lang)) recast(dress(content, cast));
   else if (content.cast) recast(undress(content));
 });
+
+// With its footnotes
+
+/** The notes, or how they are read, have changed. The reading stays where it is. */
+export async function refoot(id = player.get().doc?.id) {
+  const own = library.get().docs.find((d) => d.id === id);
+  if (!own || player.get().doc?.id !== id) return;
+  const next = await contentOf(own);
+  const { doc, content } = player.get();
+  if (!next || !content || !doc || doc.id !== id || shownIn(doc) !== shownIn(own)) return;
+  recast(next);
+  void savePosition(true);
+}
+
+let feet: { id: string; feet: ReturnType<typeof feetOf> } | undefined;
+function lookFeet() {
+  const { doc, content } = player.get();
+  const d = doc && content && library.get().docs.find((x) => x.id === doc.id);
+  if (!d) return void (feet = undefined);
+  const now = { id: d.id, feet: feetOf(d) };
+  const was = feet;
+  if (was?.id === now.id && sameFeet(was.feet, now.feet)) return;
+  feet = now;
+  if (was?.id === now.id) void refoot(d.id);
+}
+export function watchFeet() {
+  for (const s of [player, settings, library]) s.subscribe(lookFeet);
+}
 
 /** Whoever has no voice yet gets one. Which there are depends on the server and on the engine of the narrator. */
 function castVoices() {

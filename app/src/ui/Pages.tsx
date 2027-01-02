@@ -3,12 +3,12 @@ import { useT } from '../lib/i18n';
 import { goTo, player } from '../lib/player';
 import { rectsFor } from '../lib/parse/layout';
 import { openPdf } from '../lib/parse/pdf';
-import { segmentBlocks } from '../lib/segment';
+import { footStart, printed, segmentAt, segmentBlocks } from '../lib/segment';
 import { useSettings } from '../lib/settings';
 import { originalOf } from '../lib/shared';
 import { ServerError } from '../lib/server';
 import { useStore } from '../lib/store';
-import type { DocContent, Stretch } from '../lib/types';
+import type { Block, DocContent, Stretch } from '../lib/types';
 import { Icon } from './icons';
 import { openNote } from './Notes';
 import { isMine, useNotes, type AnyNote } from './Reader';
@@ -101,6 +101,12 @@ function Page({ pdf, n, width, size, rects, written, marks, onPoint }: { pdf: Pd
 }
 
 /** The PDF as it was printed, with the sentence being read marked on the page. */
+/** Where a sentence is on the pages, also one of a footnote. */
+const stretch = (b: Block | undefined, s: Parameters<typeof printed>[1]) => {
+  const { lines, from, to } = printed(b, s);
+  return rectsFor(lines, from, to);
+};
+
 export function Pages({ follow, setFollow }: { follow: boolean; setFollow: (f: boolean) => void }) {
   const { doc, content, chapter, segments, index, playing } = useStore(player, (s) => s);
   const words = useSettings((s) => s.highlightWords);
@@ -162,7 +168,7 @@ export function Pages({ follow, setFollow }: { follow: boolean; setFollow: (f: b
 
   const rects = useMemo(() => {
     const s = segments[index];
-    return s ? rectsFor(content!.chapters[chapter].blocks[s.block]?.lines, s.from, s.to) : [];
+    return s ? stretch(content!.chapters[chapter].blocks[s.block], s) : [];
   }, [content, chapter, segments, index]);
 
   const byPage = useMemo(() => {
@@ -193,7 +199,7 @@ export function Pages({ follow, setFollow }: { follow: boolean; setFollow: (f: b
     word.current = [];
     const s = segments[index];
     if (!w || !s) return;
-    for (const r of rectsFor(content!.chapters[chapter].blocks[s.block]?.lines, s.from + w.from, s.from + w.to)) {
+    for (const r of stretch(content!.chapters[chapter].blocks[s.block], { ...s, from: s.from + w.from, to: s.from + w.to })) {
       const e = document.createElement('i');
       e.className = 'w';
       Object.assign(e.style, spot(r, sizes[r.page - 1]));
@@ -219,7 +225,8 @@ export function Pages({ follow, setFollow }: { follow: boolean; setFollow: (f: b
     let best: { c: number; b: number; at: number; d: number } | null = null;
     content!.chapters.forEach((ch, c) =>
       ch.blocks.forEach((bl, b) => {
-        for (const l of bl.lines ?? []) {
+        // Its notes are at the foot of the page, and their places come after those of the paragraph.
+        for (const l of [...(bl.lines ?? []), ...(bl.foot ?? []).flatMap((f, k) => (f.lines ?? []).map((x) => ({ ...x, from: x.from + footStart(bl, k), to: x.to + footStart(bl, k) })))]) {
           if (l.page !== page) continue;
           const dx = Math.max(l.x - x, 0, x - l.x - l.w);
           const dy = Math.max(l.y - y, 0, y - l.y - l.h);
@@ -231,9 +238,9 @@ export function Pages({ follow, setFollow }: { follow: boolean; setFollow: (f: b
     if (!best || (best as { d: number }).d > 900) return;
     const { c, b, at } = best as { c: number; b: number; at: number };
     const segs = c === chapter ? segments : segmentBlocks(content!.chapters[c].blocks, doc!.lang);
-    const i = segs.findIndex((s) => s.block === b && s.to > at);
+    const i = segmentAt(segs, { block: b, from: at });
     setFollow(true);
-    if (i >= 0) goTo(c, i, true);
+    if (segs[i]?.block === b) goTo(c, i, true);
   };
 
   // With the finger on the page the reading stops pulling from it, and it goes on by itself if the sentence is still in sight.

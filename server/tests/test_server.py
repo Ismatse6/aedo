@@ -1854,3 +1854,47 @@ def test_a_beta_lives_next_to_the_usual_server(tmp_path, monkeypatch):
     monkeypatch.setattr(news, "BETA", 3)
     monkeypatch.setattr(news.httpx, "get", lambda *a, **k: pytest.fail("a beta asks for nothing"))
     assert news.newest() is None
+
+
+def noted_book():
+    book = a_book()
+    first = book["chapters"][0]["blocks"][0]
+    first["foot"] = [
+        {"at": 2, "text": "Una nota.", "mark": 1, "lines": [{"page": 1, "x": 1, "y": 2, "w": 3, "h": 4, "from": 0, "to": 9}]}
+    ]
+    return book
+
+
+def test_a_book_keeps_its_footnotes(linked):
+    c, _, _ = linked
+    book = noted_book()
+    book["chapters"][0]["blocks"][0]["apart"] = True
+    name = c.post("/api/library", json={**book, "parts": []}).json()["id"]
+    assert c.get(f"/api/library/{name}/text").json()["chapters"] == book["chapters"]
+
+
+def test_strange_footnotes_are_left_out(linked):
+    c, _, _ = linked
+    book = a_book()
+    book["chapters"][0]["blocks"][0]["foot"] = [
+        {"at": 99999, "text": "lejos"},
+        {"at": "1", "text": "x"},
+        {"at": 0, "text": " "},
+        3,
+    ]
+    name = c.post("/api/library", json={**book, "parts": []}).json()["id"]
+    assert "foot" not in c.get(f"/api/library/{name}/text").json()["chapters"][0]["blocks"][0]
+
+
+def test_a_book_uploaded_without_its_footnotes_takes_them_later(linked):
+    c, _, _ = linked
+    name = c.post("/api/library", json={**a_book(), "parts": []}).json()["id"]
+    book = noted_book()
+    assert c.post("/api/library", json={**book, "parts": []}).json()["id"] == name
+    assert c.get(f"/api/library/{name}/text").json()["chapters"] == book["chapters"]
+    # Quien llega después sin ellas, o con otras, no las cambia.
+    other = noted_book()
+    other["chapters"][0]["blocks"][0]["foot"][0]["text"] = "Otra."
+    for late in (a_book(), other):
+        c.post("/api/library", json={**late, "parts": []})
+        assert c.get(f"/api/library/{name}/text").json()["chapters"] == book["chapters"]

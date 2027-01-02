@@ -83,6 +83,35 @@ def number(v) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool) and abs(v) < 1e15
 
 
+def lines_of(raw) -> list[dict]:
+    """En qué sitio de la página está cada línea."""
+    keys = ("page", "x", "y", "w", "h", "from", "to")
+    if not all(isinstance(x, dict) and all(number(x.get(k)) for k in keys) for x in raw):
+        raise BadBook
+    return [{k: x[k] for k in keys} for x in raw]
+
+
+def feet_of(raw, text: str) -> list[dict]:
+    """Las notas a pie de un párrafo. La que no se entiende se deja fuera."""
+    size, out = len(text.encode("utf-16-le", "surrogatepass")) // 2, []
+    for f in raw if isinstance(raw, list) else []:
+        if not isinstance(f, dict) or type(f.get("at")) is not int or not 0 <= f["at"] <= size:
+            continue
+        if not isinstance(f.get("text"), str) or not f["text"].strip():
+            continue
+        foot = {"at": f["at"], "text": f["text"]}
+        if type(f.get("mark")) is int and 0 < f["mark"] <= f["at"]:
+            foot["mark"] = f["mark"]
+        if isinstance(f.get("lines"), list):
+            foot["lines"] = lines_of(f["lines"])
+        out.append(foot)
+    return out
+
+
+def noted(chapters: list[dict]) -> bool:
+    return any("foot" in b for c in chapters for b in c["blocks"])
+
+
 def chapters_of(raw) -> list[dict]:
     """Solo lo que se conoce: lo que se guarda aquí se abre después en el móvil de otra persona."""
     out = []
@@ -95,10 +124,11 @@ def chapters_of(raw) -> list[dict]:
                 raise BadBook
             block = {"type": b["type"], "text": b["text"]}
             if isinstance(b.get("lines"), list):
-                keys = ("page", "x", "y", "w", "h", "from", "to")
-                if not all(isinstance(x, dict) and all(number(x.get(k)) for k in keys) for x in b["lines"]):
-                    raise BadBook
-                block["lines"] = [{k: x[k] for k in keys} for x in b["lines"]]
+                block["lines"] = lines_of(b["lines"])
+            if feet := feet_of(b.get("foot"), b["text"]):
+                block["foot"] = feet
+            if b.get("apart") is True:
+                block["apart"] = True
             blocks.append(block)
         out.append({"title": str(c.get("title") or "")[:300], "blocks": blocks})
     if not any(b["text"].strip() for c in out for b in c["blocks"]):
@@ -282,6 +312,8 @@ class Shelf:
             if old and old["done"]:
                 # Ya estaba. Si a quien lo subió le faltaba el original o la portada, se completan.
                 old["parts"] = sorted({*old["parts"], *wanted})
+                if noted(chapters):
+                    self._note(name, chapters, data)
                 self._save(name)
             else:
                 # Seguir una subida que se quedó a medias no es otra.
@@ -302,6 +334,23 @@ class Shelf:
                 if not old:
                     self._count(device, person)
             return {"id": name, "missing": self._missing(name)}
+
+    def _note(self, name: str, chapters: list[dict], data: bytes) -> None:
+        """Las primeras versiones subían los libros sin sus notas a pie de página. El texto es el mismo."""
+        path = self.root / name / "text"
+        try:
+            there = json.loads(gzip.decompress(path.read_bytes()))["chapters"]
+        except (OSError, ValueError, KeyError, EOFError):
+            return
+        # Repartido en otros capítulos, los sitios que ya están apuntados serían otros.
+        if noted(there) or [len(c["blocks"]) for c in there] != [len(c["blocks"]) for c in chapters]:
+            return
+        size = path.stat().st_size
+        self._fits(len(data) - size)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_bytes(data)
+        os.replace(tmp, path)
+        self.books[name]["size"] += len(data) - size
 
     def _private(self, twin: str, mine) -> str | None:
         """El privado que uno ya tiene con ese texto. `mine` dice cuáles ve; que otro tenga el mismo no se nota."""

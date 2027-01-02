@@ -1,19 +1,20 @@
-import { castKey, change, fill, voiceBy } from './cast';
+import { castKey, change, fill } from './cast';
 import { analyseIn, awaited, casting } from './casting';
 import { clip, clipKey, hash, isSaved } from './clips';
 import { clearAudio, clipKeys, dropClips, getClip, putClip, putClips, type AudioClip } from './db';
 import { update } from './enrich';
+import { feetOf, otherVoice, sameFeet, saidOf, voiceIn } from './foot';
 import { t } from './i18n';
 import { library, toast } from './library';
 import { isNative, native } from './native';
 import { CPS, locate, progressAt } from './player';
-import { rest, segmentBlocks, spoken } from './segment';
+import { rest, segmentBlocks } from './segment';
 import { collectBatch, dropBatch, orderBatch, ServerError } from './server';
 import { settings } from './settings';
 import { refreshServer, resolveVoice, sameVoice, serverOf, status } from './speech';
 import { Store } from './store';
 import { aborted, contentOf, faceOf, follow, isWhole, seat, shownIn, translating, turned, turningOf, unfollow } from './tongue';
-import type { Block, DocContent, DocMeta, Saved, ServerConfig, VoiceRef } from './types';
+import type { Block, DocContent, DocMeta, Feet, Saved, ServerConfig, VoiceRef } from './types';
 
 /**
  * Audio downloaded to listen without the server. The person chooses a stretch of a document, and it stays
@@ -54,9 +55,9 @@ interface Line {
 
 const docOf = (id: string) => library.get().docs.find((d) => d.id === id);
 /** A document and its text in the language that was downloaded, which may not be the one it is shown in now. */
-async function faceIn(d: DocMeta, to?: string): Promise<{ d: DocMeta; c: DocContent } | null> {
+async function faceIn(d: DocMeta, to?: string, feet?: Feet | null): Promise<{ d: DocMeta; c: DocContent } | null> {
   const it = turned(d, to);
-  const c = await contentOf(it);
+  const c = await contentOf(it, feet);
   return c ? { d: faceOf(it, c), c } : null;
 }
 
@@ -68,7 +69,7 @@ function lines(d: DocMeta, c: DocContent, voice: VoiceRef, parts?: Saved['parts'
     if (!part) return [];
     const segs = segmentBlocks(ch.blocks, d.lang);
     return segs
-      .map((s, i) => ({ text: spoken(s, { skipCitations, skipUrls, skipParens }), pause: rest(segs, i, ch.blocks), chapter, i, voice: voiceBy(c.cast, s, voice, d.saved) }))
+      .map((s, i) => ({ text: saidOf(c, s, voice, { skipCitations, skipUrls, skipParens }, d), pause: rest(segs, i, ch.blocks), chapter, i, voice: voiceIn(c, s, voice, d) }))
       .filter((l) => l.text && l.i >= part[0] && l.i < part[1])
       .map((l) => ({ text: l.text, pause: l.pause, chapter, voice: l.voice, key: clipKey(d.id, l.voice, l.text, l.pause, shownIn(d)) }));
   });
@@ -181,7 +182,7 @@ async function order(id: string, parts: Saved['parts'], voice: VoiceRef, seen?: 
   const all = blocks ? toParts(blocks, face.d, face.c) : old ? join(old.blocks ? toParts(old.blocks, face.d, face.c) : old.parts, fresh) : fresh;
   const total = lines(face.d, face.c, voice, all).length;
   // What another voice left here takes up room until this one is whole. The document keeps this voice: another one would not find its audio.
-  await update(id, (x) => ({ ...(to ? { tongue: { ...x.tongue!, voice } } : { voice }), saved: { to, blocks, voices: old?.voices, voice, parts: all, total, have: old?.have ?? 0, seconds: x.saved?.seconds ?? 0, size: x.saved?.size ?? 0, at: old && !old.done ? old.at : Date.now() } }));
+  await update(id, (x) => ({ ...(to ? { tongue: { ...x.tongue!, voice } } : { voice }), saved: { to, blocks, voices: old?.voices, feet: feetOf(face.d), foot: old?.foot, voice, parts: all, total, have: old?.have ?? 0, seconds: x.saved?.seconds ?? 0, size: x.saved?.size ?? 0, at: old && !old.done ? old.at : Date.now() } }));
   void resume();
 }
 
@@ -304,6 +305,43 @@ settings.subscribe(() => {
   if (pending().length) void resume();
 });
 
+/** The notes of a document, or how they are read, have changed since its audio was asked for: its sentences are others. */
+async function refoot(id: string) {
+  const d = docOf(id);
+  const { saved } = d ?? {};
+  if (!d || !saved) return;
+  const feet = feetOf(turned(d, saved.to));
+  if (sameFeet(saved.feet, feet)) return;
+  const [was, now_] = await Promise.all([faceIn(d, saved.to, saved.feet ?? null), faceIn(d, saved.to, feet)]);
+  if (!was || !now_) return;
+  const says = (f: typeof was, foot?: string) => lines({ ...f.d, saved: { ...saved, foot } }, f.c, saved.voice).map((l) => l.key).join();
+  const same = says(was, saved.foot) === says(now_);
+  const blocks = saved.blocks ?? toBlocks(saved.parts, was.d, was.c);
+  await update(id, (x) => ({ saved: x.saved && { ...x.saved, feet, foot: undefined, ...(saved.blocks ? {} : { parts: toParts(blocks, now_.d, now_.c) }), ...(!same && { done: undefined, why: undefined, detail: undefined }) } }));
+  if (same) return;
+  if (now?.id === id) now.ctl.abort();
+  void resume();
+}
+const asked = new Set<string>();
+/** One at a time for each document, and only for those where there is something to look at. */
+function lookFeet() {
+  for (const d of library.get().docs) {
+    if (!d.saved || asked.has(d.id) || sameFeet(d.saved.feet, feetOf(turned(d, d.saved.to)))) continue;
+    asked.add(d.id);
+    void alone(d.id, () => refoot(d.id)).catch(() => {}).finally(() => {
+      asked.delete(d.id);
+      const x = docOf(d.id);
+      if (x?.saved && x !== d) lookFeet();
+    });
+  }
+}
+/** What was left to download goes on, and from now on it follows how the notes are read. */
+export function startSaved() {
+  for (const s of [settings, library]) s.subscribe(lookFeet);
+  lookFeet();
+  void resume();
+}
+
 /** False when it has to be tried later. */
 async function attempt(d: DocMeta): Promise<boolean> {
   const id = d.id;
@@ -327,6 +365,8 @@ async function attempt(d: DocMeta): Promise<boolean> {
     /** Another download may have taken its place while something was being waited for. */
     const mine = (how: (s: Saved) => Partial<Saved>) => update(id, (x) => (!ctl.signal.aborted && x.saved && x.saved.to === before.to && sameVoice(x.saved.voice, before.voice) ? { saved: { ...x.saved, ...how(x.saved) } } : {}));
     if (cast) await mine((s) => ({ voices: s.voices ?? cast.voices[before.voice.engine] }));
+    // And that of the notes, which depends on the narrators there are today.
+    await mine((s) => ({ foot: s.foot ?? otherVoice(before.voice, s.feet?.voice) }));
     await alone(id, async () => {
       const face = before.blocks && !ctl.signal.aborted && (await faceIn(d, before.to));
       if (face) await mine((s) => (s.blocks ? { parts: toParts(s.blocks, face.d, face.c), blocks: undefined } : {}));
@@ -462,7 +502,7 @@ async function fetchAll(id: string, server: ServerConfig, voice: VoiceRef, signa
       for (const x of clips) kept.add(x.key);
       await count({ seconds: clips.reduce((n, x) => n + x.duration, 0), size: clips.reduce((n, x) => n + x.size, 0) });
     };
-    if (server.kind === 'aedo' && status.get().info?.batch) await viaBatch(id, server, voice, lang, c.cast ? hash(wanted.map((l) => l.key).join()) : '', missing, bad, store, progress, signal);
+    if (server.kind === 'aedo' && status.get().info?.batch) await viaBatch(id, server, voice, lang, c.cast || c.feet ? hash(wanted.map((l) => l.key).join()) : '', missing, bad, store, progress, signal);
     else await oneByOne(id, lang, missing, bad, store, progress, signal);
   }
 }

@@ -1,5 +1,6 @@
 import { castKey, changed, dress, mayCast } from './cast';
 import { getCast, getContent, getTexts, putTexts, type Translated } from './db';
+import { withFeet } from './foot';
 import { t } from './i18n';
 import { baseLang } from './lang';
 import { segmentAt, segmentBlocks } from './segment';
@@ -7,7 +8,7 @@ import { collectText, dropText, moveText, orderText, ServerError, type ServerPro
 import { activeServer, settings } from './settings';
 import { refreshServer, status } from './speech';
 import { Store } from './store';
-import type { Block, DocContent, DocMeta, How, Place, Segment, Stretch } from './types';
+import type { Block, DocContent, DocMeta, Feet, How, Place, Segment, Stretch } from './types';
 
 /**
  * A document in another language. It is the same one, paragraph by paragraph: the place of the reading, the notes and
@@ -24,6 +25,9 @@ export const turned = (d: DocMeta, to?: string): DocMeta => ({ ...d, tongue: to 
 /** What is not worth translating: programs, numbers and ornaments. */
 const plain = (b: Pick<Block, 'type' | 'text'>) => b.type === 'code' || !/\p{L}/u.test(b.text);
 
+/** The notes of a paragraph travel as if they were others, with this much added to its number once for each one. */
+export const FOOT = 1e6;
+
 export function merge(c: DocContent, texts: Translated[]): DocContent {
   const by = new Map(texts.map((x) => [x.chapter, x]));
   return {
@@ -33,10 +37,17 @@ export function merge(c: DocContent, texts: Translated[]): DocContent {
       return {
         title: got[-1] ?? ch.title,
         blocks: ch.blocks.map((b, n): Block => {
+          const text = plain(b) ? b.text : got[n];
+          const by = (text ?? b.text).length / Math.max(1, b.text.length);
+          const foot = b.foot?.map((f, k) => {
+            const said = plain({ type: 'p', text: f.text }) ? f.text : got[FOOT * (k + 1) + n];
+            // Where the rest of its lines are on the page is no longer known, but they are all of the note.
+            const size = (said ?? f.text).length / Math.max(1, f.text.length);
+            return { ...f, at: Math.round(f.at * by), text: said ?? f.text, ...(said === undefined && { raw: true }), ...(f.lines && { lines: f.lines.map((l) => ({ ...l, from: Math.floor(l.from * size), to: Math.ceil(l.to * size) })) }) };
+          });
+          if (foot) b = { ...b, foot };
           if (plain(b)) return b;
-          const text = got[n];
           if (text === undefined) return { ...b, raw: true, was: b.text.length };
-          const by = text.length / Math.max(1, b.text.length);
           // The lines of a printed page are where they were: only an idea of what each one says.
           return { ...b, text, was: b.text.length, ...(b.lines && { lines: b.lines.map((l) => ({ ...l, from: Math.floor(l.from * by), to: Math.ceil(l.to * by) })) }) };
         }),
@@ -45,8 +56,8 @@ export function merge(c: DocContent, texts: Translated[]): DocContent {
   };
 }
 
-/** The text of a document as it is shown. */
-export async function contentOf(d: DocMeta): Promise<DocContent | undefined> {
+/** The text of a document as it is shown. `feet`: its notes, if they are not to be as the person wants them today. */
+export async function contentOf(d: DocMeta, feet?: Feet | null): Promise<DocContent | undefined> {
   const c = await getContent(d.id);
   if (!c) return c;
   const to = shownIn(d);
@@ -55,7 +66,7 @@ export async function contentOf(d: DocMeta): Promise<DocContent | undefined> {
     const [last, before] = [arrived.get(), changed.get()];
     const [texts, cast] = await Promise.all([to ? getTexts(d.id, to) : undefined, getCast(castKey(d.id, to))]);
     if (arrived.get() !== last || changed.get() !== before) continue;
-    const shown = texts ? merge(c, texts) : c;
+    const shown = withFeet(texts ? merge(c, texts) : c, d, feet);
     return cast?.on && mayCast(faceOf(d).lang) ? dress(shown, cast) : shown;
   }
 }
@@ -162,6 +173,9 @@ function missing(c: DocContent, texts: Translated[]): TextBlock[] {
     if (ch.title && got[-1] === undefined && /\p{L}/u.test(ch.title)) out.push([i, -1, ch.title]);
     ch.blocks.forEach((b, n) => {
       if (got[n] === undefined && !plain(b)) out.push([i, n, b.text]);
+      b.foot?.forEach((f, k) => {
+        if (got[FOOT * (k + 1) + n] === undefined && !plain({ type: 'p', text: f.text })) out.push([i, FOOT * (k + 1) + n, f.text]);
+      });
     });
   });
   return out;

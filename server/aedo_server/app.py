@@ -42,7 +42,7 @@ from .shelf import LIMITS, NAME, PICTURES, VIEWS, BadBook, Full, Shelf, free, nu
 from .speech import ask, finish
 from .sync import Sync
 from .text import SPANISH, clean, is_spanish, localized, said, tr
-from .translate import LANGS, Translation
+from .translate import LANGS, Translation, order
 
 WEB = Path(__file__).parent / "web"
 MAX_CHARS = 5000
@@ -684,7 +684,7 @@ class Api:
         if lang not in can["translate"]:
             return fail(503, tr("Este servidor no traduce a ese idioma.", "This server does not translate into that language."))
         work = Translation(
-            sorted(blocks),
+            sorted(blocks, key=lambda x: order(*x[:2])),
             lang,
             str(b.get("title") or "")[:200],
             str(b.get("author") or "")[:200],

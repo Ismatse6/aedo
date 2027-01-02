@@ -2,11 +2,12 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { duration, langName, t as tr, useT, type Key } from '../lib/i18n';
 import { savedChapters } from '../lib/offline';
 import { library, toast } from '../lib/library';
+import { twice } from '../lib/foot';
 import { inOrder, notes, notesOf, notesServer, quoteOf, syncNotes, theirs } from '../lib/notes';
 import { pageAt } from '../lib/pages';
-import { addMark, away, dropMark, goPlace, goTo, openDoc, patchDoc, player, restoreMark, setArtwork, stayHere, step, stepBlock, toggle, turnTo, CPS } from '../lib/player';
+import { addMark, away, dropMark, goPlace, goTo, openDoc, patchDoc, player, restoreMark, setArtwork, stayHere, step, stepBlock, toggle, turnTo, CPS, type PlayerState } from '../lib/player';
 import { markHere, marksOf, quoteAt } from '../lib/marks';
-import { segmentAt } from '../lib/segment';
+import { footStart, segmentAt } from '../lib/segment';
 import { settings, useSettings } from '../lib/settings';
 import { shelf } from '../lib/shared';
 import { status } from '../lib/speech';
@@ -23,6 +24,7 @@ import { IconButton, MenuButton, Sheet } from './kit';
 import { Jot, openNote, showNotes, writeNote } from './Notes';
 import { Download, downloadLabel } from './Download';
 import { Details } from './Details';
+import { Feet, mayFeet } from './Feet';
 import { deleteWithUndo, docMenu } from './Library';
 import { bumpRate, PlayerBar, turnText } from './Player';
 import { go } from './router';
@@ -59,27 +61,48 @@ function Pin({ n }: { n: AnyNote }) {
   return <button type="button" className={isMine(n) ? 'pin' : 'pin theirs'} data-note={n.id} aria-label={t('noteOpen', { t: n.text.slice(0, 80) })}><Icon name="note" size={14} strokeWidth={2.4} /></button>;
 }
 
-const Para = memo(function Para({ block, segs, n, pins, marks, names }: { block: Block; segs: Segment[]; n: number; names?: (who: number) => string; pins?: AnyNote[]; /** Where there are bookmarks in this block. */ marks?: number[] }) {
+const Para = memo(function Para({ block, segs, n, pins, marks, names, again }: { /** It is a note that is already under its paragraph. */ again?: boolean; block: Block; segs: Segment[]; n: number; names?: (who: number) => string; pins?: AnyNote[]; /** Where there are bookmarks in this block. */ marks?: number[] }) {
   const Tag = TAG[block.type];
+  const own = segs.filter((s) => s.foot === undefined);
   const out: React.ReactNode[] = [];
   let at = 0;
   const marked = new Set(marks?.map((from) => segs[segmentAt(segs, { block: n, from })]));
   const doubts = new Set<number>();
-  for (const s of segs) {
+  for (const s of own) {
     if (s.from > at) out.push(block.text.slice(at, s.from));
     out.push(<span key={s.index} className={block.raw ? 's raw' : 's'} data-s={s.index} data-mk={marked.has(s) || undefined}>{s.text}</span>);
-    for (const p of pins ?? []) if (p.place!.to > at && (p.place!.to <= s.to || s === segs[segs.length - 1])) out.push(<Pin key={p.id} n={p} />);
+    for (const p of pins ?? []) if (p.place!.to > at && (p.place!.to <= s.to || s === own[own.length - 1])) out.push(<Pin key={p.id} n={p} />);
     // Once for each speech, after the last sentence before a remark cuts it.
     const { turn, who, sure } = s.said ?? {};
-    if (names && turn !== undefined && who !== undefined && !sure && !doubts.has(turn) && segs[segs.indexOf(s) + 1]?.said?.turn !== turn) {
+    if (names && turn !== undefined && who !== undefined && !sure && !doubts.has(turn) && own[own.indexOf(s) + 1]?.said?.turn !== turn) {
       doubts.add(turn);
       out.push(<Doubt key={`d${turn}`} s={s} name={names(who)} />);
     }
     at = s.to;
   }
   if (at < block.text.length) out.push(block.text.slice(at));
-  return <Tag className={block.type === 'li' ? 'li' : undefined} data-b={n} data-mark={marked.size > 0 || undefined} dir="auto">{out}</Tag>;
+  return (
+    <>
+      <Tag className={[block.type === 'li' && 'li', again && !pins && !marks && 'again'].filter(Boolean).join(' ') || undefined} data-b={n} data-mark={marked.size > 0 || undefined} dir="auto">{out}</Tag>
+      {block.foot?.map((f, k) => <FootNote key={f.nth ?? k} text={f.text} raw={f.raw} start={footStart(block, k)} segs={segs.filter((s) => s.foot === k)} />)}
+    </>
+  );
 });
+
+/** A footnote, under the paragraph that calls it. It is not part of its text: it is not searched, and no notes are written on it. */
+function FootNote({ text, start, segs, raw }: { text: string; start: number; segs: Segment[]; raw?: boolean }) {
+  const t = useT();
+  const out: React.ReactNode[] = [];
+  let at = 0;
+  for (const s of segs) {
+    if (s.label) continue;
+    if (s.from - start > at) out.push(text.slice(at, s.from - start));
+    out.push(<span key={s.index} className={raw ? 's raw' : 's'} data-s={s.index}>{s.text}</span>);
+    at = s.to - start;
+  }
+  const label = segs.find((s) => s.label);
+  return <aside className="foot" aria-label={t('footOne')} dir="auto">{label && <span className="s what" data-s={label.index}>{label.text}</span>}{' '}{out}{text.slice(at)}</aside>;
+}
 
 /** The voice goes on meanwhile, and may change chapter. */
 function AskWho({ chapter, seg, onClose }: { chapter: number; seg: Segment; onClose: () => void }) {
@@ -224,6 +247,7 @@ function Text({ hits, now, follow, setFollow, onPick }: { hits: Hit[]; now: numb
     return m;
   }, [content, chapter, segments]);
 
+  const again = useMemo(() => twice(content!.chapters[chapter].blocks), [content, chapter]);
   const ribbons = useMemo(() => {
     const m = new Map<number, number[]>();
     for (const x of doc!.marks ?? []) if (x.chapter === chapter) m.set(x.block, [...(m.get(x.block) ?? []), x.from]);
@@ -429,7 +453,7 @@ function Text({ hits, now, follow, setFollow, onPick }: { hits: Hit[]; now: numb
     <div className="text" ref={box} onScroll={hold} onWheel={userMoved} onTouchMove={userMoved} tabIndex={-1}>
       <div
         ref={sheet}
-        className={look.justify ? 'sheet just' : 'sheet'}
+        className={['sheet', look.justify && 'just', hits.length > 0 && 'whole'].filter(Boolean).join(' ')}
         style={style}
         lang={doc!.lang}
         onClick={(e) => {
@@ -443,7 +467,7 @@ function Text({ hits, now, follow, setFollow, onPick }: { hits: Hit[]; now: numb
           goTo(chapter, Number(s.dataset.s), true);
         }}
       >
-        {chapters[chapter].blocks.map((b, i) => <Para key={`${chapter}-${i}`} n={i} block={b} segs={byBlock[i]} pins={pins.get(i)} marks={ribbons.get(i)} names={b.talk && names} />)}
+        {chapters[chapter].blocks.map((b, i) => <Para key={`${chapter}-${i}`} again={again.has(i)} n={i} block={b} segs={byBlock[i]} pins={pins.get(i)} marks={ribbons.get(i)} names={b.talk && names} />)}
         {chapter === chapters.length - 1 && ended && (
           <div className="ending"><Lyre size={48} /><b className="title">{t('theEnd')}</b>{t('endBody', { t: doc!.title })}</div>
         )}
@@ -506,10 +530,19 @@ function useNarrow() {
   return on;
 }
 
+/** The sentence where the voice is or, in a footnote, the one that calls it: that is where a bookmark or a note goes. */
+function atText({ content, chapter, segments, index }: Pick<PlayerState, 'content' | 'chapter' | 'segments' | 'index'>): Segment | undefined {
+  const s = segments[index];
+  if (s?.foot === undefined) return s;
+  const own = segments.filter((x) => x.block === s.block && x.foot === undefined);
+  const at = content?.chapters[chapter]?.blocks[s.block]?.foot?.[s.foot]?.at ?? 0;
+  return own.find((x) => x.to >= at) ?? own[own.length - 1] ?? s;
+}
+
 /** Puts a bookmark on this page, or takes away the one it has. */
 function toggleMark(t: typeof tr, all: () => void) {
-  const { doc, content, chapter, segments, index } = player.get();
-  const s = segments[index];
+  const { doc, content, chapter } = player.get();
+  const s = atText(player.get());
   if (!doc || !content || !s) return;
   const here = { chapter, block: s.block, from: s.from };
   const old = markHere(doc, content, here);
@@ -525,7 +558,10 @@ function toggleMark(t: typeof tr, all: () => void) {
 
 function MarkButton({ all }: { all: () => void }) {
   const t = useT();
-  const on = useStore(player, (s) => !!s.segments[s.index] && !!markHere(s.doc!, s.content!, { chapter: s.chapter, ...s.segments[s.index] }));
+  const on = useStore(player, (s) => {
+    const here = atText(s);
+    return !!here && !!markHere(s.doc!, s.content!, { chapter: s.chapter, ...here });
+  });
   return <IconButton icon={on ? 'markOn' : 'mark'} label={t('bookmark')} aria-pressed={on} className="mk" onClick={() => toggleMark(t, all)} />;
 }
 
@@ -614,8 +650,8 @@ function Turning({ d, open }: { d: DocMeta; open: () => void }) {
 
 /** The sentence that is shaded. */
 function sentence(): { place: Stretch; quote: string } | null {
-  const { chapter, segments, index } = player.get();
-  const s = segments[index];
+  const { chapter } = player.get();
+  const s = atText(player.get());
   return s ? { place: { chapter, block: s.block, from: s.from, last: s.block, to: s.to }, quote: s.text } : null;
 }
 
@@ -631,6 +667,7 @@ export function Reader({ id }: { id: string }) {
   const [audio, setAudio] = useState(false);
   const [marks, setMarks] = useState(false);
   const [tongue, setTongue] = useState(false);
+  const [feet, setFeet] = useState(false);
   const turns = useTurns(doc);
   const [query, setQuery] = useState<string | null>(null);
   const [now, setNow] = useState(0);
@@ -745,7 +782,7 @@ export function Reader({ id }: { id: string }) {
         <IconButton icon="type" label={t('appearance')} onClick={() => setLook(true)} />
         <MenuButton
           label={t('more')}
-          items={[...(narrow ? [{ label: t('findInDoc'), icon: 'search', run: find }] : []), { label: doc.marks?.length ? t('marksCount', { n: doc.marks.length }) : t('bookmarks'), icon: 'mark', run: () => setMarks(true) }, ...(doc.tongue ? [{ label: t('turnMenu'), icon: 'translate', run: () => setTongue(true) }] : []), ...docMenu(entry ?? doc, t, () => setCard(true), () => setAudio(true), hasServer)].map((i) => (i.danger ? { ...i, run: () => { go('/'); i.run(); } } : i))}
+          items={[...(narrow ? [{ label: t('findInDoc'), icon: 'search', run: find }] : []), { label: doc.marks?.length ? t('marksCount', { n: doc.marks.length }) : t('bookmarks'), icon: 'mark', run: () => setMarks(true) }, ...(doc.tongue ? [{ label: t('turnMenu'), icon: 'translate', run: () => setTongue(true) }] : []), ...(mayFeet(entry ?? doc, content) ? [{ label: t('footnotes'), icon: 'text', run: () => setFeet(true) }] : []), ...docMenu(entry ?? doc, t, () => setCard(true), () => setAudio(true), hasServer)].map((i) => (i.danger ? { ...i, run: () => { go('/'); i.run(); } } : i))}
         >
           <Icon name="more" />
         </MenuButton>
@@ -782,6 +819,7 @@ export function Reader({ id }: { id: string }) {
       )}
       {card && <Details id={doc.id} onClose={() => setCard(false)} />}
       {tongue && <Turn d={doc} own={entry?.lang ?? doc.lang} onClose={() => setTongue(false)} />}
+      {feet && <Feet d={entry ?? doc} has={!!content.feet} onClose={() => setFeet(false)} />}
       {marks && <Marks onClose={() => setMarks(false)} />}
       {audio && <Download id={doc.id} onClose={() => setAudio(false)} />}
     </div>

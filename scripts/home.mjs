@@ -98,7 +98,7 @@ function home(lang) {
 <section class="skip" data-ground="paper">
   <div class="col">
     <h2>${t('It skips what you would skip', 'Se salta lo que tú te saltarías')}</h2>
-    <p>${t('Page numbers, headers, footnotes and citations.', 'Números de página, cabeceras, notas al pie y citas.')}</p>
+    <p>${t('Page numbers, headers and citations. Footnotes too, unless you want another voice to read them.', 'Números de página, cabeceras y citas. Las notas al pie también, salvo que quieras que las lea otra voz.')}</p>
     <div class="acts"><button type="button" class="btn" id="hear">${t('Hear the page', 'Escuchar la página')}</button><button type="button" class="btn bare" id="redo">${t('See it as printed', 'Verla como se imprimió')}</button></div>
   </div>
   <div class="sheet" id="sheet">

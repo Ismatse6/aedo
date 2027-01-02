@@ -124,7 +124,7 @@ export function take(b: SharedBook): Promise<string> {
   const job = (async () => {
     const [chapters, cover] = await Promise.all([getBookText(s, b.id), b.cover ? getBookPart(s, b.id, 'cover').catch(() => undefined) : undefined]);
     const { id: _, by: _b, added: _a, size: _s, cover: _c, mine: _m, private: _p, twin: _t, original, ...card } = b;
-    const meta: DocMeta = { ...card, id: newId(), addedAt: Date.now(), position: { chapter: 0, segment: 0 }, progress: 0, hasOriginal: original, shared: placeOf(s.id, b) };
+    const meta: DocMeta = { ...card, id: newId(), addedAt: Date.now(), position: { chapter: 0, segment: 0 }, progress: 0, hasOriginal: original, shared: placeOf(s.id, b), ...(chapters.some((c) => c.blocks.some((x) => x.foot || x.apart)) && { noted: true }) };
     await addDoc(meta, { id: meta.id, chapters }, undefined, cover);
     library.set((l) => ({ docs: [...l.docs, meta] }));
     keepSafe();
@@ -168,6 +168,16 @@ async function send(d: DocMeta, s: ServerConfig) {
   // The next one already knows how many are left, without asking for everything again.
   const { info } = status.get();
   if (info?.library?.upload && r.left !== undefined) status.set({ info: { ...info, library: { ...info.library, upload: { ...info.library.upload, left: r.left } } } });
+}
+
+/** Its notes have been recovered here: the copy of the server, if it has none, takes them too. */
+export async function renew(id: string) {
+  const d = library.get().docs.find((x) => x.id === id);
+  const s = shelfServer();
+  if (!d?.shared || !s || s.id !== d.shared.server || !bookOf(d)) return;
+  const content = await getContent(id);
+  if (!content?.chapters.some((c) => c.blocks.some((b) => b.foot))) return;
+  await putBook(s, { card: Object.fromEntries(CARD.map((k) => [k, d[k]])), chapters: content.chapters, parts: [], ...(d.shared.private && { private: true }) }).catch(() => {});
 }
 
 /** Marks documents to be uploaded. If the server is not there, they go when it comes back. */
