@@ -2,12 +2,17 @@ import { findIsbn } from '../books';
 import type { Chapter, Facts, ParsedDoc } from '../types';
 import { ParseError } from './errors';
 import { blocksFromHtml, dropBookContents } from './html';
+import { findNotes, headNotes } from './notes';
 
 const xml = (s: string, type: DOMParserSupportedType = 'application/xml') => new DOMParser().parseFromString(s, type);
 const tags = (n: Document | Element, name: string) => Array.from(n.getElementsByTagNameNS('*', name));
 
 function resolve(dir: string, href: string): string {
-  const parts = (dir + decodeURIComponent(href.split('#')[0])).split('/');
+  let path = href.split('#')[0];
+  try {
+    path = decodeURIComponent(path);
+  } catch { /* "100%.xhtml": as it is */ }
+  const parts = (dir + path).split('/');
   const out: string[] = [];
   for (const p of parts) {
     if (p === '..') out.pop();
@@ -113,23 +118,36 @@ export async function parseEpub(data: ArrayBuffer, name: string, onProgress?: (f
       if (depth(pt, 'navpoint') < 2) entry(ncx.path, tags(pt, 'content')[0]?.getAttribute('src') ?? '', tags(pt, 'text')[0]?.textContent);
 
   const spine = tags(opf, 'itemref').filter((r) => r.getAttribute('linear') !== 'no');
-  const chapters: Chapter[] = [];
-  for (let i = 0; i < spine.length; i++) {
-    const item = items.get(spine[i].getAttribute('idref') ?? '');
-    onProgress?.((i + 1) / spine.length);
-    if (!item || item === nav || !/html/.test(item.type)) continue;
-    const html = await read(item.path);
-    if (!html) continue;
+  const bodyOf = (html: string) => {
     // XHTML allows self-closed tags such as <title/> that would swallow the page if read as HTML.
     let doc = xml(html, 'application/xhtml+xml');
     if (doc.getElementsByTagName('parsererror').length || !doc.querySelector('body')) doc = xml(html, 'text/html');
-    const body = doc.querySelector('body');
+    return doc.querySelector('body');
+  };
+  // All of them before the text of any: the notes may be in another file.
+  const pages: { path: string; body: Element }[] = [];
+  for (let i = 0; i < spine.length; i++) {
+    const item = items.get(spine[i].getAttribute('idref') ?? '');
+    onProgress?.(((i + 1) / spine.length) * 0.8);
+    if (!item || item === nav || !/html/.test(item.type)) continue;
+    const html = await read(item.path);
+    if (!html) continue;
+    const body = bodyOf(html);
     // The app has its own table of contents, and nobody wants a hundred chapter names read aloud.
-    if (body) dropBookContents(body);
+    if (!body) continue;
+    dropBookContents(body);
+    pages.push({ path: item.path, body });
+  }
+  const notes = await findNotes(pages, (from, href) => resolve(dirOf(from), href), async (path) => {
+    const html = /html?$/i.test(path) && (await read(path));
+    return html ? bodyOf(html) : null;
+  });
+  const chapters: Chapter[] = [];
+  for (const { path, body } of pages) {
     const anchors = new Map<string, number>();
-    const blocks = body ? blocksFromHtml(body, anchors) : [];
+    const blocks = blocksFromHtml(body, anchors, notes);
     if (!blocks.length) continue;
-    const marks = (titles.get(item.path) ?? [])
+    const marks = (titles.get(path) ?? [])
       .map((e) => ({ title: e.title, at: e.id ? (anchors.get(e.id) ?? 0) : 0 }))
       .filter((m) => m.at < blocks.length)
       .sort((a, b) => a.at - b.at)
@@ -155,6 +173,8 @@ export async function parseEpub(data: ArrayBuffer, name: string, onProgress?: (f
     if (pages.reduce((n, b) => n + b.text.length, 0) < 300) chapters.splice(0, first + 1, { ...chapters[first], blocks: [...pages, ...chapters[first].blocks] });
   }
 
+  headNotes(chapters);
+  onProgress?.(1);
   const about = credits(opf);
   return { ...about, title: about.title ?? name, named: !about.title, chapters, cover: await coverOf(book) };
 }

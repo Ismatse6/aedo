@@ -31,7 +31,11 @@ async function finish(html: string, meta: Document | undefined, name: string): P
   return { ...doc, title: h1?.type === 'h1' ? h1.text : name, author: say('initial-creator') ?? say('creator'), lang: say('language') };
 }
 
-const ODT_SKIP = new Set(['note', 'annotation', 'tracked-changes', 'table-of-content', 'illustration-index', 'alphabetical-index', 'bibliography', 'sequence-decls', 'forms', 'title', 'desc', 'object', 'ruby-text']);
+/** Notes are written as Word has them once it is turned into a page: a small number that leads to a list at the end. */
+const called = (k: number) => `<sup><a role="doc-noteref" href="#footnote-${k + 1}">${k + 1}</a></sup>`;
+const noteList = (notes: string[]) => (notes.length ? `<ol>${notes.map((n, k) => `<li id="footnote-${k + 1}">${n}</li>`).join('')}</ol>` : '');
+
+const ODT_SKIP = new Set(['annotation', 'tracked-changes', 'table-of-content', 'illustration-index', 'alphabetical-index', 'bibliography', 'sequence-decls', 'forms', 'title', 'desc', 'object', 'ruby-text']);
 
 /** LibreOffice and OpenOffice documents. */
 export async function parseOdt(data: ArrayBuffer, name: string): Promise<ParsedDoc> {
@@ -45,11 +49,18 @@ export async function parseOdt(data: ArrayBuffer, name: string): Promise<ParsedD
     const s = attr(p, 'style-name');
     return s === 'Title' || parents.get(s) === 'Title';
   };
+  const notes: string[] = [];
   const walk = (n: Node): string => {
     if (n.nodeType === 3) return esc(n.nodeValue ?? '');
     if (n.nodeType !== 1) return '';
     const el = n as Element;
     const tag = el.localName;
+    if (tag === 'note') {
+      const k = notes.length;
+      notes.push('');
+      notes[k] = all(el, 'note-body').slice(0, 1).flatMap((b) => Array.from(b.childNodes, walk)).join('');
+      return called(k);
+    }
     if (ODT_SKIP.has(tag)) return '';
     if (tag === 's' || tag === 'tab') return ' ';
     if (tag === 'line-break') return '<br>';
@@ -63,7 +74,7 @@ export async function parseOdt(data: ArrayBuffer, name: string): Promise<ParsedD
     if (tag === 'table') return `<table>${inner}</table>`;
     return inner;
   };
-  return finish(walk(body), await read('meta.xml'), name);
+  return finish(walk(body) + noteList(notes), await read('meta.xml'), name);
 }
 
 /** Presentations: each slide is a chapter, and what repeats in all of them is left out. */
@@ -108,7 +119,7 @@ export async function parsePptx(data: ArrayBuffer, name: string): Promise<Parsed
   return { ...doc, title: plain || name };
 }
 
-const RTF_SKIP = /^(?:fonttbl|colortbl|stylesheet|info|pict|object|header[lrf]?|footer[lrf]?|footnote|annotation|listtable|listoverridetable|rsidtbl|generator|themedata|colorschememapping|latentstyles|datastore|xmlnstbl|fldinst|pntext|listtext|revtbl|filetbl|nonshppict|shpinst|bkmkstart|bkmkend)$/;
+const RTF_SKIP = /^(?:fonttbl|colortbl|stylesheet|info|pict|object|header[lrf]?|footer[lrf]?|annotation|listtable|listoverridetable|rsidtbl|generator|themedata|colorschememapping|latentstyles|datastore|xmlnstbl|fldinst|pntext|listtext|revtbl|filetbl|nonshppict|shpinst|bkmkstart|bkmkend)$/;
 const RTF_CHAR: Record<string, string> = { tab: ' ', emdash: '—', endash: '–', lquote: '‘', rquote: '’', ldblquote: '“', rdblquote: '”', bullet: '•', line: '\u0001', cell: '\u0002', row: '\u0003', par: '\n', sect: '\n', page: '\n' };
 
 /** Each font says in which alphabet its bytes are written. */
@@ -145,6 +156,9 @@ export async function parseRtf(raw: Uint8Array, name: string): Promise<ParsedDoc
   let bytes: number[] = [];
   let [skip, unicode, pending] = [false, 1, 0];
   const stack: [boolean, number, string][] = [];
+  const notes: string[] = [];
+  /** While a note is being read, what was before it and where it ends. */
+  let note: { out: string; level: string; depth: number } | null = null;
   const flush = () => {
     if (bytes.length) out += new TextDecoder(enc).decode(new Uint8Array(bytes));
     bytes = [];
@@ -164,9 +178,19 @@ export async function parseRtf(raw: Uint8Array, name: string): Promise<ParsedDoc
     } else if (brace === '}') {
       flush();
       [skip, unicode, enc] = stack.pop() ?? [false, 1, main];
+      if (note && stack.length < note.depth) {
+        notes.push(out);
+        ({ out, level } = note);
+        out += `\u0004${notes.length}\u0005`;
+        note = null;
+      }
     } else if (word) {
       const w = word.toLowerCase();
-      if (RTF_SKIP.test(w)) {
+      if (w === 'footnote' && !skip && !note) {
+        flush();
+        note = { out, level, depth: stack.length };
+        out = '';
+      } else if (RTF_SKIP.test(w) || w === 'footnote') {
         if (w === 'info') title = /\{\\title ([^{}\\]+)\}/.exec(src.slice(m.index, m.index + 4000))?.[1].trim() ?? '';
         flush();
         skip = true;
@@ -197,6 +221,7 @@ export async function parseRtf(raw: Uint8Array, name: string): Promise<ParsedDoc
     }
   }
   flush();
+  const mend = (html: string) => html.replace(/\u0004(\d+)\u0005/g, (_, k) => called(Number(k) - 1));
   const html = out
     .split(/[\n\u0003]/)
     .map((p) => {
@@ -206,7 +231,8 @@ export async function parseRtf(raw: Uint8Array, name: string): Promise<ParsedDoc
     })
     .map((p) => (p.startsWith('<h') ? p : p.includes('\u0002') ? `<table><tr><td>${p.split('\u0002').filter((c) => c.trim()).map(esc).join('</td><td>')}</td></tr></table>` : `<p>${esc(p).replaceAll('\u0001', '<br>')}</p>`))
     .join('');
-  const doc = await parseHtml(html, name, false);
+  const list = noteList(notes.map((n) => n.split(/[\n\u0003]/).map((p) => `<p>${esc(p.replace(/[\x10-\x15\u0002]/g, ' ')).replaceAll('\u0001', '<br>')}</p>`).join('')));
+  const doc = await parseHtml(mend(html) + list, name, false);
   const h1 = doc.chapters[0].blocks[0];
   return { ...doc, title: title && !/\\|\?{3}/.test(title) ? title : h1?.type === 'h1' ? h1.text : name };
 }

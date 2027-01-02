@@ -17,6 +17,7 @@ import { Devices } from './Devices';
 import { Downloads } from './Download';
 import { Engines, mainEngine } from './Engines';
 import { UsePicker } from './Family';
+import { FeetSettings } from './Feet';
 import { Backup } from './Backup';
 import { Icon, Lyre } from './icons';
 import { Command, IconButton, Segmented, Slider, Switch } from './kit';
@@ -195,9 +196,11 @@ function Reading() {
         <h3>{t('whileListening')}</h3>
         <Listening />
       </section>
+      <FeetSettings />
       <section>
         <h3>{t('skipping')}</h3>
         <Switch label={t('skipCitations')} hint={t('skipCitationsHint')} checked={s.skipCitations} onChange={(skipCitations) => settings.set({ skipCitations })} />
+        <Switch label={t('skipRefs')} hint={t('skipRefsHint')} checked={s.skipRefs} onChange={(skipRefs) => settings.set({ skipRefs })} />
         <Switch label={t('skipUrls')} hint={t('skipUrlsHint')} checked={s.skipUrls} onChange={(skipUrls) => settings.set({ skipUrls })} />
         <Switch label={t('skipParens')} hint={t('skipParensHint')} checked={s.skipParens} onChange={(skipParens) => settings.set({ skipParens })} />
       </section>

@@ -28,7 +28,9 @@ export function pageAt(d: DocMeta, c: DocContent, chapter: number, s?: Omit<Plac
   }
   let n = d.chapterOffsets[chapter] ?? 0;
   if (s) for (let i = 0; i < s.block; i++) n += blocks[i].text.length;
-  return Math.min(total, Math.floor(((n + (s?.from ?? 0)) / Math.max(1, d.chars)) * total) + 1);
+  // A footnote is where its paragraph is.
+  const from = Math.min(s?.from ?? 0, blocks[s?.block ?? 0]?.text.length ?? 0);
+  return Math.min(total, Math.floor(((n + from) / Math.max(1, d.chars)) * total) + 1);
 }
 
 /** For its card in the library, where its text is not at hand. */

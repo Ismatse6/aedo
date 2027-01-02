@@ -1,13 +1,14 @@
 import { castKey, changed, dress, mayCast } from './cast';
 import { getCast, getContent, getTexts, putTexts, type Translated } from './db';
+import { withFeet } from './foot';
 import { t } from './i18n';
 import { baseLang } from './lang';
-import { segmentAt, segmentBlocks } from './segment';
+import { footStart, noteIn, segmentAt, segmentBlocks } from './segment';
 import { collectText, dropText, moveText, orderText, ServerError, type ServerProblem, type TextBlock } from './server';
 import { activeServer, settings } from './settings';
 import { refreshServer, status } from './speech';
 import { Store } from './store';
-import type { Block, DocContent, DocMeta, How, Place, Segment, Stretch } from './types';
+import type { Block, DocContent, DocMeta, Feet, How, Place, Segment, Stretch } from './types';
 
 /**
  * A document in another language. It is the same one, paragraph by paragraph: the place of the reading, the notes and
@@ -24,6 +25,9 @@ export const turned = (d: DocMeta, to?: string): DocMeta => ({ ...d, tongue: to 
 /** What is not worth translating: programs, numbers and ornaments. */
 const plain = (b: Pick<Block, 'type' | 'text'>) => b.type === 'code' || !/\p{L}/u.test(b.text);
 
+/** The notes of a paragraph travel as if they were others, with this much added to its number once for each one. */
+export const FOOT = 1e6;
+
 export function merge(c: DocContent, texts: Translated[]): DocContent {
   const by = new Map(texts.map((x) => [x.chapter, x]));
   return {
@@ -33,10 +37,17 @@ export function merge(c: DocContent, texts: Translated[]): DocContent {
       return {
         title: got[-1] ?? ch.title,
         blocks: ch.blocks.map((b, n): Block => {
+          const text = plain(b) ? b.text : got[n];
+          const by = (text ?? b.text).length / Math.max(1, b.text.length);
+          const foot = b.foot?.map((f, k) => {
+            const said = plain({ type: 'p', text: f.text }) ? f.text : got[FOOT * (k + 1) + n];
+            // Where the rest of its lines are on the page is no longer known, but they are all of the note.
+            const size = (said ?? f.text).length / Math.max(1, f.text.length);
+            return { ...f, at: Math.round(f.at * by), text: said ?? f.text, ...(said === undefined && { raw: true }), ...(f.lines && { lines: f.lines.map((l) => ({ ...l, from: Math.floor(l.from * size), to: Math.ceil(l.to * size) })) }) };
+          });
+          if (foot) b = { ...b, foot };
           if (plain(b)) return b;
-          const text = got[n];
           if (text === undefined) return { ...b, raw: true, was: b.text.length };
-          const by = text.length / Math.max(1, b.text.length);
           // The lines of a printed page are where they were: only an idea of what each one says.
           return { ...b, text, was: b.text.length, ...(b.lines && { lines: b.lines.map((l) => ({ ...l, from: Math.floor(l.from * by), to: Math.ceil(l.to * by) })) }) };
         }),
@@ -45,8 +56,8 @@ export function merge(c: DocContent, texts: Translated[]): DocContent {
   };
 }
 
-/** The text of a document as it is shown. */
-export async function contentOf(d: DocMeta): Promise<DocContent | undefined> {
+/** The text of a document as it is shown. `feet`: its notes, if they are not to be as the person wants them today. */
+export async function contentOf(d: DocMeta, feet?: Feet | null): Promise<DocContent | undefined> {
   const c = await getContent(d.id);
   if (!c) return c;
   const to = shownIn(d);
@@ -55,7 +66,7 @@ export async function contentOf(d: DocMeta): Promise<DocContent | undefined> {
     const [last, before] = [arrived.get(), changed.get()];
     const [texts, cast] = await Promise.all([to ? getTexts(d.id, to) : undefined, getCast(castKey(d.id, to))]);
     if (arrived.get() !== last || changed.get() !== before) continue;
-    const shown = texts ? merge(c, texts) : c;
+    const shown = withFeet(texts ? merge(c, texts) : c, d, feet);
     return cast?.on && mayCast(faceOf(d).lang) ? dress(shown, cast) : shown;
   }
 }
@@ -91,6 +102,13 @@ export function stamp<P extends Place>(p: P, c: DocContent, d: DocMeta): P {
   return { ...p, lang: to, part: p.from / size(p.block), ...('to' in p && { partTo: (p as unknown as Stretch).to / size((p as unknown as Stretch).last) }) };
 }
 
+/** A place for a device that may read the notes in another way: in a note, it is that of the sentence that calls it. */
+export function outside<P extends Place>({ after, ...p }: P): Omit<P, 'after'> {
+  if (after === undefined) return p;
+  const from = Math.max(0, after - 1);
+  return { ...p, from, ...(p.part !== undefined && { part: (p.part * from) / Math.max(1, p.from) }) };
+}
+
 /**
  * The sentence of a paragraph that begins, or ends, closest to a point. The same sentence is not exactly as far into
  * the paragraph in the two languages, and the one that contains the point could be its neighbour.
@@ -110,15 +128,21 @@ export function into<P extends Place>(p: P, c: DocContent, d: DocMeta): P {
   const s = 'to' in p ? (p as unknown as Stretch) : null;
   if (p.lang === to && (!to || (still(p.block, p.from, p.part) && (!s || still(s.last, s.to, s.partTo))))) return p;
   const lang = to ?? d.lang;
-  const part = (b: number, at: number, known?: number) => (p.lang ? (known ?? 0) : at / Math.max(1, blocks[b]?.was ?? blocks[b]?.text.length ?? 1));
-  const near = (b: number, share: number, side: 'from' | 'to', after = -1) => {
+  const near = (b: number, at: number, known: number | undefined, side: 'from' | 'to', past = -1) => {
     const block = blocks[b];
-    return (block && closest(segmentBlocks([block], lang).filter((s) => s.to > after), share * block.text.length, side)?.[side]) ?? 0;
+    if (!block) return 0;
+    const size = Math.max(1, p.lang ? (known ? Math.round(at / known) : Infinity) : (block.was ?? block.text.length));
+    const segs = segmentBlocks([block], lang).filter((s) => s.to > past);
+    // In a note: the same one, or else where the text goes on.
+    const note = noteIn(size, at);
+    const k = note ? (block.foot ?? []).findIndex((f, i) => (f.nth ?? i) === note.nth) : -1;
+    if (note && k >= 0) return closest(segs.filter((x) => x.foot === k), footStart(block, k) + note.at, side)?.[side] ?? 0;
+    return closest(segs.filter((x) => x.foot === undefined), ((note ? (p.after ?? size) : at) / size) * block.text.length, side)?.[side] ?? 0;
   };
-  const { lang: _, part: from, ...rest } = p;
-  const out = { ...rest, from: near(p.block, part(p.block, p.from, from), 'from') } as unknown as P;
+  const { lang: _, part: from, after: __, ...rest } = p;
+  const out = { ...rest, from: near(p.block, p.from, from, 'from') } as unknown as P;
   if (s) {
-    Object.assign(out, { to: near(s.last, part(s.last, s.to, s.partTo), 'to', s.last === s.block ? out.from : -1) });
+    Object.assign(out, { to: near(s.last, s.to, s.partTo, 'to', s.last === s.block ? out.from : -1) });
     delete (out as unknown as Stretch).partTo;
   }
   return stamp(out, c, d);
@@ -162,6 +186,9 @@ function missing(c: DocContent, texts: Translated[]): TextBlock[] {
     if (ch.title && got[-1] === undefined && /\p{L}/u.test(ch.title)) out.push([i, -1, ch.title]);
     ch.blocks.forEach((b, n) => {
       if (got[n] === undefined && !plain(b)) out.push([i, n, b.text]);
+      b.foot?.forEach((f, k) => {
+        if (got[FOOT * (k + 1) + n] === undefined && !plain({ type: 'p', text: f.text })) out.push([i, FOOT * (k + 1) + n, f.text]);
+      });
     });
   });
   return out;
@@ -173,6 +200,14 @@ export const aborted = (signal: AbortSignal) => new Promise<void>((done) => (sig
 export const isWhole = async (id: string, to: string) => {
   const c = await getContent(id);
   return !!c && !missing(c, await getTexts(id, to)).length;
+};
+
+/** Some of its notes were found after their paragraphs had been translated. */
+export const lacksNotes = async (id: string, to: string) => {
+  const c = await getContent(id);
+  const left = c ? missing(c, await getTexts(id, to)) : [];
+  const texts = new Set(left.map(([ch, b]) => `${ch}.${b}`));
+  return left.some(([ch, b]) => b >= FOOT && !texts.has(`${ch}.${b % FOOT}`));
 };
 
 const whole = (f: Follower) => (['save', 'cast', 'whole'] as const).some((why) => f.why.has(why));

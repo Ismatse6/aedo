@@ -39,13 +39,14 @@ La [guía](docs/servidor.md) explica cómo escuchar fuera de casa y qué hacer s
 - Lee PDF, EPUB, Word, PowerPoint, LibreOffice, RTF, Markdown, HTML, texto y enlaces.
 - Reconoce el texto de documentos escaneados y de fotos de páginas en papel.
 - Ilumina la frase y la palabra que suenan. Toca una frase para saltar a ella.
-- Ordena las columnas de los PDF y quita cabeceras, notas, figuras e índices impresos. También muestra la hoja original.
+- Ordena las columnas de los PDF y quita cabeceras, figuras e índices impresos. También muestra la hoja original.
 - Recuerda por dónde ibas en cada documento.
 - Descarga el audio de un libro entero, de unos capítulos o de unas horas para escucharlo sin conexión, y lo exporta como audiolibro (M4B, con capítulos y portada) o en MP3.
 - Lee con la voz del dispositivo mientras no hay servidor, y sigue con ella si el servidor se apaga.
 - Distingue libros de otros documentos y completa autor, año y género. La biblioteca se filtra por todo eso y por etiquetas y favoritos, y eliges cómo se agrupa y se ve.
 - Encuentra clásicos gratis en Project Gutenberg y los añade a tu biblioteca.
 - Busca los libros que ya tienes en el móvil o en una carpeta, y tú eliges cuáles añadir.
+- Las notas a pie de página las lee otra voz, las anuncia la misma o no se leen. Se elige para los libros, para los artículos o para un documento.
 - Deja poner notas en una frase, en unas palabras o en el libro entero, y las pasa a Word. Solo las ves tú, salvo las que dejes leer en casa.
 - Recuerda dónde estabas mientras miras otra parte del libro, y te deja poner todos los marcapáginas que quieras.
 - Dice en qué página estás y cuántas hay.

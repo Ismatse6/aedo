@@ -33,6 +33,14 @@ HABITS = {
 }
 
 
+NOTE = 1_000_000  # las notas a pie de un párrafo llevan su número más esto, una vez por cada una
+
+
+def order(c: int, b: int) -> tuple[int, int, int]:
+    """Cada nota va detrás de su párrafo."""
+    return (c, b % NOTE if b >= 0 else b, b)
+
+
 class Translation:
     kind = "translate"
 
@@ -66,7 +74,7 @@ class Translation:
         self.at, self.whole = at, whole
 
     def _start(self) -> int:
-        return next((i for i, (c, b, _) in enumerate(self.blocks) if (c, b) >= self.at), 0)
+        return next((i for i, (c, b, _) in enumerate(self.blocks) if order(c, b)[:2] >= self.at), 0)
 
     def _next(self) -> tuple[int | None, int]:
         """El primer párrafo sin traducir desde donde se lee, y cuántos caracteres hay hasta él."""

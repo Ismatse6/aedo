@@ -14,8 +14,10 @@ import { after } from './sign';
 import { Store } from './store';
 import { blend, flat, goneHere, later, placeIn, prepare, printOf } from './sync';
 import { readTheme } from './themes';
+import { complete } from './recover';
+import { footStart } from './segment';
 import { contentOf } from './tongue';
-import type { Block, Cast, Chapter, DocMeta, Mark, Note, PdfLine, Place, Stretch, VoiceRef } from './types';
+import type { Block, Cast, Chapter, DocMeta, Foot, Mark, Note, PdfLine, Place, Stretch, VoiceRef } from './types';
 import { ZipReader, ZipWriter } from './zip';
 
 /**
@@ -141,8 +143,8 @@ const text = (v: unknown, most = 2000): v is string => typeof v === 'string' && 
 const count = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
 /** What says which one, or how many. */
 const nth = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
-/** How far into a paragraph. */
-const share = (v: unknown): v is number => count(v) && v <= 1;
+/** How far into a paragraph: beyond 1 in a footnote, whose place is after it. */
+const share = count;
 /** A moment that a date can be made of. */
 const when = (v: unknown): v is number => count(v) && v <= 8.64e15;
 const KINDS = ['pdf', 'epub', 'docx', 'odt', 'pptx', 'rtf', 'markdown', 'text', 'web', 'html', 'photo'];
@@ -155,7 +157,7 @@ const pairs = <T>(o: unknown, good: (x: unknown, k: string) => T | undefined): R
   Object.fromEntries(Object.entries(thing(o) ? o : {}).flatMap(([k, v]) => { const x = good(v, k); return x === undefined ? [] : [[k, x] as const]; }));
 
 const place = (p: unknown): Place | undefined =>
-  thing(p) && nth(p.chapter) && nth(p.block) && nth(p.from) ? { chapter: p.chapter, block: p.block, from: p.from, ...(text(p.lang, 20) && share(p.part) && { lang: p.lang, part: p.part }) } : undefined;
+  thing(p) && nth(p.chapter) && nth(p.block) && nth(p.from) ? { chapter: p.chapter, block: p.block, from: p.from, ...(nth(p.after) && { after: p.after }), ...(text(p.lang, 20) && share(p.part) && { lang: p.lang, part: p.part }) } : undefined;
 function dated(p: unknown): (Place & { at: number }) | undefined {
   const x = place(p);
   return x && when((p as Raw).at) ? { ...x, at: (p as Raw).at as number } : undefined;
@@ -173,7 +175,7 @@ const MORE = {
   number: ['pages', 'page', 'within'],
   date: ['openedAt', 'finishedAt', 'looked'],
   year: ['year'],
-  boolean: ['hasOriginal', 'named', 'favorite'],
+  boolean: ['hasOriginal', 'named', 'favorite', 'noted'],
 } as const satisfies Record<string, (keyof DocMeta)[]>;
 
 const IS: Record<keyof typeof MORE, (v: unknown) => boolean> = { string: (v) => text(v), number: count, date: when, year: (v) => Number.isSafeInteger(v) && Math.abs(v as number) < 10000, boolean: (v) => typeof v === 'boolean' };
@@ -193,6 +195,7 @@ function card(d: Kept): DocMeta | null {
     id: d.id, title: d.title, kind: d.kind, lang: d.lang, addedAt: d.addedAt, chars: d.chars, progress: Math.min(1, d.progress), hasOriginal: d.hasOriginal === true,
     chapterOffsets: d.chapterOffsets, position: { chapter: d.position.chapter, segment: d.position.segment },
     ...(['book', 'paper', 'article', 'document'].includes(d.form!) && { form: d.form }),
+    ...(['off', 'other', 'same'].includes(d.feet!) && { feet: d.feet }),
     ...(text(d.source) && /^https?:\/\//i.test(d.source) && { source: d.source }),
     ...(Array.isArray(d.marks) && { marks: some(d.marks, mark) }),
     ...(last && { last }), ...(spot && { spot }), ...(own && { voice: own }),
@@ -206,9 +209,16 @@ function card(d: Kept): DocMeta | null {
 /** A paragraph and where it is on the page. What a translation or the voices of the characters add to it is made again. */
 function block(b: unknown): Block | undefined {
   if (!thing(b) || !TYPES.includes(b.type as string) || typeof b.text !== 'string') return;
-  const lines = some(b.lines, (l) => thing(l) && LINE.every((k) => typeof l[k] === 'number' && Number.isFinite(l[k])) && (Object.fromEntries(LINE.map((k) => [k, l[k]])) as unknown as PdfLine));
-  return { type: b.type as Block['type'], text: b.text, ...(lines.length && { lines }) };
+  const lines = linesOf(b.lines);
+  const size = b.text.length;
+  const foot = some(b.foot, (f): Foot | false => {
+    if (!thing(f) || !nth(f.at) || f.at > size || !text(f.text, 100000) || !f.text) return false;
+    const where = linesOf(f.lines);
+    return { at: f.at, text: f.text, ...(nth(f.mark) && f.mark <= f.at && { mark: f.mark }), ...(where.length && { lines: where }) };
+  });
+  return { type: b.type as Block['type'], text: b.text, ...(lines.length && { lines }), ...(foot.length && { foot }), ...(b.apart === true && { apart: true }) };
 }
+const linesOf = (l: unknown) => some(l, (x) => thing(x) && LINE.every((k) => typeof x[k] === 'number' && Number.isFinite(x[k])) && (Object.fromEntries(LINE.map((k) => [k, x[k]])) as unknown as PdfLine));
 const LINE = ['page', 'x', 'y', 'w', 'h', 'from', 'to'] as const;
 /** Undefined if anything in it is not understood: a book with holes is not the same book. */
 function chaptersOf(c: unknown): Chapter[] | undefined {
@@ -218,7 +228,8 @@ function chaptersOf(c: unknown): Chapter[] | undefined {
 }
 /** Its places, as long as they are in that text. */
 function inside(d: DocMeta, chapters: Chapter[]): DocMeta {
-  const is = (p?: Place) => !!p && p.block < (chapters[p.chapter]?.blocks.length ?? 0) && (!!p.lang || p.from <= chapters[p.chapter].blocks[p.block].text.length);
+  const is = (p?: Place) => !!p && p.block < (chapters[p.chapter]?.blocks.length ?? 0) && (!!p.lang || p.from <= end(chapters[p.chapter].blocks[p.block]));
+  const end = (b: Block) => (b.foot ? footStart(b, b.foot.length) : b.text.length);
   let n = 0;
   const offsets = chapters.map((c) => { const at = n; for (const b of c.blocks) n += b.text.length; return at; });
   return {
@@ -244,6 +255,7 @@ function note(n: unknown): Note | undefined {
 
 const ONE_OF: { [K in keyof Settings]?: readonly Settings[K][] } = {
   uiLang: ['en', 'es'], theme: ['system', 'light', 'papyrus', 'dark', 'night'], font: ['serif', 'sans', 'system'], width: ['narrow', 'normal', 'wide'], onResume: ['exact', 'back', 'sentence', 'block'],
+  footBooks: ['off', 'other', 'same'], footPapers: ['off', 'other', 'same'], footWhen: ['block', 'sentence'],
 };
 const BETWEEN: { [K in keyof Settings]?: [number, number] } = { fontSize: [14, 34], lineHeight: [1.3, 2.2], rate: [0.5, 3], backSeconds: [1, 60], audioLimitMb: [100, 5000], volume: [0, 1] };
 const SHELVES = { group: ['none', 'author', 'genre', 'form', 'decade', 'status', 'tag', 'lang'], sort: ['recent', 'title', 'author', 'year'], layout: ['covers', 'small', 'list'] } as const;
@@ -256,6 +268,7 @@ export function known(s: unknown): Partial<Settings> {
     if (ONE_OF[k]) return (ONE_OF[k] as unknown[]).includes(v) ? v : undefined;
     if (BETWEEN[k]) return count(v) ? Math.min(BETWEEN[k][1], Math.max(BETWEEN[k][0], v)) : undefined;
     if (k === 'voices' || k === 'standInVoices') return pairs(v, voice);
+    if (k === 'footVoices') return pairs(v, (x) => (text(x, 300) ? x : undefined));
     if (k === 'library') return pairs(v, (x, f) => (f in SHELVES ? (SHELVES[f as keyof typeof SHELVES] as readonly unknown[]).includes(x) ? x : undefined : typeof DEFAULTS.library[f as 'tips'] === 'boolean' && typeof x === 'boolean' ? x : undefined));
     if (k === 'looks')
       return some(v, (l) => {
@@ -271,7 +284,7 @@ export function known(s: unknown): Partial<Settings> {
 /** They take the place of the ones here, except the themes that the person has made or brought, which are added. */
 function useSettings(s: Partial<Settings>) {
   settings.set((now) => {
-    const all = clean({ ...now, ...s, library: { ...now.library, ...s.library }, voices: { ...now.voices, ...s.voices }, standInVoices: { ...now.standInVoices, ...s.standInVoices } });
+    const all = clean({ ...now, ...s, library: { ...now.library, ...s.library }, voices: { ...now.voices, ...s.voices }, footVoices: { ...now.footVoices, ...s.footVoices }, standInVoices: { ...now.standInVoices, ...s.standInVoices } });
     return { ...all, looks: [...now.looks, ...all.looks.filter((l) => !now.looks.some((x) => x.id === l.id))] };
   });
 }
@@ -368,6 +381,7 @@ export async function restore(b: Opened, withSettings: boolean, signal: AbortSig
         } else {
           // What can no longer be read here is in the copy.
           if (same && String(parts) === String(old.parts) && !(await getContent(id).catch(() => undefined))) await addDoc(library.get().docs.find((x) => x.id === id) ?? old, { id, chapters: chapters! });
+          if (same && d.noted && !old.noted) await complete(id, chapters!);
           await join(id, d, same ? move : undefined);
           stopped(signal);
           if (picture && !(await getCover(id))) await putCover(id, picture);

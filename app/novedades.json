@@ -1,21 +1,17 @@
 {
-  "version": "1.2.0",
+  "version": "1.3.0",
   "es": [
-    "Sigue en la tableta donde lo dejaste en el móvil. Actívalo en Ajustes, Sincronización: pasan tu posición, tus marcapáginas y tus notas. Los libros tienen que estar en los dos.",
-    "En Añadir, Buscar libros gratis encuentra clásicos de Project Gutenberg y los añade a tu biblioteca.",
-    "Al exportar un libro puedes elegir M4B: un solo archivo con capítulos y portada, para apps de audiolibros.",
-    "Guarda una copia de tus libros, notas y ajustes en un archivo, y recupérala cuando quieras. Está en Ajustes, Libros y descargas.",
-    "Al reanudar después de una pausa, la lectura retrocede 5 segundos. En Ajustes, Lectura, cambias los segundos o eliges otra forma de seguir.",
-    "Volver al principio ya no deja la pantalla en blanco, y el menú de los libros de arriba se ve entero.",
-    "Para sincronizar, actualiza el servidor de casa con la orden aedo-server update."
+    "Aedo ya lee las notas a pie de página. En los libros las lee otra voz al acabar el párrafo, y se ven en pequeño debajo.",
+    "En Ajustes, Lectura, eliges si las lee otra voz, la misma con un aviso o nadie, y si van al acabar el párrafo o la frase. Cada libro puede tener su propia elección, en su menú.",
+    "En los artículos no se leen si no lo pides, y la bibliografía se salta. También se saltan las notas que solo son citas.",
+    "Los PDF que ya tenías recuperan sus notas solos. Para los demás documentos, vuelve a añadir el mismo archivo: no se duplica ni pierdes el sitio.",
+    "Si compartes libros en el servidor de casa, actualízalo con la orden aedo-server update para que guarde sus notas."
   ],
   "en": [
-    "Pick up on your tablet where you left off on your phone. Turn it on in Settings, Syncing: your place, your bookmarks and your notes go across. The books have to be on both.",
-    "In Add, Find free books looks up classics on Project Gutenberg and adds them to your library.",
-    "When you export a book you can choose M4B: a single file with chapters and a cover, for audiobook apps.",
-    "Save a copy of your books, notes and settings in one file, and restore it whenever you want. It is in Settings, Books and downloads.",
-    "When you resume after a pause, the reading goes back 5 seconds. In Settings, Reading, you can change the seconds or choose another way to carry on.",
-    "Going back to the start no longer leaves a blank screen, and the menu of the books at the top shows in full.",
-    "To sync, update the server at home with the command aedo-server update."
+    "Aedo now reads footnotes. In books, another voice reads them at the end of the paragraph, and they are shown in small print under it.",
+    "In Settings, Reading, you choose whether another voice reads them, the same one after announcing them, or nobody, and whether they come after the paragraph or the sentence. Each book can have its own choice, in its menu.",
+    "In papers they are not read unless you ask for it, and the bibliography is skipped. So are the notes that are only citations.",
+    "The PDFs you already had recover their notes on their own. For other documents, add the same file again: it is not duplicated and you keep your place.",
+    "If you share books on the server at home, update it with the command aedo-server update so that it keeps their notes."
   ]
 }

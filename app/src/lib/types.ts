@@ -25,6 +25,44 @@ export interface Block {
   raw?: boolean;
   /** With the voices of the characters: what is said by someone and what is told, in order. */
   talk?: Talk[];
+  /** Its footnotes, in the order of their calls. They are apart from the text, which is the same with them and without them. */
+  foot?: Foot[];
+  /** It is the text of notes that are also next to their calls, as at the end of many books. */
+  apart?: boolean;
+  /** As the person wants it read, it is seen but not heard. */
+  mute?: boolean;
+  /** The numbers that call its notes: also seen and not heard. */
+  calls?: [number, number][];
+}
+
+/** A footnote. */
+export interface Foot {
+  /** Where its call is in the paragraph. */
+  at: number;
+  text: string;
+  lines?: PdfLine[];
+  /** How many characters just before `at` are its number, when it was left in the text. */
+  mark?: number;
+  /** In a translation: it is still in its own language. */
+  raw?: boolean;
+  /** Which one it is of those of the paragraph, when some are left out. */
+  nth?: number;
+  /** It is read after the sentence of its call, and not after the paragraph. */
+  soon?: boolean;
+}
+
+export type FootMode = 'off' | 'other' | 'same';
+/** What to do with the footnotes and the bibliography of a document. */
+export interface Feet {
+  /** Not read, read by another voice, or by the same one after saying what it is. */
+  mode: FootMode;
+  when: 'block' | 'sentence';
+  /** Leave out those that only say where something comes from. */
+  cites: boolean;
+  /** Leave out the list of references. */
+  refs: boolean;
+  /** The voice chosen for the notes in this language. */
+  voice?: string;
 }
 
 /** A piece of a paragraph. Without `turn`, the narrator says it. */
@@ -88,6 +126,8 @@ export interface DocContent {
   chapters: Chapter[];
   /** While it is read with the voices of its characters. */
   cast?: Cast;
+  /** How its footnotes are read, when it has any. */
+  feet?: Feet;
 }
 
 export interface Position {
@@ -104,6 +144,8 @@ export interface Place {
   /** The translation it was counted in, and how far into the block it is, from 0 to 1. Without them, the original. */
   lang?: string;
   part?: number;
+  /** In a footnote: where the text goes on after it, in case the notes are no longer read. */
+  after?: number;
 }
 
 /** Where the reading was left, and when. */
@@ -271,6 +313,10 @@ export interface DocMeta {
   told?: boolean;
   /** The family never knows about it, whatever else is shown. */
   hidden?: boolean;
+  /** What to do with the footnotes of this one. Without it, what the settings say. */
+  feet?: FootMode;
+  /** Its footnotes have been looked for. Before, they were thrown away when a file was read. */
+  noted?: boolean;
 }
 
 /** A book on the server, for everyone linked to it. */
@@ -310,6 +356,9 @@ export interface Saved {
   voices?: Cast['voices'][string];
   /** Until all of it is translated, the sentences of `parts` are not settled: from and up to what paragraph of each chapter. */
   blocks?: Record<number, [number, number]>;
+  /** How its footnotes were going to be read when `parts` was counted, and the voice they have. Without it, they were not. */
+  feet?: Feet;
+  foot?: string;
 }
 
 export interface Waiting {
@@ -354,6 +403,15 @@ export interface Segment {
   code?: boolean;
   /** In a paragraph divided by who speaks. Without `turn`, it is told and not said. */
   said?: Pick<Talk, 'turn' | 'who' | 'sure'>;
+  /** Of a footnote: which one. Its characters are counted from the end of the paragraph on. */
+  foot?: number;
+  /** Of a footnote: up to where the text of its paragraph had been read. */
+  after?: number;
+  /** It only says that a footnote comes next. */
+  label?: boolean;
+  mute?: boolean;
+  /** The numbers of notes inside it, counted from its beginning. */
+  calls?: [number, number][];
 }
 
 export interface VoiceRef {

@@ -42,7 +42,7 @@ from .shelf import LIMITS, NAME, PICTURES, VIEWS, BadBook, Full, Shelf, free, nu
 from .speech import ask, finish
 from .sync import Sync
 from .text import SPANISH, clean, is_spanish, localized, said, tr
-from .translate import LANGS, Translation
+from .translate import LANGS, Translation, order
 
 WEB = Path(__file__).parent / "web"
 MAX_CHARS = 5000
@@ -684,7 +684,7 @@ class Api:
         if lang not in can["translate"]:
             return fail(503, tr("Este servidor no traduce a ese idioma.", "This server does not translate into that language."))
         work = Translation(
-            sorted(blocks),
+            sorted(blocks, key=lambda x: order(*x[:2])),
             lang,
             str(b.get("title") or "")[:200],
             str(b.get("author") or "")[:200],
@@ -1180,6 +1180,23 @@ class Api:
             found = []  # quien no ha dicho quién es no lee lo de los demás
         return Json({"notes": found})
 
+    async def book_feet(self, req: Request) -> Response:
+        """Quien lo subió le añade sus notas a pie. Nunca crea un libro: puede que ya no esté, o que ahora sea privado."""
+        name = req.path_params["book"]
+        gone = fail(404, tr("Este libro ya no está en el servidor.", "This book is no longer on the server."))
+        if not self.shelf.whose(name) or not self._seen(req, name):
+            return gone
+        if not self._uploaded(req, name):
+            return self._not_yours()
+        raw = (await self.body(req, MAX_BOOK)).get("chapters")
+        try:
+            ok = await run_in_threadpool(self.shelf.annotate, name, raw, partial(self._uploaded, req))
+        except Full as e:
+            return fail(507, said(e))
+        except BadBook:
+            ok = False
+        return Json({"ok": True}) if ok else fail(409, tr("El texto no es el mismo.", "The text is not the same."))
+
     async def book_part(self, req: Request) -> Response:
         name, part = req.path_params["book"], req.path_params["part"]
         gone = fail(404, tr("Este libro ya no está en el servidor.", "This book is no longer on the server."))
@@ -1190,7 +1207,7 @@ class Api:
             if not found:
                 return gone
             path, mime = found
-            # El nombre es la huella del texto, así que el texto no cambia nunca. La portada puede llegar más tarde.
+            # El nombre es la huella del texto, así que el texto no cambia nunca, aunque se le añadan notas a pie. La portada puede llegar más tarde.
             headers = {"Cache-Control": "private, max-age=604800", "X-Content-Type-Options": "nosniff"}
             if part == "text":
                 headers["Content-Encoding"] = "gzip"
@@ -1377,6 +1394,7 @@ def create(store: Store, manager: Manager, *, web: Path = WEB, tunnel: bool = Fa
         Route("/api/library", shared(api.books), methods=["GET", "POST"]),
         Route("/api/library/{book}", shared(api.book), methods=["POST", "DELETE"]),
         Route("/api/library/{book}/notes", shared(api.book_notes), methods=["GET", "POST"]),
+        Route("/api/library/{book}/feet", shared(api.book_feet), methods=["POST"]),
         Route("/api/library/{book}/{part}", shared(api.book_part), methods=["GET", "POST"]),
         Route("/api/view", api.only(api.owns, api.view), methods=["POST"]),
         Route("/api/private", api.only(api.owns, api.privates)),

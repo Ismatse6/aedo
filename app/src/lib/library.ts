@@ -30,7 +30,9 @@ export async function loadLibrary() {
     library.set({ docs: docs.map(upgrade), loaded: true });
     void import('./enrich').then((m) => m.enrich());
     void import('./waiting').then((m) => m.read());
-    void import('./offline').then((m) => m.resume());
+    void import('./offline').then((m) => m.startSaved());
+    void import('./player').then((m) => m.watchFeet());
+    setTimeout(() => void import('./recover').then((m) => m.recover()), 8000);
     startShelf();
     startFamily();
     startNotes();
@@ -82,7 +84,7 @@ export function digest(doc: ParsedDoc, kind: DocKind, file?: Blob) {
   const lang = detectLang(middle.length > 200 ? middle : doc.chapters.flatMap((c) => c.blocks.map((b) => b.text)).join(' ').slice(0, 20000), declared ?? uiLang());
   const card = {
     title: tidyTitle(doc.title), author: doc.author?.slice(0, 200), kind, lang, chars, chapterOffsets: offsets, hasOriginal: !!file && kind === 'pdf',
-    ...describe(doc, kind, chars), named: doc.named || (file instanceof File && tidyTitle(file.name.replace(/\.[a-z0-9]+$/i, '').replace(/_+/g, ' ')) === tidyTitle(doc.title)) || undefined,
+    ...describe(doc, kind, chars), named: doc.named || (file instanceof File && tidyTitle(file.name.replace(/\.[a-z0-9]+$/i, '').replace(/_+/g, ' ')) === tidyTitle(doc.title)) || undefined, noted: true,
   };
   return { card, chapters: doc.chapters.map((c) => ({ ...c, blocks: divideHuge(c.blocks, lang) })) };
 }
@@ -104,6 +106,13 @@ export async function write(meta: DocMeta, chapters: ParsedDoc['chapters'], file
 /** `share` is the server it is also for. */
 export async function store(doc: ParsedDoc, kind: DocKind, file?: Blob, source?: string, share?: Going): Promise<DocMeta> {
   const { card, chapters } = digest(doc, kind, file);
+  const { known, countFeet } = await import('./recover');
+  const old = file && (await known(kind, card.chars, chapters));
+  if (old) {
+    const notes = countFeet(chapters);
+    toast(t(notes ? 'footFound' : 'footNone', { t: old.title, n: notes }), 'info');
+    return old;
+  }
   const meta = await write(
     { ...card, id: newId(), addedAt: Date.now(), position: { chapter: 0, segment: 0 }, progress: 0, source, ...share, file: file instanceof File ? fileKey(file) : undefined },
     chapters, file, doc.cover,

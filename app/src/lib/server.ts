@@ -253,6 +253,8 @@ const bookUrl = (id: string, part = '') => `/api/library/${encodeURIComponent(id
 export const getBooks = async (s: ServerConfig) => (await (await call(s, '/api/library', { timeout: 30000 })).json()) as { books: SharedBook[]; rev: number };
 export const putBook = async (s: ServerConfig, o: { card: object; chapters: Chapter[]; parts: string[]; private?: boolean }) =>
   (await (await call(s, '/api/library', { body: o, timeout: LONG })).json()) as { id: string; missing: string[]; left?: number | null };
+/** Its footnotes, when it was uploaded without them. Only whoever uploaded it can, and a server from before does not know how. */
+export const putFeet = (s: ServerConfig, id: string, chapters: Chapter[]) => call(s, bookUrl(id, 'feet'), { body: { chapters }, timeout: LONG });
 export const putBookPart = (s: ServerConfig, id: string, part: string, raw: Blob) => call(s, bookUrl(id, part), { method: 'POST', raw, timeout: LONG });
 export const getBookText = async (s: ServerConfig, id: string) => ((await (await call(s, bookUrl(id, 'text'), { timeout: 60000 })).json()) as { chapters: Chapter[] }).chapters;
 export const getBookPart = async (s: ServerConfig, id: string, part: 'cover' | 'original', signal?: AbortSignal) => (await call(s, bookUrl(id, part), { signal, long: !!signal, timeout: 60000 })).blob();

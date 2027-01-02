@@ -431,6 +431,14 @@ dialog > .body { padding: 8px 22px 22px; overflow-y: auto; display: grid; grid-a
 .s { cursor: pointer; border-radius: 3px; transition: background 0.18s; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 @media (hover: hover) { .s:hover { background: var(--sunken); } }
 .s.on { background: var(--saffron); box-shadow: 0 0 0 0.12em var(--saffron); }
+/* Apart from the text, as on the page: smaller, and under the paragraph that calls it. */
+.sheet > .foot { font-size: 0.84em; line-height: calc(var(--rl) * 0.94); color: var(--ink-2); margin-inline-start: 1.2em; padding-inline-start: 0.9em; box-shadow: inset 2px 0 0 var(--line); text-align: start; }
+.foot .what { font: 600 0.88em var(--ui); color: var(--ink-2); margin-inline-end: 0.35em; }
+.foot .s.on { color: var(--ink); }
+.option { display: flex; align-items: center; gap: 12px; min-height: 44px; cursor: pointer; }
+.option input { width: 20px; height: 20px; accent-color: var(--wine); }
+/* What is looked for may be there, and so may the voice if it was sent to it. */
+.sheet:not(.whole) > .again:not(:has(.s.on)) { display: none; }
 /* Lines of a heading are so close that the highlight would cover the letters above. */
 :is(h2, h3) > .s.on { box-shadow: 0.12em 0 var(--saffron), -0.12em 0 var(--saffron); }
 ::highlight(aedo-word) { background-color: var(--saffron-2); }

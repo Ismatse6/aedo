@@ -511,3 +511,12 @@ def test_a_text_model_needs_no_python(tmp_path, monkeypatch):
     assert not list(m.dir(IRIS).glob("*.gz")) and m.current() is None
     m.remove("iris")
     assert not m.installed(IRIS)
+
+
+def test_footnotes_go_after_their_paragraph():
+    from aedo_server.translate import Translation, order
+
+    blocks = [(0, 1_000_000, "nota"), (0, 1, "b"), (0, 0, "a"), (0, -1, "t"), (0, 2_000_000, "otra"), (1, 0, "c")]
+    blocks.sort(key=lambda x: order(*x[:2]))
+    assert [t for *_, t in blocks] == ["t", "a", "nota", "otra", "b", "c"]
+    assert Translation(blocks, "en", at=(0, 1))._start() == 4

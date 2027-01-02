@@ -6,7 +6,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 N=$1
-NEXT=1.3.0 # la versión que se está preparando
+NEXT=1.4.0 # la versión que se está preparando
 REPO=${AEDO_BETA_SITE:-https://github.com/Ismatse6/aedo/releases/download/beta-$N}
 OUT=$PWD/beta
 rm -rf "$OUT" && mkdir -p "$OUT/server"

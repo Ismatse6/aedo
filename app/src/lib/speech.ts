@@ -18,6 +18,32 @@ export interface ServerStatus {
 
 export const status = new Store<ServerStatus>({ id: null, state: 'none', voices: [] });
 
+export type Known = Pick<Voice, 'engine' | 'id' | 'lang' | 'gender'>;
+const KEY = 'aedo.narrators';
+let known: Known[] | undefined;
+/** The narrators of the server, also while it is off: what was saved has to go on sounding the same. */
+export function narrators(): Known[] {
+  if (!known)
+    try {
+      known = JSON.parse(localStorage.getItem(KEY) ?? '[]') as Known[];
+    } catch {
+      known = [];
+    }
+  return known;
+}
+status.subscribe(() => {
+  const { state, voices } = status.get();
+  if (state !== 'online' || !voices.length) return;
+  const next = voices.map(({ engine, id, lang, gender }) => ({ engine, id, lang, gender }));
+  if (JSON.stringify(next) === JSON.stringify(narrators())) return;
+  known = next;
+  try {
+    localStorage.setItem(KEY, JSON.stringify(next));
+  } catch {
+    /* private window */
+  }
+});
+
 let ticket = 0;
 
 export async function refreshServer(): Promise<void> {
