@@ -397,13 +397,14 @@ test('el texto que se estropeó aquí vuelve de la copia, y lo que se hizo despu
 test('las notas a pie de página van en la copia, y completan un libro que no las tenía', async () => {
   const c = content('a');
   const noted = { ...c, chapters: [{ ...c.chapters[0], blocks: c.chapters[0].blocks.map((b, i) => (i === 3 ? { ...b, foot: [{ at: 5, text: 'Una nota.', mark: 1 }] } : i === 29 ? { ...b, apart: true } : b)) }] };
-  await put(meta('a', { noted: true, feet: 'same', form: 'book' }), noted);
+  const spot = { chapter: 0, block: 3, from: 1000042, after: 20, lang: 'en', part: 25001.05 };
+  await put(meta('a', { noted: true, feet: 'same', form: 'book', spot }), noted);
   settings.set({ footBooks: 'off', footVoices: { es: 'kokoro|em_alex' } });
   const { file: b } = await pack(never, nothing);
   await empty();
   await back(b, true);
   expect((await getContent('a'))!.chapters).toEqual(noted.chapters);
-  expect(library.get().docs[0]).toMatchObject({ noted: true, feet: 'same' });
+  expect(library.get().docs[0]).toMatchObject({ noted: true, feet: 'same', spot });
   expect(settings.get()).toMatchObject({ footBooks: 'off', footVoices: { es: 'kokoro|em_alex' } });
   await empty();
   await put(meta('b', { form: 'book', position: { chapter: 0, segment: 9 } }), { ...c, id: 'b' });

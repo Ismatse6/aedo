@@ -1922,6 +1922,9 @@ def test_footnotes_are_only_added_by_whoever_uploaded_it_and_to_the_same_text(li
     for bad in (longer, [], None, "x"):
         assert c.post(f"{url}/feet", json={"chapters": bad}).status_code == 409
     assert c.get(f"{url}/text").json()["chapters"] == a_book()["chapters"]
+    # Cambia de manos mientras llegan: se vuelve a mirar al guardarlas.
+    assert app_module.Shelf(store.root).annotate(name, chapters, lambda _: False) is False
+    assert c.get(f"{url}/text").json()["chapters"] == a_book()["chapters"]
     # Si otro dispositivo lo ha hecho privado, el de antes ya no está y no vuelve a aparecer.
     new = c.post(url, json={"private": True}).json()["id"]
     assert c.post(f"{url}/feet", json={"chapters": chapters}).status_code == 404

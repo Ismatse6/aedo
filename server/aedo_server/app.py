@@ -1190,7 +1190,7 @@ class Api:
             return self._not_yours()
         raw = (await self.body(req, MAX_BOOK)).get("chapters")
         try:
-            ok = await run_in_threadpool(self.shelf.annotate, name, raw)
+            ok = await run_in_threadpool(self.shelf.annotate, name, raw, partial(self._uploaded, req))
         except Full as e:
             return fail(507, said(e))
         except BadBook:

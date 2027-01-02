@@ -1,4 +1,4 @@
-import { chromium, expect, test, type Page } from '@playwright/test';
+import { chromium, expect, test, type Locator, type Page } from '@playwright/test';
 import JSZip from 'jszip';
 import { fakeServer, linked, type Fake } from './fake';
 
@@ -31,8 +31,15 @@ const add = async (page: Page, name: string, buffer: Buffer) => {
   await page.goto('./');
   await page.getByRole('button', { name: 'Añadir', exact: true }).first().click();
   await page.locator('input[type=file][accept]').first().setInputFiles({ name, mimeType: 'application/octet-stream', buffer });
-  await expect(page.locator('.sheet').first()).toBeVisible();
+  // A very long one takes its time.
+  await expect(page.locator('.sheet').first()).toBeVisible({ timeout: 15000 });
 };
+/** Paragraphs get their real height as they come into sight, and a tap in that same instant may miss. */
+const tap = (what: Locator, then: () => Promise<void>) =>
+  expect(async () => {
+    await what.click();
+    await then();
+  }).toPass({ timeout: 10000 });
 const start = async (page: Page, o: Partial<Fake> = {}) => {
   const f = await fakeServer(page, { seconds: 0.1, bundle: 200, ...o });
   await linked(page);
@@ -106,10 +113,12 @@ test('o la misma voz avisando, o nadie, solo en ese libro', async ({ page }) => 
 test('las del final del libro no se leen otra vez, salvo que se pidan', async ({ page }) => {
   const f = await start(page);
   await add(page, 'viaje.epub', await book(5));
-  await page.getByRole('navigation', { name: 'Índice' }).getByRole('button').last().click();
-  await page.getByRole('navigation', { name: 'Índice' }).getByRole('button').last().click();
-  await page.getByRole('navigation', { name: 'Índice' }).getByRole('button').last().click();
-  await expect(page.locator('.sheet')).toContainText('El regreso');
+  const next = page.getByRole('navigation', { name: 'Índice' }).getByRole('button').last();
+  for (const n of NAMES.slice(1))
+    await expect(async () => {
+      if (!(await page.locator('.sheet').textContent())?.startsWith(n)) await next.click();
+      await expect(page.locator('.sheet')).toContainText(n, { timeout: 1000 });
+    }).toPass({ timeout: 10000 });
   await play(page);
   await expect(page.getByText('Has terminado')).toBeVisible({ timeout: 15000 });
   expect(f.spoken.filter((x) => x.text.includes('puerto de El regreso')).length).toBe(1);
@@ -198,8 +207,7 @@ test('un libro de antes las recupera al volver a añadir su archivo, sin repetir
   await page.reload();
   await expect(page.locator('.sheet').first()).toBeVisible();
   await expect(page.locator('.sheet .foot')).toHaveCount(0);
-  await page.locator('.sheet > p', { hasText: 'jornada 9 ' }).locator('.s').first().click();
-  await expect(page.locator('.s.on')).toContainText('jornada 9 ');
+  await tap(page.locator('.sheet > p', { hasText: 'jornada 9 ' }).locator('.s').first(), () => expect(page.locator('.s.on')).toContainText('jornada 9 ', { timeout: 1000 }));
   await page.getByRole('button', { name: 'Pausar' }).click();
   await page.getByRole('button', { name: 'Más opciones' }).first().click();
   await page.getByRole('menuitem', { name: 'Notas a pie de página' }).click();

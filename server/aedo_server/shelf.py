@@ -333,11 +333,12 @@ class Shelf:
                     self._count(device, person)
             return {"id": name, "missing": self._missing(name)}
 
-    def annotate(self, name: str, raw) -> bool:
+    def annotate(self, name: str, raw, mine=lambda _: True) -> bool:
         """Las primeras versiones subían los libros sin sus notas a pie de página. Solo se añaden ellas, y solo si el texto es el mismo."""
         chapters = chapters_of(raw)
         with self.lock:
-            if not self.books.get(name, {}).get("done"):
+            # Mientras llegaban, puede haberlo quitado quien lo subió y haber subido otra persona el suyo.
+            if not self.books.get(name, {}).get("done") or not mine(name):
                 return False
             path = self.root / name / "text"
             try:

@@ -61,6 +61,12 @@ describe('lo que no es una nota', () => {
     });
     expect([feetIn(c), body(c)]).toEqual([[], []]);
   });
+  it('un versículo', async () => {
+    for (const sign of [':', ',', '.']) {
+      const c = await epub({ a: `<p>Como dice Juan 3${sign}<a href="#v16">16</a> en su libro.</p><p id="v16">16. Porque así fue.</p>` });
+      expect([feetIn(c), body(c)]).toEqual([[], []]);
+    }
+  });
   it('pero sí lo que está bajo un título de notas, o va pegado a la palabra', async () => {
     const c = await epub({ a: '<p>El aedo <a href="#x1">1</a> cantaba.</p><p>Tenía una lira<a href="#y2">2</a> de oro.</p><p id="y2">2. De siete cuerdas.</p><h2>Notas</h2><p id="x1">1. Un cantor.</p>' });
     expect(feetIn(c).map((x) => x[1])).toEqual(['Un cantor.', 'De siete cuerdas.']);

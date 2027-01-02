@@ -46,10 +46,10 @@ function follows(a: Element): boolean {
   return false;
 }
 
-/** Whether the number is stuck to the word before it, as no reference to a chapter is. */
+/** Whether the number is stuck to the word before it, as no reference to a chapter is. That of a verse is next to another number: "Juan 3:16". */
 function stuck(a: Element): boolean {
   const top = box(a);
-  for (let n: Node = a; n !== top && n.parentNode; n = n.parentNode) for (let p = n.previousSibling; p; p = p.previousSibling) if (p.textContent) return /(?:\p{L}{5}\.|[\p{L},;:!?»”"’)\]])$/u.test(p.textContent);
+  for (let n: Node = a; n !== top && n.parentNode; n = n.parentNode) for (let p = n.previousSibling; p; p = p.previousSibling) if (p.textContent) return /(?:\p{L}{5}\.|\p{L}[,;!?)\]]*|[»”"’])$/u.test(p.textContent);
   return false;
 }
 /** A link that only goes back: it opens the note, or it is an arrow, or it says so. */

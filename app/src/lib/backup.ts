@@ -143,8 +143,8 @@ const text = (v: unknown, most = 2000): v is string => typeof v === 'string' && 
 const count = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
 /** What says which one, or how many. */
 const nth = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
-/** How far into a paragraph. */
-const share = (v: unknown): v is number => count(v) && v <= 1;
+/** How far into a paragraph: beyond 1 in a footnote, whose place is after it. */
+const share = count;
 /** A moment that a date can be made of. */
 const when = (v: unknown): v is number => count(v) && v <= 8.64e15;
 const KINDS = ['pdf', 'epub', 'docx', 'odt', 'pptx', 'rtf', 'markdown', 'text', 'web', 'html', 'photo'];
