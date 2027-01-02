@@ -46,10 +46,11 @@ Una nota va con el párrafo que la llama (`foot`, en `Block`), aparte de su text
 
 - Al leer un archivo se guardan todas. En un EPUB, `parse/notes.ts` averigua qué enlaces llaman a una nota y cuál es su texto; Word, ODT y RTF se pasan a esa misma forma. En un PDF, `layout.ts` separa la letra pequeña del pie de cada columna por sus números y busca la llamada en la página. Si no la reconoce, la nota va con el último párrafo de su columna.
 - El texto de las notas que el libro trae al final, o bajo cada capítulo, se marca con `apart` y no se lee otra vez. Si se toca, sí.
-- `withFeet` (`foot.ts`) deja en el texto solo las que se van a leer, según los ajustes (`feetOf`). Cada una son frases con `foot`, y la primera es el aviso (`label`), que se calla cuando la lee otra voz. Sus letras se cuentan a partir del final del párrafo (`footStart`).
+- `withFeet` (`foot.ts`) deja en el texto solo las que se van a leer, según los ajustes (`feetOf`). Cada una son frases con `foot`, y la primera es el aviso (`label`), que se calla cuando la lee otra voz. Sus sitios van detrás del final del párrafo, a un millón uno de otro (`footStart`): el de una no depende de qué otras se leen. Junto a él se guarda por dónde seguía el texto (`after`), por si dejan de leerse.
 - `onlyCites` adivina si una nota solo dice de dónde sale algo. Se puede equivocar: por eso se puede apagar.
 - Al servidor que traduce, la nota `k` del párrafo `n` le llega como el párrafo `n + 1 000 000 · (k + 1)`, y `order` (`translate.py`) la pone detrás del suyo.
 - Una descarga guarda con qué ajustes se contaron sus frases (`saved.feet`) y qué voz tienen las notas (`saved.foot`). Si cambian, `refoot` (`offline.ts`) vuelve a contarlas y solo pide lo que falta.
+- Al recuperar las de un libro compartido, quien lo subió se las añade con `POST /api/library/{libro}/feet`. El servidor comprueba que el texto es el mismo, toma solo las notas y nunca crea el libro.
 - Hasta la 1.2 las notas se tiraban. `recover.ts` las recupera: en los PDF que guardan sus páginas, sola y de uno en uno; en el resto, al añadir otra vez el archivo. Si el texto no es idéntico, no se toca nada.
 
 ## Traducir

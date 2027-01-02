@@ -144,6 +144,8 @@ export interface Place {
   /** The translation it was counted in, and how far into the block it is, from 0 to 1. Without them, the original. */
   lang?: string;
   part?: number;
+  /** In a footnote: where the text goes on after it, in case the notes are no longer read. */
+  after?: number;
 }
 
 /** Where the reading was left, and when. */
@@ -403,6 +405,8 @@ export interface Segment {
   said?: Pick<Talk, 'turn' | 'who' | 'sure'>;
   /** Of a footnote: which one. Its characters are counted from the end of the paragraph on. */
   foot?: number;
+  /** Of a footnote: up to where the text of its paragraph had been read. */
+  after?: number;
   /** It only says that a footnote comes next. */
   label?: boolean;
   mute?: boolean;

@@ -8,7 +8,11 @@ const xml = (s: string, type: DOMParserSupportedType = 'application/xml') => new
 const tags = (n: Document | Element, name: string) => Array.from(n.getElementsByTagNameNS('*', name));
 
 function resolve(dir: string, href: string): string {
-  const parts = (dir + decodeURIComponent(href.split('#')[0])).split('/');
+  let path = href.split('#')[0];
+  try {
+    path = decodeURIComponent(path);
+  } catch { /* "100%.xhtml": as it is */ }
+  const parts = (dir + path).split('/');
   const out: string[] = [];
   for (const p of parts) {
     if (p === '..') out.pop();

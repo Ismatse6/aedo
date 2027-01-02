@@ -12,7 +12,7 @@ import { activeServer, settings } from './settings';
 import { moment } from './sign';
 import { refreshServer, status } from './speech';
 import { Store } from './store';
-import { contentOf, faceOf } from './tongue';
+import { contentOf, faceOf, outside } from './tongue';
 import type { DocContent, DocMeta, Mark, Note, Place, ServerConfig } from './types';
 
 /**
@@ -155,7 +155,7 @@ export function packed(docs: DocMeta[], mine: Note[], has?: Facts): Carried {
   const marks = docs.flatMap((x) => (x.marks ?? []).map((m) => flat(m, parts.get(x.id)!)));
   const gone = goneOf(docs);
   return {
-    ...(d?.stop && now[0] !== has?.[0] && { stop: { ...flat(d.stop, parts.get(d.id)!), progress: d.progress, page: d.page, done: d.finishedAt } }),
+    ...(d?.stop && now[0] !== has?.[0] && { stop: { ...flat(outside(d.stop), parts.get(d.id)!), progress: d.progress, page: d.page, done: d.finishedAt } }),
     ...(marks.length && now[1] !== has?.[1] && { marks }),
     ...(mine.length && now[2] !== has?.[2] && { notes: mine.map(({ doc, ...n }) => ({ ...n, ...(n.place && { place: flat(n.place, parts.get(doc) ?? []) }) })) }),
     ...(Object.keys(gone).length && now[3] !== has?.[3] && { gone, wiped: Object.assign({}, ...docs.map((x) => x.wiped)) as Carried['wiped'] }),

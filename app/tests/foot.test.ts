@@ -5,9 +5,9 @@ import { parseFile } from '../src/lib/parse';
 import { blocksFromHtml } from '../src/lib/parse/html';
 import { findNotes, headNotes } from '../src/lib/parse/notes';
 import { layoutPages, type PageItems, type TextItem } from '../src/lib/parse/layout';
-import { footStart, printed, segmentAt, segmentBlocks } from '../src/lib/segment';
-import { FOOT, merge } from '../src/lib/tongue';
-import type { Block, Chapter, DocContent, Feet, VoiceRef } from '../src/lib/types';
+import { footStart, placeAt, printed, segmentAt, segmentBlocks } from '../src/lib/segment';
+import { FOOT, into, merge, outside } from '../src/lib/tongue';
+import type { Block, Chapter, DocContent, DocMeta, Feet, VoiceRef } from '../src/lib/types';
 
 const feetIn = (chapters: Chapter[]) => chapters.flatMap((c) => c.blocks.flatMap((b) => (b.foot ?? []).map((f) => [b.text.slice(0, f.at).split(' ').pop(), f.text])));
 const plain = (chapters: Chapter[]) => chapters.flatMap((c) => c.blocks.map((b) => b.text));
@@ -53,7 +53,34 @@ describe('notas a pie de los libros electrónicos', () => {
   });
 });
 
+describe('lo que no es una nota', () => {
+  const body = (c: Chapter[]) => c.flatMap((x) => x.blocks).filter((b) => b.apart).map((b) => b.text);
+  it('un apartado o un punto de una lista al que lleva su número', async () => {
+    const c = await epub({
+      a: '<p id="s1">1. Véase el apartado <a href="#s2">2</a> y el punto <a href="#p2">2</a>.</p><p id="s2">2. Aquí sigue el texto, que viene del <a href="#s1">1</a>.</p><ol><li id="p1">Lo primero.</li><li id="p2">Lo segundo.</li></ol>',
+    });
+    expect([feetIn(c), body(c)]).toEqual([[], []]);
+  });
+  it('pero sí lo que está bajo un título de notas, o va pegado a la palabra', async () => {
+    const c = await epub({ a: '<p>El aedo <a href="#x1">1</a> cantaba.</p><p>Tenía una lira<a href="#y2">2</a> de oro.</p><p id="y2">2. De siete cuerdas.</p><h2>Notas</h2><p id="x1">1. Un cantor.</p>' });
+    expect(feetIn(c).map((x) => x[1])).toEqual(['Un cantor.', 'De siete cuerdas.']);
+  });
+  it('miles de notas no lo hacen lento', async () => {
+    const n = Array.from({ length: 3000 }, (_, i) => i + 1);
+    const at = performance.now();
+    const c = await epub({ a: n.map((i) => `<p>Una frase<sup><a href="#n${i}">${i}</a></sup> del libro.</p>`).join('') + `<h2>Notas</h2><ol>${n.map((i) => `<li id="n${i}">Explica la frase ${i}.</li>`).join('')}</ol>` });
+    expect(feetIn(c)).toHaveLength(3000);
+    expect(performance.now() - at).toBeLessThan(8000);
+  }, 20000);
+});
+
 describe('notas a pie de los documentos de oficina', () => {
+  it('más de mil, sin dejar su número en el texto', async () => {
+    const one = String.raw`Hola{\super\chftn}{\footnote\pard\plain{\super\chftn} Una nota.} mundo.\par `;
+    const { doc } = await parseFile(new File([String.raw`{\rtf1\ansi\pard ` + one.repeat(1001) + '}'], 'carta.rtf'));
+    expect(new Set(plain(doc.chapters))).toEqual(new Set(['Hola mundo.']));
+    expect(feetIn(doc.chapters)).toHaveLength(1001);
+  }, 20000);
   it('en RTF', async () => {
     const rtf = String.raw`{\rtf1\ansi\ansicpg1252{\fonttbl{\f0 Calibri;}}\pard El mar{\super\chftn}{\footnote\pard\plain{\super\chftn} El Egeo, en \'e9poca cl\'e1sica.\par Segundo p\'e1rrafo.} estaba en calma.\par Otro p\'e1rrafo.\par}`;
     const { doc } = await parseFile(new File([rtf], 'carta.rtf'));
@@ -85,6 +112,12 @@ describe('notas a pie de un PDF', () => {
   it('un trozo de un programa no es una nota', () => {
     const b = layoutPages([page(1, [...body, line('7 import re', 60, 700, 8)])]);
     expect(b.some((x) => x.foot)).toBe(false);
+  });
+
+  it('una sin punto final sí lo es, y los nombres de un dibujo no', () => {
+    const last = (t: string) => layoutPages([page(1, [...body, line(`7 ${t}`, 60, 700, 8)])]).flatMap((x) => x.foot ?? []).map((f) => f.text);
+    for (const t of ['Según la edición de Madrid de 1998', 'Work done while at the university']) expect(last(t)).toEqual([t]);
+    for (const t of ['Encoder Hidden States', 'Result = model.fit(data, labels here)', 'return the value']) expect(last(t)).toEqual([]);
   });
 });
 
@@ -157,6 +190,37 @@ describe('los sitios', () => {
   });
   it('se encuentra cada frase por el suyo', () => {
     for (const s of segs) expect(segs[segmentAt(segs, s)]).toBe(s);
+  });
+  it('si su nota deja de leerse, sigue por donde iba a seguir', () => {
+    const at = (o: Partial<Feet>) => segmentBlocks(withFeet(content(), book, feet(o)).chapters[0].blocks, 'es');
+    for (const when of ['sentence', 'block'] as const) {
+      const all = at({ cites: false, when });
+      const off = at({ mode: 'off' });
+      const first = all.find((s) => s.foot === 0 && !s.label)!;
+      expect([when, off[segmentAt(off, first)].text]).toEqual([when, when === 'sentence' ? 'Todos callaban para escucharlo hasta la noche.' : 'Después se hizo el silencio en toda la sala.']);
+      // Only from its place, without what it was after: at least the paragraph is not skipped.
+      expect(off[segmentAt(off, { block: 0, from: first.from })].block).toBe(0);
+    }
+  });
+  it('el de una nota no cambia si se deja de leer otra de antes', () => {
+    const two = [{ ...blocks[0], foot: [...blocks[0].foot!].reverse().map((f, i) => ({ ...f, at: i ? 86 : 7 })) }];
+    const at = (cites: boolean) => segmentBlocks(withFeet(content(two), book, feet({ cites })).chapters[0].blocks, 'es');
+    const [all, some] = [at(false), at(true)];
+    const s = all.find((x) => x.text.startsWith('Cantor'))!;
+    expect(some[segmentAt(some, s)].text).toBe(s.text);
+    // And if it is the one that goes away, the next one comes.
+    expect(some[segmentAt(some, all.find((x) => x.text.startsWith('Ibíd'))!)]).toMatchObject({ label: true });
+  });
+  it('se encuentra en una traducción, y en otro aparato se vuelve a la frase que la llama', () => {
+    const d = { id: 'a', lang: 'es', form: 'book', tongue: { to: 'en', on: true } } as unknown as DocMeta;
+    const m = withFeet(merge(content(), [{ doc: 'a', to: 'en', chapter: 0, blocks: { 0: 'The singer sang in the palace of Alcinous. All were silent to hear him.', [FOOT]: 'A singer of ancient Greece, with a lyre.', [2 * FOOT]: 'Ibid., p. 34.' } } as never]), d, feet({ when: 'sentence' }));
+    const there = segmentBlocks(m.chapters[0].blocks, 'en');
+    const here = segmentBlocks(withFeet(content(), book, feet({ when: 'sentence' })).chapters[0].blocks, 'es');
+    const s = here.find((x) => x.foot === 0 && !x.label)!;
+    expect(there[segmentAt(there, into({ chapter: 0, ...placeAt(s) }, m, d))].text).toBe('A singer of ancient Greece, with a lyre.');
+    const p = outside({ chapter: 0, ...placeAt(s) });
+    expect(p).not.toHaveProperty('after');
+    expect(here[segmentAt(here, p)].text).toBe('El aedo cantaba en el palacio de Alcínoo.');
   });
   it('los de una nota llevan a sus líneas', () => {
     const s = segs.find((x) => x.foot === 1 && !x.label)!;

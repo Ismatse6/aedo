@@ -17,6 +17,14 @@ async function book(length = 60): Promise<Buffer> {
   z.file('notas.xhtml', page(`<h1>Notas</h1>${NAMES.map((n, i) => `<p id="n${i}"><a href="c${i}.xhtml#r${i}">1</a>. Son los cedros que se ven desde el puerto de ${n}.</p><p id="n${i}b"><a href="c${i}.xhtml#r${i}b">2</a>. Ibíd., p. 3${i}.</p>`).join('')}`));
   return z.generateAsync({ type: 'nodebuffer' });
 }
+/** A book with a single page. */
+async function small(body: string): Promise<Buffer> {
+  const z = new JSZip();
+  z.file('META-INF/container.xml', '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="c.opf"/></rootfiles></container>');
+  z.file('c.opf', '<package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/"><metadata><dc:title>El canto</dc:title><dc:creator>Nadie</dc:creator><dc:language>es</dc:language></metadata><manifest><item id="c" href="c.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c"/></spine></package>');
+  z.file('c.xhtml', `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>t</title></head><body>${body}</body></html>`);
+  return z.generateAsync({ type: 'nodebuffer' });
+}
 const NOTE = 'Son los cedros que se ven desde el puerto de La partida.';
 
 const add = async (page: Page, name: string, buffer: Buffer) => {
@@ -38,6 +46,12 @@ const choose = async (page: Page, mode: string | RegExp) => {
   await d.getByRole('button', { name: 'Cerrar' }).click();
 };
 const play = (page: Page) => page.getByRole('button', { name: 'Escuchar', exact: true }).click();
+/** What its card says of the audio of the only document. */
+const savedOf = (page: Page) =>
+  page.evaluate(() => new Promise<{ foot?: string; done?: boolean; total: number; feet?: { mode: string } }>((ok) => {
+    const r = indexedDB.open('aedo');
+    r.onsuccess = () => { const q = r.result.transaction('docs').objectStore('docs').getAll(); q.onsuccess = () => { r.result.close(); ok(q.result[0].saved); }; };
+  }));
 /** As if its documents had been added with a version that threw the notes away. */
 const older = (page: Page) =>
   page.evaluate(
@@ -113,10 +127,7 @@ test('una descarga las lleva, y se rehace si cambia cómo se leen', async ({ pag
   await d.getByRole('button', { name: 'Descargar', exact: true }).click();
   await expect(d.getByRole('status')).toHaveText('Descargado');
   await d.getByRole('button', { name: 'Cerrar' }).click();
-  const mark = () => page.evaluate(() => new Promise<{ foot?: string; done?: number; feet?: { mode: string } }>((ok) => {
-    const r = indexedDB.open('aedo');
-    r.onsuccess = () => { const q = r.result.transaction('docs').objectStore('docs').getAll(); q.onsuccess = () => { r.result.close(); ok(q.result[0].saved); }; };
-  }));
+  const mark = () => savedOf(page);
   expect(await mark()).toMatchObject({ feet: { mode: 'other' } });
   expect((await mark()).foot).toBeTruthy();
   await choose(page, 'Misma voz con aviso');
@@ -128,6 +139,56 @@ test('una descarga las lleva, y se rehace si cambia cómo se leen', async ({ pag
   await play(page);
   await expect(page.locator('.sheet > p .s.on')).toContainText('En la jornada 4', { timeout: 15000 });
   expect(f.spoken.length).toBe(before);
+});
+
+test('una traducción descargada las trae también cuando se recuperan', async ({ page }) => {
+  await start(page, { turns: ['en', 'es'], turned: 400 });
+  const file = await book(6);
+  await add(page, 'viaje.epub', file);
+  await older(page);
+  await page.reload();
+  await expect(page.locator('.sheet').first()).toBeVisible();
+  await page.getByRole('button', { name: 'Traducir', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Traducir' }).getByRole('button', { name: 'Traducir', exact: true }).click();
+  await expect(page.locator('.sheet h1, .sheet h2').first()).toHaveText('EN La partida');
+  await page.getByRole('button', { name: 'Más opciones' }).first().click();
+  await page.getByRole('menuitem', { name: /Descargar audio/ }).click();
+  const d = page.getByRole('dialog', { name: 'Descargar audio' });
+  await d.getByRole('radio', { name: 'Todo' }).click();
+  await d.getByRole('button', { name: 'Descargar', exact: true }).click();
+  await expect(d.getByRole('status')).toHaveText('Descargado', { timeout: 15000 });
+  await d.getByRole('button', { name: 'Cerrar' }).click();
+  // A heading and six paragraphs in each chapter, and the notes of the end with their heading.
+  expect(await savedOf(page)).toMatchObject({ done: true, total: 4 * 7 + 9 });
+  await add(page, 'viaje.epub', file);
+  await expect(page.getByText('Ahora tiene sus notas a pie de página (8)')).toBeVisible();
+  // They are translated and then said, each one after its announcement, without being asked for. Those of the end no longer are.
+  await expect.poll(() => savedOf(page), { timeout: 15000 }).toMatchObject({ done: true, total: 4 * 7 + 4 * 2 });
+});
+
+test('quitarlas mientras suena una no salta lo que queda del párrafo', async ({ page }) => {
+  await start(page, { seconds: 30 });
+  const z = '<p>El aedo<sup><a href="#n1">1</a></sup> cantaba en el palacio de Alcínoo, rey de los feacios. Todos callaban para escucharlo hasta que terminaba la noche.</p><p>Después se hizo el silencio en toda la sala.</p>';
+  await add(page, 'canto.epub', await small(`<h1>El canto</h1>${z}<h2>Notas</h2><ol><li id="n1">Era un cantor de la Grecia antigua, que se acompañaba de una lira.</li></ol>`));
+  await page.goto('./#/settings/reading');
+  await page.getByLabel('Cuándo').selectOption({ label: 'Al acabar la frase' });
+  await page.goBack();
+  await page.locator('.sheet .foot .s').first().click();
+  await expect(page.locator('.sheet .foot .s.on')).toHaveCount(1);
+  await choose(page, 'No leer');
+  await expect(page.locator('.sheet > p .s.on')).toContainText('Todos callaban');
+});
+
+test('una bibliografía de miles de entradas se pasa de largo', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  const f = await start(page);
+  const refs = Array.from({ length: 3000 }, (_, i) => `${i + 1}. Autor, A. Un título cualquiera. 2001.`).join('\n\n');
+  await add(page, 'ensayo.md', Buffer.from(`# Ensayo\n\nEl texto termina en esta frase.\n\n## Referencias\n\n${refs}\n\n## Apéndice\n\nY aquí sigue el apéndice del ensayo.\n`));
+  await play(page);
+  await expect.poll(() => f.spoken.some((x) => x.text.includes('sigue el apéndice')), { timeout: 20000 }).toBe(true);
+  expect(f.spoken.some((x) => x.text.includes('cualquiera'))).toBe(false);
+  expect(errors).toEqual([]);
 });
 
 test('un libro de antes las recupera al volver a añadir su archivo, sin repetirse ni perder el sitio', async ({ page }) => {

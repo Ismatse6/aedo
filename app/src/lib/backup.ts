@@ -157,7 +157,7 @@ const pairs = <T>(o: unknown, good: (x: unknown, k: string) => T | undefined): R
   Object.fromEntries(Object.entries(thing(o) ? o : {}).flatMap(([k, v]) => { const x = good(v, k); return x === undefined ? [] : [[k, x] as const]; }));
 
 const place = (p: unknown): Place | undefined =>
-  thing(p) && nth(p.chapter) && nth(p.block) && nth(p.from) ? { chapter: p.chapter, block: p.block, from: p.from, ...(text(p.lang, 20) && share(p.part) && { lang: p.lang, part: p.part }) } : undefined;
+  thing(p) && nth(p.chapter) && nth(p.block) && nth(p.from) ? { chapter: p.chapter, block: p.block, from: p.from, ...(nth(p.after) && { after: p.after }), ...(text(p.lang, 20) && share(p.part) && { lang: p.lang, part: p.part }) } : undefined;
 function dated(p: unknown): (Place & { at: number }) | undefined {
   const x = place(p);
   return x && when((p as Raw).at) ? { ...x, at: (p as Raw).at as number } : undefined;

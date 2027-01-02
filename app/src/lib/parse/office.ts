@@ -32,7 +32,7 @@ async function finish(html: string, meta: Document | undefined, name: string): P
 }
 
 /** Notes are written as Word has them once it is turned into a page: a small number that leads to a list at the end. */
-const called = (k: number) => `<sup><a href="#footnote-${k + 1}">${k + 1}</a></sup>`;
+const called = (k: number) => `<sup><a role="doc-noteref" href="#footnote-${k + 1}">${k + 1}</a></sup>`;
 const noteList = (notes: string[]) => (notes.length ? `<ol>${notes.map((n, k) => `<li id="footnote-${k + 1}">${n}</li>`).join('')}</ol>` : '');
 
 const ODT_SKIP = new Set(['annotation', 'tracked-changes', 'table-of-content', 'illustration-index', 'alphabetical-index', 'bibliography', 'sequence-decls', 'forms', 'title', 'desc', 'object', 'ruby-text']);

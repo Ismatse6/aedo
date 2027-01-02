@@ -3,7 +3,7 @@ import { getCast, getContent, getTexts, putTexts, type Translated } from './db';
 import { withFeet } from './foot';
 import { t } from './i18n';
 import { baseLang } from './lang';
-import { segmentAt, segmentBlocks } from './segment';
+import { footStart, noteIn, segmentAt, segmentBlocks } from './segment';
 import { collectText, dropText, moveText, orderText, ServerError, type ServerProblem, type TextBlock } from './server';
 import { activeServer, settings } from './settings';
 import { refreshServer, status } from './speech';
@@ -102,6 +102,13 @@ export function stamp<P extends Place>(p: P, c: DocContent, d: DocMeta): P {
   return { ...p, lang: to, part: p.from / size(p.block), ...('to' in p && { partTo: (p as unknown as Stretch).to / size((p as unknown as Stretch).last) }) };
 }
 
+/** A place for a device that may read the notes in another way: in a note, it is that of the sentence that calls it. */
+export function outside<P extends Place>({ after, ...p }: P): Omit<P, 'after'> {
+  if (after === undefined) return p;
+  const from = Math.max(0, after - 1);
+  return { ...p, from, ...(p.part !== undefined && { part: (p.part * from) / Math.max(1, p.from) }) };
+}
+
 /**
  * The sentence of a paragraph that begins, or ends, closest to a point. The same sentence is not exactly as far into
  * the paragraph in the two languages, and the one that contains the point could be its neighbour.
@@ -121,15 +128,21 @@ export function into<P extends Place>(p: P, c: DocContent, d: DocMeta): P {
   const s = 'to' in p ? (p as unknown as Stretch) : null;
   if (p.lang === to && (!to || (still(p.block, p.from, p.part) && (!s || still(s.last, s.to, s.partTo))))) return p;
   const lang = to ?? d.lang;
-  const part = (b: number, at: number, known?: number) => (p.lang ? (known ?? 0) : at / Math.max(1, blocks[b]?.was ?? blocks[b]?.text.length ?? 1));
-  const near = (b: number, share: number, side: 'from' | 'to', after = -1) => {
+  const near = (b: number, at: number, known: number | undefined, side: 'from' | 'to', past = -1) => {
     const block = blocks[b];
-    return (block && closest(segmentBlocks([block], lang).filter((s) => s.to > after), share * block.text.length, side)?.[side]) ?? 0;
+    if (!block) return 0;
+    const size = Math.max(1, p.lang ? (known ? Math.round(at / known) : Infinity) : (block.was ?? block.text.length));
+    const segs = segmentBlocks([block], lang).filter((s) => s.to > past);
+    // In a note: the same one, or else where the text goes on.
+    const note = noteIn(size, at);
+    const k = note ? (block.foot ?? []).findIndex((f, i) => (f.nth ?? i) === note.nth) : -1;
+    if (note && k >= 0) return closest(segs.filter((x) => x.foot === k), footStart(block, k) + note.at, side)?.[side] ?? 0;
+    return closest(segs.filter((x) => x.foot === undefined), ((note ? (p.after ?? size) : at) / size) * block.text.length, side)?.[side] ?? 0;
   };
-  const { lang: _, part: from, ...rest } = p;
-  const out = { ...rest, from: near(p.block, part(p.block, p.from, from), 'from') } as unknown as P;
+  const { lang: _, part: from, after: __, ...rest } = p;
+  const out = { ...rest, from: near(p.block, p.from, from, 'from') } as unknown as P;
   if (s) {
-    Object.assign(out, { to: near(s.last, part(s.last, s.to, s.partTo), 'to', s.last === s.block ? out.from : -1) });
+    Object.assign(out, { to: near(s.last, s.to, s.partTo, 'to', s.last === s.block ? out.from : -1) });
     delete (out as unknown as Stretch).partTo;
   }
   return stamp(out, c, d);
@@ -187,6 +200,14 @@ export const aborted = (signal: AbortSignal) => new Promise<void>((done) => (sig
 export const isWhole = async (id: string, to: string) => {
   const c = await getContent(id);
   return !!c && !missing(c, await getTexts(id, to)).length;
+};
+
+/** Some of its notes were found after their paragraphs had been translated. */
+export const lacksNotes = async (id: string, to: string) => {
+  const c = await getContent(id);
+  const left = c ? missing(c, await getTexts(id, to)) : [];
+  const texts = new Set(left.map(([ch, b]) => `${ch}.${b}`));
+  return left.some(([ch, b]) => b >= FOOT && !texts.has(`${ch}.${b % FOOT}`));
 };
 
 const whole = (f: Follower) => (['save', 'cast', 'whole'] as const).some((why) => f.why.has(why));

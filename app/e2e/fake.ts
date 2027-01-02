@@ -431,6 +431,11 @@ export async function fakeServer(page: Page, o: Partial<Fake> = {}, base = SERVE
         if (q.method() === 'POST') b.notes[me] = q.postDataJSON();
         return json(r, { notes: Object.entries(b.notes).filter(([d]) => d !== me).flatMap(([d, w]) => w.notes.map((n) => ({ ...n, by: person(d)?.name ?? w.name, who: person(d)?.id }))) });
       }
+      if (part === 'feet') {
+        if (!yours(b.from)) return json(r, { detail: 'no' }, 409);
+        b.chapters = q.postDataJSON().chapters;
+        return json(r, { ok: true });
+      }
       if (q.method() === 'DELETE' && !yours(b.from) && !f.home?.owner) return json(r, { detail: 'Solo quien lo subió.' }, 409);
       if (q.method() === 'DELETE') delete f.shelf.books[id];
       if (q.method() === 'POST') b.files[part] = q.postDataBuffer()!;

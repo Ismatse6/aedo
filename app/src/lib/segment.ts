@@ -111,12 +111,18 @@ const LABEL: Record<string, string> = {
 };
 export const footLabel = (lang: string) => LABEL[baseLang(lang)] ?? LABEL.en;
 
-/** Footnotes have their own places, after the last one of their paragraph: first what announces each one, and then its text. */
-export function footStart(b: Block, n: number): number {
-  let at = b.text.length + 2;
-  for (const f of (b.foot ?? []).slice(0, n)) at += f.text.length + 2;
-  return at;
-}
+/**
+ * Footnotes have their own places, after the last one of their paragraph: first what announces each one, and then its text.
+ * They are far apart, so that the place of one does not depend on which others are read nor on how long they are.
+ */
+const APART = 1e6;
+export const footStart = (b: Block, n: number): number => b.text.length + 2 + (b.foot?.[n]?.nth ?? n) * APART;
+/** Which note of a paragraph with so many characters a place is in. Undefined: it is in its text. */
+export const noteIn = (size: number, at: number): { nth: number; at: number } | undefined => {
+  if (at <= size) return;
+  const nth = Math.floor((at - size - 1) / APART);
+  return { nth, at: at - size - 2 - nth * APART };
+};
 /** Where a stretch of a paragraph, or of one of its notes, is printed. */
 export function printed(b: Block | undefined, s: Pick<Segment, 'from' | 'to' | 'foot'>): { lines?: PdfLine[]; from: number; to: number } {
   if (!b || s.foot === undefined) return { lines: b?.lines, from: s.from, to: s.to };
@@ -136,10 +142,10 @@ export function segmentBlocks(blocks: Block[], lang = 'es'): Segment[] {
     const feet = b.foot ?? [];
     let foot = 0;
     /** The notes called up to there. */
-    const lay = (upTo: number) => {
+    const lay = (upTo: number, after: number) => {
       for (; foot < feet.length && feet[foot].at <= upTo; foot++) {
         const start = footStart(b, foot);
-        const more = { block, foot, ...(b.mute && { mute: true }) };
+        const more = { block, foot, after, ...(b.mute && { mute: true }) };
         out.push({ index: out.length, from: start - 1, to: start, text: footLabel(lang), label: true, ...more });
         for (const [x, y] of splitSentences(feet[foot].text, lang)) out.push({ index: out.length, from: start + x, to: start + y, text: feet[foot].text.slice(x, y), ...more });
       }
@@ -149,18 +155,29 @@ export function segmentBlocks(blocks: Block[], lang = 'es'): Segment[] {
       for (const [x, y] of splitSentences(b.text.slice(at, end), lang)) {
         const [from, to] = [at + x, at + y];
         out.push({ index: out.length, block, from, to, text: b.text.slice(from, to), ...(code && { code }), ...(b.talk && { said }), ...(b.mute && { mute: true }), ...callsIn(b, from, to) });
-        if (feet[foot]?.soon) lay(to);
+        if (feet[foot]?.soon) lay(to, to);
       }
-    lay(Infinity);
+    lay(Infinity, b.text.length);
   });
   return out;
 }
 
+/** The place of a sentence, without its chapter. */
+export const placeAt = (s: Pick<Segment, 'block' | 'from' | 'after'>) => ({ block: s.block, from: s.from, ...(s.after !== undefined && { after: s.after }) });
+
 /** The sentence that contains a place, or the first one after it. */
-export function segmentAt(segs: Segment[], p: { block: number; from: number }): number {
+export function segmentAt(segs: Segment[], p: { block: number; from: number; after?: number }): number {
   const inNote = segs.findIndex((s) => s.block === p.block && s.foot !== undefined && s.from <= p.from && s.to > p.from);
   if (inNote >= 0) return inNote;
-  const i = segs.findIndex((s) => s.block > p.block || (s.block === p.block && s.foot === undefined && s.to > p.from));
+  // In a note that is no longer read, the reading goes on where it would have gone after it: with the next note, or with the text.
+  const at = p.after ?? p.from;
+  const i = segs.findIndex((s) => s.block > p.block || (s.block === p.block && (s.foot === undefined ? s.to > at : p.after !== undefined && s.from > p.from)));
+  // Without knowing where it was called from, the paragraph is not left behind.
+  if (p.after === undefined) {
+    let last = segs.length - 1;
+    while (last >= 0 && (segs[last].block !== p.block || segs[last].foot !== undefined)) last--;
+    if (last >= 0 && p.from > segs[last].to) return last;
+  }
   return i < 0 ? Math.max(0, segs.length - 1) : i;
 }
 

@@ -13,7 +13,7 @@ import { collectBatch, dropBatch, orderBatch, ServerError } from './server';
 import { settings } from './settings';
 import { refreshServer, resolveVoice, sameVoice, serverOf, status } from './speech';
 import { Store } from './store';
-import { aborted, contentOf, faceOf, follow, isWhole, seat, shownIn, translating, turned, turningOf, unfollow } from './tongue';
+import { aborted, contentOf, faceOf, follow, isWhole, lacksNotes, seat, shownIn, translating, turned, turningOf, unfollow } from './tongue';
 import type { Block, DocContent, DocMeta, Feet, Saved, ServerConfig, VoiceRef } from './types';
 
 /**
@@ -315,9 +315,11 @@ async function refoot(id: string) {
   const [was, now_] = await Promise.all([faceIn(d, saved.to, saved.feet ?? null), faceIn(d, saved.to, feet)]);
   if (!was || !now_) return;
   const says = (f: typeof was, foot?: string) => lines({ ...f.d, saved: { ...saved, foot } }, f.c, saved.voice).map((l) => l.key).join();
-  const same = says(was, saved.foot) === says(now_);
+  // Those that have just been found are still to be translated, and until then they are not among its sentences.
+  const lacks = !!saved.to && feet.mode !== 'off' && (await lacksNotes(id, saved.to));
+  const same = !lacks && says(was, saved.foot) === says(now_);
   const blocks = saved.blocks ?? toBlocks(saved.parts, was.d, was.c);
-  await update(id, (x) => ({ saved: x.saved && { ...x.saved, feet, foot: undefined, ...(saved.blocks ? {} : { parts: toParts(blocks, now_.d, now_.c) }), ...(!same && { done: undefined, why: undefined, detail: undefined }) } }));
+  await update(id, (x) => ({ saved: x.saved && { ...x.saved, feet, foot: undefined, ...(saved.blocks ? {} : { parts: toParts(blocks, now_.d, now_.c) }), ...(lacks && { blocks }), ...(!same && { done: undefined, why: undefined, detail: undefined }) } }));
   if (same) return;
   if (now?.id === id) now.ctl.abort();
   void resume();

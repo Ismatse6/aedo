@@ -1889,12 +1889,40 @@ def test_strange_footnotes_are_left_out(linked):
 def test_a_book_uploaded_without_its_footnotes_takes_them_later(linked):
     c, _, _ = linked
     name = c.post("/api/library", json={**a_book(), "parts": []}).json()["id"]
-    book = noted_book()
+    book, url = noted_book(), f"/api/library/{name}"
+
+    def there():
+        return c.get(f"{url}/text").json()["chapters"]
+
+    # Subirlo otra vez no lo toca.
     assert c.post("/api/library", json={**book, "parts": []}).json()["id"] == name
-    assert c.get(f"/api/library/{name}/text").json()["chapters"] == book["chapters"]
-    # Quien llega después sin ellas, o con otras, no las cambia.
+    assert there() == a_book()["chapters"]
+    # De lo que llega solo se toman las notas, no los títulos ni los tipos.
+    sly = noted_book()
+    sly["chapters"][0]["title"] = "Otro título"
+    sly["chapters"][0]["blocks"][0]["type"] = "code"
+    assert c.post(f"{url}/feet", json={"chapters": sly["chapters"]}).status_code == 200
+    assert there() == book["chapters"]
+    # Las que ya están no se cambian por otras.
     other = noted_book()
     other["chapters"][0]["blocks"][0]["foot"][0]["text"] = "Otra."
-    for late in (a_book(), other):
-        c.post("/api/library", json={**late, "parts": []})
-        assert c.get(f"/api/library/{name}/text").json()["chapters"] == book["chapters"]
+    c.post(f"{url}/feet", json={"chapters": other["chapters"]})
+    assert there() == book["chapters"]
+
+
+def test_footnotes_are_only_added_by_whoever_uploaded_it_and_to_the_same_text(linked):
+    c, store, _ = linked
+    name = c.post("/api/library", json={**a_book(), "parts": []}).json()["id"]
+    url = f"/api/library/{name}"
+    chapters = noted_book()["chapters"]
+    other = someone_else(store)
+    assert c.post(f"{url}/feet", json={"chapters": chapters}, headers=other).status_code == 409
+    longer = noted_book()["chapters"]
+    longer[0]["blocks"][0]["text"] += " Y algo más."
+    for bad in (longer, [], None, "x"):
+        assert c.post(f"{url}/feet", json={"chapters": bad}).status_code == 409
+    assert c.get(f"{url}/text").json()["chapters"] == a_book()["chapters"]
+    # Si otro dispositivo lo ha hecho privado, el de antes ya no está y no vuelve a aparecer.
+    new = c.post(url, json={"private": True}).json()["id"]
+    assert c.post(f"{url}/feet", json={"chapters": chapters}).status_code == 404
+    assert [b["id"] for b in c.get("/api/library").json()["books"]] == [new]

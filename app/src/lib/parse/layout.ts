@@ -407,6 +407,9 @@ export function layoutPages(input: PageItems[]): Block[] {
 
 const LIKELY = /^(?:https?:\S+|www\.\S+|["'“‘«(¿¡]?\p{Lu}[\p{L}'’]*[\s,.:;](?=.*\p{Ll}{3}).*[.!?…)\]”»"’])$/u;
 
+/** Or a few words of a sentence, which not every note ends with a full stop. The names in a drawing are not one, nor is a program. */
+const isSaid = (t: string) => !/\p{L}\.\p{L}+\(|\(\)/u.test(t) && (LIKELY.test(t) || (t.length < 400 && /^["'“‘«(¿¡]?\p{Lu}[\p{L}'’]*[\s,.:;]/u.test(t) && !/[{}=<>|\\_]|;$/.test(t) && (t.match(/(?<![\p{L}\p{N}])\p{L}[\p{L}'’-]*(?![\p{L}\p{N}])/gu)?.length ?? 0) >= 4 && /\s\p{Ll}{2,}(?!\p{L})/u.test(t)));
+
 /** Puts each note with the paragraph that calls it or, if the call was not recognised, with the last one of its column. */
 function attach(all: { p: Para; b: Block }[], feet: Foots[]) {
   const onPage = new Map<number, { p: Para; b: Block; l: Line; at: PdfLine }[]>();
@@ -430,7 +433,7 @@ function attach(all: { p: Para; b: Block }[], feet: Foots[]) {
       const call = calls.find((x) => inside(x.l)) ?? calls[0];
       const home = call ?? end;
       // Without a call it may be a piece of a listing or of a drawing.
-      if (!home || (!call && !LIKELY.test(said))) continue;
+      if (!home || (!call && !isSaid(said))) continue;
       if (call) used.add(call.c);
       // The dot of a list is not in its text.
       const cut = call && call.p.type === 'li' && call.l === call.p.lines[0] ? call.l.text.length - (call.at.to - call.at.from) : 0;

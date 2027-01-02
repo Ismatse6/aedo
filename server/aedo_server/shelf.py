@@ -312,8 +312,6 @@ class Shelf:
             if old and old["done"]:
                 # Ya estaba. Si a quien lo subió le faltaba el original o la portada, se completan.
                 old["parts"] = sorted({*old["parts"], *wanted})
-                if noted(chapters):
-                    self._note(name, chapters, data)
                 self._save(name)
             else:
                 # Seguir una subida que se quedó a medias no es otra.
@@ -335,22 +333,34 @@ class Shelf:
                     self._count(device, person)
             return {"id": name, "missing": self._missing(name)}
 
-    def _note(self, name: str, chapters: list[dict], data: bytes) -> None:
-        """Las primeras versiones subían los libros sin sus notas a pie de página. El texto es el mismo."""
-        path = self.root / name / "text"
-        try:
-            there = json.loads(gzip.decompress(path.read_bytes()))["chapters"]
-        except (OSError, ValueError, KeyError, EOFError):
-            return
-        # Repartido en otros capítulos, los sitios que ya están apuntados serían otros.
-        if noted(there) or [len(c["blocks"]) for c in there] != [len(c["blocks"]) for c in chapters]:
-            return
-        size = path.stat().st_size
-        self._fits(len(data) - size)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_bytes(data)
-        os.replace(tmp, path)
-        self.books[name]["size"] += len(data) - size
+    def annotate(self, name: str, raw) -> bool:
+        """Las primeras versiones subían los libros sin sus notas a pie de página. Solo se añaden ellas, y solo si el texto es el mismo."""
+        chapters = chapters_of(raw)
+        with self.lock:
+            if not self.books.get(name, {}).get("done"):
+                return False
+            path = self.root / name / "text"
+            try:
+                there = json.loads(gzip.decompress(path.read_bytes()))["chapters"]
+            except (OSError, ValueError, KeyError, EOFError):
+                return False
+            # Repartido de otra manera, los sitios que ya están apuntados serían otros.
+            if [[b["text"] for b in c["blocks"]] for c in there] != [[b["text"] for b in c["blocks"]] for c in chapters]:
+                return False
+            if noted(there) or not noted(chapters):
+                return True
+            for old, new in zip(there, chapters, strict=True):
+                for b, x in zip(old["blocks"], new["blocks"], strict=True):
+                    b |= {k: x[k] for k in ("foot", "apart") if k in x}
+            data = gzip.compress(json.dumps({"chapters": there}).encode(), 6)
+            size = path.stat().st_size
+            self._fits(len(data) - size)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_bytes(data)
+            os.replace(tmp, path)
+            self.books[name]["size"] += len(data) - size
+            self._save(name)
+            return True
 
     def _private(self, twin: str, mine) -> str | None:
         """El privado que uno ya tiene con ese texto. `mine` dice cuáles ve; que otro tenga el mismo no se nota."""

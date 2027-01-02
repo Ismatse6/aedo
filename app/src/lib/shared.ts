@@ -3,7 +3,7 @@ import { addDoc, getContent, getCover, getFile, putFile } from './db';
 import { update } from './enrich';
 import { t } from './i18n';
 import { keepSafe, library, newId, toast } from './library';
-import { dropBook, getBookPart, getBooks, getBookText, putBook, putBookPart, ServerError, turnBook } from './server';
+import { dropBook, getBookPart, getBooks, getBookText, putBook, putBookPart, putFeet, ServerError, turnBook } from './server';
 import { activeServer, settings } from './settings';
 import { refreshServer, status } from './speech';
 import { Store } from './store';
@@ -177,7 +177,7 @@ export async function renew(id: string) {
   if (!d?.shared || !s || s.id !== d.shared.server || !bookOf(d)) return;
   const content = await getContent(id);
   if (!content?.chapters.some((c) => c.blocks.some((b) => b.foot))) return;
-  await putBook(s, { card: Object.fromEntries(CARD.map((k) => [k, d[k]])), chapters: content.chapters, parts: [], ...(d.shared.private && { private: true }) }).catch(() => {});
+  await putFeet(s, d.shared.id, content.chapters).catch(() => {});
 }
 
 /** Marks documents to be uploaded. If the server is not there, they go when it comes back. */

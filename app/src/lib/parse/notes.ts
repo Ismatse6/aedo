@@ -20,6 +20,7 @@ export interface Page {
 
 const MARK = /^(?:\d{1,4}|[ivxl]{1,6}|[a-z]|[*†‡§¶]{1,4}|(?:note|nota|n)\.?\s?\d{1,4})$/i;
 const BACK = /^(?:[\s()[\]]*(?:\d{1,4}|[a-z*†‡§¶]|[↩↑⏎⮐^←↵]|return|back|volver|regresar|retour|zurück)?[\s()[\]\ufe0e\ufe0f.]*)$/iu;
+const TITLE = /^\W*(?:(?:foot|end)?notes?|notas?(?: (?:a|al) pie(?: de p[áa]gina)?| finales)?|anmerkungen|fu[ßs]+noten|note|notes de bas de page|notas de rodap[ée])\W*$/i;
 const PAGE = /^(?:page|pag|pg|p)[_-]?\d+$/i;
 const LONGEST = 8000;
 
@@ -45,6 +46,19 @@ function follows(a: Element): boolean {
   return false;
 }
 
+/** Whether the number is stuck to the word before it, as no reference to a chapter is. */
+function stuck(a: Element): boolean {
+  const top = box(a);
+  for (let n: Node = a; n !== top && n.parentNode; n = n.parentNode) for (let p = n.previousSibling; p; p = p.previousSibling) if (p.textContent) return /(?:\p{L}{5}\.|[\p{L},;:!?»”"’)\]])$/u.test(p.textContent);
+  return false;
+}
+/** A link that only goes back: it opens the note, or it is an arrow, or it says so. */
+const goesBack = (a: Element) => {
+  const t = a.textContent ?? '';
+  return BACK.test(t) && (!follows(a) || !/[\d\p{L}]/u.test(t) || /\p{L}{3}/u.test(t));
+};
+const NOTED = /^_?(?:(?:foot|end|rear)?(?:note|nota)|fn|ftn|edn|footnote)s?[-_.:]?(?:[a-z]*[-_.:])?\d+/i;
+
 const starts = (text: string, mark: string) => {
   const m = /^[\s([{]*(?:(?:note|nota|n)\.?\s?)?([\p{L}\d]{1,6}|[*†‡§¶]{1,4})(?![\p{L}\d])/iu.exec(text)?.[1];
   return !!m && m.toLowerCase() === mark.toLowerCase().replace(/^(?:note|nota|n)(?=\d)/, '');
@@ -57,7 +71,7 @@ function textOf(bodies: Element[], mark: string): string {
       const copy = b.cloneNode(true) as Element;
       // Those of Word are left out of the text by their name.
       copy.removeAttribute('id');
-      for (const a of all(copy, 'a')) if (/backlink/.test(says(a)) || (a.getAttribute('href')?.includes('#') && BACK.test(a.textContent ?? '') && (!follows(a) || !/[\d\p{L}]/u.test(a.textContent ?? '') || /\p{L}{3}/u.test(a.textContent ?? '')))) a.remove();
+      for (const a of all(copy, 'a')) if (/backlink/.test(says(a)) || (a.getAttribute('href')?.includes('#') && goesBack(a))) a.remove();
       return blocksFromHtml(copy);
     })
     .map((b) => b.text.replace(/\n/g, ' '))
@@ -84,7 +98,7 @@ export async function findNotes(pages: Page[], resolve: (from: string, href: str
   };
   for (const p of pages) index(p.path, p.body);
 
-  interface Link { a: Element; from: string; mark: string; to: Element; path: string; sure: boolean }
+  interface Link { a: Element; from: string; mark: string; to: Element; path: string; sure: boolean; clear: boolean }
   const links: Link[] = [];
   for (const { path, body } of pages)
     for (const a of all(body, 'a[href]')) {
@@ -107,12 +121,28 @@ export async function findNotes(pages: Page[], resolve: (from: string, href: str
         if (more) file = index(other, more);
       }
       const to = file?.ids.get(id);
-      if (to && to !== file!.body) links.push({ a, from: path, mark, to, path: other, sure });
+      if (to && to !== file!.body) {
+        // A number with a link may also lead to a chapter or to a point of a list, which are part of the text.
+        const clear = !!sup || !!a.querySelector('sup') || /^\s*[[{*†‡§¶]/.test(a.textContent ?? '') || named(a) || NOTED.test(id) || stuck(a);
+        links.push({ a, from: path, mark, to, path: other, sure, clear });
+      }
     }
   if (!links.length) return found;
 
-  const targets = new Set(links.map((l) => l.to));
-  const within = (x: Element) => [x, ...all(x, '[id], a[name]')].filter((y) => targets.has(y)).length;
+  /** How many of those places there are in each element. */
+  const counts = new Map<Element, number>();
+  for (const to of new Set(links.map((l) => l.to))) for (let e: Element | null = to; e; e = e.parentElement) counts.set(e, (counts.get(e) ?? 0) + 1);
+  const within = (x: Element) => counts.get(x) ?? 0;
+  /** Those under a heading that says "Notes". */
+  const listed = new Set<Element>();
+  for (const { body } of files.values()) {
+    let on = false;
+    for (const x of all(body, 'h1, h2, h3, h4, h5, h6, p, [id], a[name]')) {
+      const head = isHead(x);
+      if (head || /^p$/i.test(x.tagName)) on = TITLE.test(flat(x)) || (on && !head);
+      if (on && counts.has(x)) listed.add(x);
+    }
+  }
   /** The whole note, from the place where the link arrives. */
   const noteAt = (to: Element): Element[] => {
     let at: Element | null = to;
@@ -131,51 +161,59 @@ export async function findNotes(pages: Page[], resolve: (from: string, href: str
   };
   const backTo = (note: Element[], l: Link) => {
     const near = new Set<string>();
-    for (const x of [l.a, ...all(l.a, '[id], [name]'), l.a.parentElement, l.a.previousElementSibling, l.a.parentElement?.previousElementSibling]) for (const id of [x?.id, x?.getAttribute('name')]) if (id) near.add(id);
-    return note.some((n) => all(n, 'a[href*="#"]').some((b) => near.has(b.getAttribute('href')!.split('#')[1])));
+    const around = l.a.parentElement && !isBlock(l.a.parentElement) ? l.a.parentElement : null;
+    for (const x of [l.a, ...all(l.a, '[id], [name]'), around, l.a.previousElementSibling, around?.previousElementSibling]) for (const id of [x?.id, x?.getAttribute('name')]) if (id) near.add(id);
+    return note.some((n) => all(n, 'a[href*="#"]').some((b) => goesBack(b) && near.has(b.getAttribute('href')!.split('#')[1])));
   };
+  const order = new Map<Element, Map<Element, number>>();
   const nth = (x: Element) => {
-    if (!/^li$/i.test(x.tagName) || !/^ol$/i.test(x.parentElement?.tagName ?? '')) return '';
-    return String(Number(x.parentElement!.getAttribute('start') ?? 1) + Array.from(x.parentElement!.children).filter((c) => /^li$/i.test(c.tagName)).indexOf(x));
+    const list = x.parentElement;
+    if (!list || !/^li$/i.test(x.tagName) || !/^ol$/i.test(list.tagName)) return '';
+    if (!order.has(list)) order.set(list, new Map(Array.from(list.children).filter((c) => /^li$/i.test(c.tagName)).map((c, i) => [c, i])));
+    return String(Number(list.getAttribute('start') ?? 1) + order.get(list)!.get(x)!);
   };
 
-  const taken = new Map<Element, Element[]>();
+  const taken = new Map<Element, { note: Element[]; l: Link }>();
   for (const l of links) {
     if (taken.has(l.to)) continue;
     const note = noteAt(l.to);
     if (!note.length || note.some((n) => n.contains(l.a) || found.bodies.has(n))) continue;
     const text = note.map(flat).join(' ');
-    if (text.length > LONGEST || !(l.sure || note.some(isNote) || starts(text, l.mark) || nth(note[0]) === l.mark || backTo(note, l))) continue;
+    if (text.length > LONGEST || !(l.sure || note.some(isNote) || backTo(note, l) || ((l.clear || listed.has(l.to) || note.some(named)) && (starts(text, l.mark) || nth(note[0]) === l.mark)))) continue;
     const said = textOf(note, l.mark);
     if (!/[\p{L}\p{N}]/u.test(said)) continue;
-    taken.set(l.to, note);
+    taken.set(l.to, { note, l });
     found.calls.set(l.a, said);
     for (const n of note) found.bodies.add(n);
   }
 
   // In a section of notes, what is between two of them is the rest of the first one.
-  for (const place of new Set([...taken.values()].map((n) => n[0].parentElement))) {
-    const list = place ? Array.from(place.children) : [];
+  const places = new Map<Element, { note: Element[]; l: Link }[]>();
+  for (const x of taken.values()) {
+    const place = x.note[0].parentElement;
+    if (!place) continue;
+    if (!places.has(place)) places.set(place, []);
+    places.get(place)!.push(x);
+  }
+  for (const [place, notes] of places) {
+    const list = Array.from(place.children);
     const first = list.findIndex((x) => found.bodies.has(x));
     const last = list.length - 1 - [...list].reverse().findIndex((x) => found.bodies.has(x));
     const own = list.filter((x) => found.bodies.has(x)).length;
     const gaps = list.slice(first, last).filter((x) => !found.bodies.has(x));
     const before = list.slice(0, first).filter((x) => flat(x));
     if (own < 3 || !gaps.length || gaps.length > own / 2 || before.some((x) => !isHead(x) && flat(x).length > 60) || gaps.some((x) => isHead(x) || /^hr$/i.test(x.tagName) || all(x, 'a').some((a) => found.calls.has(a)))) continue;
-    for (const [to, note] of taken) {
-      if (note[0].parentElement !== place) continue;
+    const rest = new Set(gaps);
+    for (const { note, l } of notes) {
       const more: Element[] = [];
-      for (let x = note[note.length - 1].nextElementSibling; x && gaps.includes(x); x = x.nextElementSibling) more.push(x);
+      for (let x = note[note.length - 1].nextElementSibling; x && rest.has(x); x = x.nextElementSibling) more.push(x);
       if (!more.length) continue;
-      const l = links.find((y) => y.to === to && found.calls.has(y.a))!;
       found.calls.set(l.a, textOf([...note, ...more], l.mark));
       for (const x of more) found.bodies.add(x);
     }
   }
   return found;
 }
-
-const TITLE = /^\W*(?:(?:foot|end)?notes?|notas?(?: (?:a|al) pie(?: de p[áa]gina)?| finales)?|anmerkungen|fu[ßs]+noten|note|notes de bas de page|notas de rodap[ée])\W*$/i;
 
 /** The heading over a list of notes that is not going to be read says nothing either. */
 export function headNotes(chapters: Chapter[]): Chapter[] {

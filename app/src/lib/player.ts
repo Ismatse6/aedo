@@ -7,7 +7,7 @@ import { t } from './i18n';
 import { baseLang } from './lang';
 import { library, newId, toast } from './library';
 import { base64, isNative, native } from './native';
-import { rest, segmentAt, segmentBlocks, wordTimeline } from './segment';
+import { placeAt, rest, segmentAt, segmentBlocks, wordTimeline } from './segment';
 import { forget as gone } from './notes';
 import { ServerError, type ServerProblem } from './server';
 import { activeServer, settings } from './settings';
@@ -247,7 +247,7 @@ async function savePosition(now = false) {
     if (!latest) return;
     const here = segments[index];
     if (doc.tongue?.on) look(doc.id, doc.tongue.to, [chapter, here?.block ?? 0], isRaw(content, chapter, here));
-    const place = here && stamp({ chapter, block: here.block, from: here.from }, content, doc);
+    const place = here && stamp({ chapter, ...placeAt(here) }, content, doc);
     const { stop } = latest;
     // Opening a book is not reading it: another device may have gone further.
     const still = stop ? stop.chapter === chapter && segmentAt(segments, into(stop, content, doc)) === index : latest.position.chapter === chapter && latest.position.segment === index;
@@ -310,7 +310,7 @@ function moveLast() {
   const { doc, chapter, segments, index } = player.get();
   const s = segments[index];
   if (!doc || !s || (listened < SETTLED && away(player.get(), doc.last))) return;
-  setLast(doc.id, placed({ chapter, block: s.block, from: s.from, at: Date.now() }));
+  setLast(doc.id, placed({ chapter, ...placeAt(s), at: Date.now() }));
 }
 
 /** From here on, this is where the reading is. */
@@ -318,7 +318,7 @@ export function stayHere() {
   const { doc, chapter, segments, index } = player.get();
   const s = segments[index];
   if (!doc || !s) return;
-  setLast(doc.id, placed({ chapter, block: s.block, from: s.from, at: Date.now() }));
+  setLast(doc.id, placed({ chapter, ...placeAt(s), at: Date.now() }));
   void savePosition(true);
 }
 
@@ -344,7 +344,7 @@ export function stopOf(d: DocMeta, c: DocContent): Place | undefined {
   const face = faceOf(d, c);
   const { chapter, segment } = seat(d, c);
   const s = segmentsOf(face, c, chapter)[segment];
-  return s && stamp({ chapter, block: s.block, from: s.from }, c, face);
+  return s && stamp({ chapter, ...placeAt(s) }, c, face);
 }
 /** What its card says when the reading is there. Undefined when the text does not have that place. */
 export function seatAt(d: DocMeta, c: DocContent, p: Place): Pick<DocMeta, 'position' | 'spot' | 'page' | 'progress'> | undefined {
@@ -353,7 +353,7 @@ export function seatAt(d: DocMeta, c: DocContent, p: Place): Pick<DocMeta, 'posi
   if (!segs.length) return;
   const segment = segmentAt(segs, into(p, c, face));
   const s = segs[segment];
-  const spot = d.tongue?.on || c.cast || c.feet ? stamp({ chapter: p.chapter, block: s.block, from: s.from }, c, face) : undefined;
+  const spot = d.tongue?.on || c.cast || c.feet ? stamp({ chapter: p.chapter, ...placeAt(s) }, c, face) : undefined;
   return { position: { chapter: p.chapter, segment }, spot, page: pageAt(d, c, p.chapter, s), progress: progressAt(face, c, p.chapter, s) };
 }
 /** So far apart that whoever reads would notice. */
@@ -368,7 +368,7 @@ export function arrive(id: string, p: Place, by: string) {
   const { playing, chapter, segments, index, doc, content } = player.get();
   const s = segments[index];
   if (doc?.id !== id || !content || !s) return;
-  const back = placed({ chapter, block: s.block, from: s.from });
+  const back = placed({ chapter, ...placeAt(s) });
   const gone = far(doc, content, back, p);
   if (playing) {
     void patchDoc(doc.id, { stop: { ...back, at: moment() } });
@@ -468,6 +468,13 @@ export async function step(dir: 1 | -1, natural = false) {
     return;
   }
   if (natural) listened += player.get().segments[index].text.length;
+  // What is not said is passed over here, one after another: a long bibliography has thousands. In each chapter the timers are looked at.
+  while (natural && voice && next.chapter === chapter && !audible(next, voice)) {
+    if (!player.get().segments[next.index].mute) wanted = false;
+    const more = neighbour(chapter, next.index, 1);
+    if (!more) break;
+    next = more;
+  }
   if (natural && ((typeof sleep === 'number' && Date.now() >= sleep) || (sleep === 'chapter' && next.chapter !== chapter))) {
     halt();
     paused = 0;
@@ -1184,7 +1191,7 @@ export async function turnTo(id: string, to: string | null, how?: How) {
   const was = open ? s.doc! : faceOf(own, before);
   const chapter = Math.min(open ? s.chapter : own.position.chapter, before.chapters.length - 1);
   const seg = segmentsOf(was, before, chapter)[open ? s.index : seat(own, before).segment];
-  const place = stamp({ chapter, block: seg?.block ?? 0, from: seg?.from ?? 0 }, before, was);
+  const place = stamp({ chapter, ...(seg ? placeAt(seg) : { block: 0, from: 0 }) }, before, was);
   if (own.tongue) unfollow(id, own.tongue.to, 'read');
   const next = turned(own, to ?? undefined);
   if (how && next.tongue) next.tongue.how = how;
@@ -1192,7 +1199,7 @@ export async function turnTo(id: string, to: string | null, how?: How) {
   const segments = segmentsOf(face, content, chapter);
   const index = Math.max(0, segmentAt(segments, into(place, content, face)));
   const s2 = segments[index];
-  const done: DocMeta = { ...next, position: { chapter, segment: index }, within: undefined, spot: to && s2 ? stamp({ chapter, block: s2.block, from: s2.from }, content, face) : undefined };
+  const done: DocMeta = { ...next, position: { chapter, segment: index }, within: undefined, spot: (to || content.cast || content.feet) && s2 ? stamp({ chapter, ...placeAt(s2) }, content, face) : undefined };
   library.set((l) => ({ docs: l.docs.map((d) => (d.id === id ? done : d)) }));
   if (open) {
     halt();
@@ -1250,7 +1257,7 @@ export async function reseat(id: string, to: string | undefined, how: () => Prom
   const now = s && (await placeOf());
   if (!now) return;
   const { chapter } = now.own.position;
-  await patchDoc(id, { position: { chapter, segment: segmentAt(now.segs, s) }, within: undefined, spot: stamp({ chapter, block: s.block, from: s.from }, now.content, now.own) });
+  await patchDoc(id, { position: { chapter, segment: segmentAt(now.segs, s) }, within: undefined, spot: stamp({ chapter, ...placeAt(s) }, now.content, now.own) });
 }
 
 changed.subscribe(() => {
